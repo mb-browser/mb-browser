@@ -23,6 +23,8 @@ export interface AppSettings {
   launchAtLogin?: boolean
   /** 用户同意后，崩溃时自动上传最近日志诊断包（默认关闭）。 */
   diagnosticsUpload?: boolean
+  /** 用户点了「忽略此版本」的客户端版本；不比它新的发布不再提示。 */
+  dismissedUpdateVersion?: string
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {

@@ -66,6 +66,8 @@ jobs:
       # 客户端连接的 API 与登录方式来自仓库变量（Settings → Variables）
       VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
       VITE_PASSWORD_LOGIN: ${{ vars.VITE_PASSWORD_LOGIN }}
+      # 新版本提示查这个仓库的 Releases；默认就是发布所在的仓库
+      VITE_RELEASES_REPO: ${{ vars.VITE_RELEASES_REPO || github.repository }}
       MB_BROWSER_REQUIRE_API_BASE_URL: '1'
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1

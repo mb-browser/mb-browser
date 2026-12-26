@@ -6,6 +6,9 @@
  * 永远指向最新版本，登录页不需要调用 GitHub API。
  */
 
+// 仓库解析与 Release 页面地址与 Desktop 新版本提示共用
+export { parseReleasesRepo, releasePageUrl } from "@mb-browser/shared";
+
 export type DownloadPlatform = "macos" | "windows" | "linux";
 
 export interface DownloadAsset {
@@ -39,25 +42,8 @@ export const DOWNLOAD_OPTIONS: readonly DownloadOption[] = [
   }
 ];
 
-const REPO_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
-
-/**
- * 构建变量 `VITE_RELEASES_REPO`（`owner/name`）。未设置或格式不对返回 null，
- * 登录页就不显示下载区块（自建部署默认不显示）。
- */
-export function parseReleasesRepo(raw: string | undefined | null): string | null {
-  const value = (raw ?? "").trim();
-  if (!REPO_RE.test(value) || value.includes(".."))
-    return null;
-  return value;
-}
-
 export function releaseAssetUrl(repo: string, fileName: string): string {
   return `https://github.com/${repo}/releases/latest/download/${encodeURIComponent(fileName)}`;
-}
-
-export function releasePageUrl(repo: string): string {
-  return `https://github.com/${repo}/releases/latest`;
 }
 
 /**

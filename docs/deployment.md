@@ -280,7 +280,11 @@ API_BASE_URL=https://<worker> API_PASSWORD=<password> pnpm test:r2
 2. macOS（arm64 `dmg`）、Windows（x64 安装器）、Linux（x64 `AppImage` / `deb`）各自打包上传，每个文件另传一份不带版本号的固定名副本（如 `MB-Browser-macOS-arm64.dmg`），供 Admin 登录页的下载按钮使用；
 3. 全部成功后补上 `SHA256SUMS.txt` 并转为正式发布。任何平台失败只留下草稿。
 
-需要仓库变量 `VITE_API_BASE_URL`（必填）与 `VITE_PASSWORD_LOGIN`（可选）。安装包暂未签名，签名与公证见 [desktop-release-hardening.md](./runbooks/desktop-release-hardening.md)。私有仓库的 Release 访客无法下载，登录页的下载链接在仓库公开后才可用。
+需要仓库变量 `VITE_API_BASE_URL`（必填）与 `VITE_PASSWORD_LOGIN`（可选）。
+
+**新版本提示**：打包时 `VITE_RELEASES_REPO` 默认取当前仓库（可用同名仓库变量覆盖）。安装后的 Desktop 启动 30 秒后、之后每 6 小时查一次该仓库的 `releases/latest`，有更新版本时在界面顶部提示，「下载」在系统浏览器打开 Release 页面，「忽略此版本」写入本机 `settings.json` 的 `dismissedUpdateVersion`。请求失败静默跳过；不自动下载安装。未设置该变量（自建、开发构建）时不检查。
+
+安装包暂未签名，签名与公证见 [desktop-release-hardening.md](./runbooks/desktop-release-hardening.md)。私有仓库的 Release 访客无法下载，登录页的下载链接在仓库公开后才可用。
 
 `pnpm pack:win` / `pack:mac` / `pack:linux` 会**先自动取回并校验**对应平台的 mihomo（约 22MB），再打包；也可手动执行：
 

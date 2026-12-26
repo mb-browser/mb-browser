@@ -17,6 +17,11 @@ export default {
   network: {
     retrying: 'Network is unstable. Retrying ({attempt}/{max})…',
   },
+  update: {
+    available: 'Version {version} is available (you have {current}).',
+    download: 'Download',
+    dismiss: 'Skip this version',
+  },
   common: {
     retry: 'Retry',
     dismiss: 'Dismiss',

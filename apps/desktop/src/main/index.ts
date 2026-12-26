@@ -13,6 +13,7 @@ import { getSettings } from './settings-store.js'
 import { isSessionActive } from './ipc/auth.js'
 import { startInboxWatcher, stopInboxWatcher } from './inbox-watcher.js'
 import { installNetworkRetryBridge } from './network-retry-bridge.js'
+import { installUpdateChecker } from './update-check.js'
 import { applyLaunchAtLogin } from './login-item.js'
 import { guardSupportedPlatform } from './platform-guard.js'
 import { refreshClientConfig } from './client-config.js'
@@ -63,6 +64,8 @@ app.whenReady().then(async () => {
   registerIpcHandlers()
   // 网络临时故障的重试进度转发给 renderer
   installNetworkRetryBridge()
+  // 新版本提示（查 GitHub Releases，不自动下载安装）
+  installUpdateChecker()
   installAppMenu()
   configureTray(() => browserManager.getRunningInstances())
   setTrayRefresh(refreshTrayMenu)

@@ -50,6 +50,12 @@ export interface IpcErrorInfo {
   quota?: 'browsers' | 'storage'
 }
 
+/** 有新版本可下载（主进程查 GitHub Releases）。 */
+export interface UpdateNotice {
+  currentVersion: string
+  version: string
+}
+
 export interface NetworkRetryNotice {
   phase: 'retrying' | 'recovered' | 'gave_up'
   attempt: number
@@ -187,6 +193,17 @@ const api = {
     ipcRenderer.on('network:retry', listener)
     return () => ipcRenderer.removeListener('network:retry', listener)
   },
+  /** 新版本提示：启动后可能已经查到，先取一次，再订阅后续通知。 */
+  getUpdateNotice: (): Promise<UpdateNotice | null> => ipcRenderer.invoke('update:get'),
+  onUpdateAvailable: (callback: (notice: UpdateNotice) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, notice: UpdateNotice) => callback(notice)
+    ipcRenderer.on('update:available', listener)
+    return () => ipcRenderer.removeListener('update:available', listener)
+  },
+  /** 在系统浏览器打开新版本的 Release 页面（地址由主进程保存，renderer 不传 URL）。 */
+  openUpdateDownload: (): Promise<void> => ipcRenderer.invoke('update:open'),
+  /** 忽略此版本：不比它新的发布不再提示。 */
+  dismissUpdate: (): Promise<void> => ipcRenderer.invoke('update:dismiss'),
   onInboxUnread: (callback: (count: number) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, count: number) => callback(count)
     ipcRenderer.on('inbox:unread', listener)

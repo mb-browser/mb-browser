@@ -77,7 +77,9 @@ Get-AuthenticodeSignature "release\MB Browser-<version>-x64-setup.exe" | Format-
 
 ## 5. 自动更新（未实现）
 
-当前没有 electron-updater。引入前必须：
+当前没有 electron-updater，只有**应用内新版本提示**（`apps/desktop/src/main/update-check.ts`）：查 GitHub `releases/latest`，提示用户到 Release 页面手动下载。打开的地址由主进程校验并保存（只接受 `https://github.com/<repo>/releases/`），renderer 传不进 URL。
+
+引入自动更新前必须：
 
 1. 更新元数据签名（macOS EdDSA / Windows Authenticode）。
 2. 灰度/回滚：按版本号与渠道；失败可回退上一版。

@@ -701,6 +701,17 @@ html.dark .mb-select {
   color: hsl(var(--foreground));
 }
 
+.mb-update-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mb-update-notice__text {
+  flex: 1;
+  min-width: 0;
+}
+
 .mb-tag {
   display: inline-flex;
   align-items: center;

@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Desktop shows an in-app notice when a newer release is published on GitHub (checked 30 s after start and every 6 hours), with Download and Skip this version actions. Installers are not downloaded automatically.
+
 ## [0.2.1] - 2026-12-26
 
 ### Changed

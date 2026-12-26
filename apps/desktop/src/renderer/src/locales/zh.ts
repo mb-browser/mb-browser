@@ -17,6 +17,11 @@ export default {
   network: {
     retrying: '网络不稳定，正在重试（第 {attempt}/{max} 次）…',
   },
+  update: {
+    available: '新版本 {version} 已发布（当前 {current}）。',
+    download: '下载',
+    dismiss: '忽略此版本',
+  },
   common: {
     retry: '重试',
     dismiss: '关闭',

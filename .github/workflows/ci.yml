@@ -119,6 +119,7 @@ jobs:
       VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
       # 可选：false 时客户端登录页只保留 GitHub 登录（托管试用版）
       VITE_PASSWORD_LOGIN: ${{ vars.VITE_PASSWORD_LOGIN }}
+      VITE_RELEASES_REPO: ${{ vars.VITE_RELEASES_REPO || github.repository }}
       MB_BROWSER_REQUIRE_API_BASE_URL: '1'
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1

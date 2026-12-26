@@ -29,6 +29,17 @@ const inboxOpen = ref(false)
 let unsubscribeInboxOpen: (() => void) | null = null
 let unsubscribeInboxUnread: (() => void) | null = null
 let unsubscribeNetworkRetry: (() => void) | null = null
+let unsubscribeUpdate: (() => void) | null = null
+
+// 新版本提示：主进程查到后推送；启动时可能已经查到，挂载时再取一次
+const updateNotice = ref<{ currentVersion: string, version: string } | null>(null)
+function openUpdateDownload(): void {
+  void window.mbBrowser?.openUpdateDownload?.()
+}
+function dismissUpdate(): void {
+  updateNotice.value = null
+  void window.mbBrowser?.dismissUpdate?.()
+}
 
 // 网络临时故障时显示重试进度；恢复或放弃后隐藏。保险计时器防止丢失结束事件时一直挂着
 const networkRetry = ref<{ attempt: number, maxAttempts: number } | null>(null)
@@ -98,6 +109,13 @@ onMounted(async () => {
       clearTimeout(networkRetryTimer)
     networkRetryTimer = setTimeout(clearNetworkRetry, (notice.delayMs ?? 0) + 30_000)
   }) ?? null
+  unsubscribeUpdate = window.mbBrowser?.onUpdateAvailable?.((notice) => {
+    updateNotice.value = notice
+  }) ?? null
+  void window.mbBrowser?.getUpdateNotice?.().then((notice) => {
+    if (notice)
+      updateNotice.value = notice
+  }).catch(() => {})
   await consumeSettingsQuery()
 })
 
@@ -108,6 +126,8 @@ onUnmounted(() => {
   unsubscribeInboxUnread = null
   unsubscribeNetworkRetry?.()
   unsubscribeNetworkRetry = null
+  unsubscribeUpdate?.()
+  unsubscribeUpdate = null
   clearNetworkRetry()
 })
 
@@ -215,6 +235,32 @@ async function handleThemeClick(event: MouseEvent) {
           data-testid="network-retry-notice"
         >
           {{ t('network.retrying', { attempt: networkRetry.attempt, max: networkRetry.maxAttempts }) }}
+        </div>
+        <div
+          v-if="updateNotice"
+          class="mb-alert mb-alert--info mb-update-notice mb-3"
+          role="status"
+          data-testid="update-notice"
+        >
+          <span class="mb-update-notice__text">
+            {{ t('update.available', { version: updateNotice.version, current: updateNotice.currentVersion }) }}
+          </span>
+          <button
+            type="button"
+            class="mb-btn mb-btn--primary mb-btn--sm"
+            data-testid="update-download"
+            @click="openUpdateDownload"
+          >
+            {{ t('update.download') }}
+          </button>
+          <button
+            type="button"
+            class="mb-btn mb-btn--ghost mb-btn--sm"
+            data-testid="update-dismiss"
+            @click="dismissUpdate"
+          >
+            {{ t('update.dismiss') }}
+          </button>
         </div>
         <RouterView />
       </div>
