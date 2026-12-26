@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { computePkceChallenge, generateOAuthRandom, isOAuthProvider, PKCE_CHALLENGE_RE, PKCE_VERIFIER_RE } from './oauth.js'
+import { computePkceChallenge, generateOAuthRandom, isOAuthProvider, isPasswordLoginEnabled, PKCE_CHALLENGE_RE, PKCE_VERIFIER_RE } from './oauth.js'
 
 describe('PKCE helpers', () => {
   it('matches the RFC 7636 Appendix B S256 vector', async () => {
@@ -19,5 +19,22 @@ describe('PKCE helpers', () => {
     expect(isOAuthProvider('github')).toBe(true)
     expect(isOAuthProvider('google')).toBe(false)
     expect(isOAuthProvider(undefined)).toBe(false)
+  })
+})
+
+describe('isPasswordLoginEnabled', () => {
+  it('defaults to showing the password form', () => {
+    expect(isPasswordLoginEnabled(undefined)).toBe(true)
+    expect(isPasswordLoginEnabled(null)).toBe(true)
+    expect(isPasswordLoginEnabled('')).toBe(true)
+    expect(isPasswordLoginEnabled('true')).toBe(true)
+    expect(isPasswordLoginEnabled('yes')).toBe(true)
+    expect(isPasswordLoginEnabled(true)).toBe(true)
+  })
+
+  it('hides it only for explicit false-like values', () => {
+    for (const raw of ['false', 'FALSE', ' 0 ', 'off', 'No'])
+      expect(isPasswordLoginEnabled(raw)).toBe(false)
+    expect(isPasswordLoginEnabled(false)).toBe(false)
   })
 })

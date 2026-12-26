@@ -156,3 +156,9 @@ Admin 侧：
 - `redirect_uri` 用 Admin 站点根地址（`origin + BASE_URL`），不用 `#/login`。原因是 API 拒绝带 `#` 的地址，而根地址总由 Pages 直接返回 `index.html`。
 - `src/oauth-callback-capture.ts` 在路由创建前执行：先把回跳参数收进 `sessionStorage`，再用 `history.replaceState` 清掉查询串，然后按发起时的意图（登录或绑定）跳到对应页面。这样一次性登录码不会留在地址栏和浏览历史里。
 - 登录方式的绑定和解绑在账号页 `/mbbrowser/account`，入口在右上角用户菜单的「登录方式」。
+
+只开放 GitHub 登录（托管试用环境）：
+
+- Admin 与 Desktop 增加构建变量 `VITE_PASSWORD_LOGIN`，默认保留密码表单，写 `false` 时登录页只显示 GitHub 登录。这样自建部署仍能只用密码登录，托管试用环境则不暴露密码入口。
+- 这只是界面开关。要让管理员账号也不能用口令登录，需在 D1 把其 `password_hash` 设为 `!oauth-only`；全局的「禁止密码登录」服务端开关暂不实现，需要时另行决策。
+- Admin 登录页可选显示「下载桌面客户端」（构建变量 `VITE_RELEASES_REPO`），链接到 GitHub Release 中由 `release.yml` 上传的固定文件名。

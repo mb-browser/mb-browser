@@ -2,6 +2,20 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- GitHub sign-in with admin-approved trial accounts, per-trial quotas and expiry (ADR-023).
+- `VITE_PASSWORD_LOGIN=false` build option for Admin and Desktop: the sign-in page shows only GitHub sign-in.
+- `VITE_RELEASES_REPO` build option for Admin: the sign-in page links to desktop installers for each platform.
+- Release workflow: pushing a version tag builds macOS, Windows and Linux installers and publishes them to GitHub Releases with checksums.
+
+### Fixed
+
+- Admin no longer crashes on load with `AsyncLocalStorage is not a constructor`: the browser bundle no longer pulls in a Node-only module.
+- Admin pages show MB Browser branding instead of the template's name and logo.
+
 ## [0.1.0] - 2026-12-26
 
 First public release.

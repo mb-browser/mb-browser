@@ -27,6 +27,8 @@ const en: typeof zh = {
       loading: "Loading..."
     },
     login: {
+      tagline: "A control plane for many persistent browser instances, backed by Cloudflare.",
+      signInTitle: "Sign in to the console",
       username: "Account",
       usernameRequired: "Please enter your account",
       password: "Password",
@@ -39,7 +41,32 @@ const en: typeof zh = {
         github: "Sign in with GitHub",
         processing: "Finishing GitHub sign-in…",
         failed: "Third-party sign-in failed. Please try again.",
-        adminOnly: "The admin console is for administrators only. Regular users should sign in with the desktop client."
+        adminOnly: "The admin console is for administrators only. Regular users should sign in with the desktop client.",
+        adminHint: "The admin console is for administrators only. To request a trial, download the desktop client, sign in with GitHub and wait for approval.",
+        loading: "Loading sign-in options…",
+        unavailable: "GitHub sign-in is unavailable right now. Check your connection and try again.",
+        retry: "Retry"
+      },
+      download: {
+        title: "Download the desktop client",
+        subtitle: "Sign in with GitHub in the desktop client and start once your request is approved.",
+        recommended: "Recommended",
+        platform: {
+          macos: "macOS",
+          windows: "Windows",
+          linux: "Linux"
+        },
+        arch: {
+          macos: "Apple silicon (arm64)",
+          windows: "64-bit (x64)",
+          linux: "64-bit (x64)"
+        },
+        dmg: "Download .dmg",
+        exe: "Download installer",
+        appImage: "Download AppImage",
+        deb: "Download .deb",
+        allReleases: "All releases and release notes",
+        unsignedNote: "Installers are not code-signed yet: on macOS right-click the app and choose Open the first time; on Windows choose More info → Run anyway if SmartScreen appears."
       }
     },
     welcome: {

@@ -1116,6 +1116,21 @@ html.dark .mb-select {
   font-size: 13.5px;
 }
 
+/* 只开放 GitHub 登录时没有表单：按钮紧接标题区，提示文字居中 */
+.mb-login-oauth--only {
+  margin-top: 4px;
+}
+
+.mb-login-error + .mb-login-oauth--only {
+  margin-top: 16px;
+}
+
+.mb-login-hint {
+  margin: 10px 0 0;
+  line-height: 1.5;
+  text-align: center;
+}
+
 .mb-login-oauth-pending {
   display: flex;
   flex-direction: column;

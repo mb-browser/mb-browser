@@ -21,6 +21,22 @@ Worker 配了 `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` 时，登录页在口�
 - **为什么 redirect_uri 是站点根地址**：API 拒绝带 `#fragment` 的地址，hash 路由的页面路径都在 `#` 之后；根地址一定由 Pages 直接返回 `index.html`，不依赖 SPA 回退。
 - **部署要求**：Worker 变量 `ADMIN_ORIGIN` 必须等于 Admin 站点来源（如 `https://admin.example.com`，多个用逗号分隔），否则 start 返回 `oauth_invalid_redirect`。GitHub OAuth App 的回调地址填 **Worker** 的 `/api/auth/oauth/github/callback`，不是 Admin 地址。本地开发（`ENVIRONMENT=local`）自动允许 `http://localhost:*`。详见 [secrets.md](../../docs/secrets.md#github_client_id--github_client_secret可选adr-023)。
 
+### 构建变量：只保留 GitHub 登录 / 下载客户端
+
+两个变量都在构建时读取（`pnpm deploy:admin` 会透传当前 shell 的环境变量），不设置时行为与以前相同：
+
+| 变量 | 作用 |
+|------|------|
+| `VITE_PASSWORD_LOGIN` | `false` / `0` / `off` / `no` 时登录页隐藏账号密码表单，只显示 **使用 GitHub 登录**；拿不到登录方式时显示重试。只是界面开关，Worker 的密码登录接口不受影响 |
+| `VITE_RELEASES_REPO` | `owner/name`。设置后登录页显示 **下载桌面客户端**：按访客系统高亮对应平台，链接到该仓库最新 Release 的固定文件名（与 `.github/workflows/release.yml` 一致，见 `src/utils/client-download.ts`） |
+
+```bash
+VITE_PASSWORD_LOGIN=false VITE_RELEASES_REPO=<owner>/<repo> \
+  pnpm deploy:admin "https://<worker>.workers.dev" "<pages-project>"
+```
+
+关闭密码表单前，管理员必须先在 **登录方式** 里绑定 GitHub，否则进不了后台。要彻底禁止某个账号用密码登录，还需在服务端把它的口令设为不可用（见 [deployment.md](../../docs/deployment.md#只开放-github-登录的托管环境)）。
+
 ### 试用账号审批
 
 - **Users** 页：状态筛选含 **待审批**；待审批行有 **放行**（默认勾选「开始试用期」，取消则直接转正式账号）和 **拒绝**（转为禁用）。列表显示试用到期时间与绑定的 GitHub 账号；**试用期** 对话框可延长 N 天、指定到期时间或转为正式账号。

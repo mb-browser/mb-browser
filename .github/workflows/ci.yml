@@ -117,6 +117,8 @@ jobs:
       # 生产 API 地址来自仓库变量（Settings → Variables → VITE_API_BASE_URL）；
       # 缺失时 electron-vite 构建直接失败，不回落到 127.0.0.1:8787
       VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+      # 可选：false 时客户端登录页只保留 GitHub 登录（托管试用版）
+      VITE_PASSWORD_LOGIN: ${{ vars.VITE_PASSWORD_LOGIN }}
       MB_BROWSER_REQUIRE_API_BASE_URL: '1'
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1

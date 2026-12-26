@@ -5,8 +5,10 @@ import { useI18n } from "vue-i18n";
 import { message } from "@/utils/message";
 import { resolveApiErrorMessage } from "@/utils/api-error";
 import { useLoginRules } from "./utils/rule";
-import { ref, reactive, toRaw, onMounted } from "vue";
-import type { OAuthProvider } from "@mb-browser/shared";
+import { ref, reactive, onMounted } from "vue";
+import { isPasswordLoginEnabled, type OAuthProvider } from "@mb-browser/shared";
+import { parseReleasesRepo } from "@/utils/client-download";
+import ClientDownloads from "./components/ClientDownloads.vue";
 import { getOAuthProvidersApi } from "@/api/oauth";
 import { axiosErrorInfo } from "@/utils/api-error";
 import {
@@ -25,7 +27,7 @@ import type { FormInstance } from "element-plus";
 import { useLayout } from "@/layout/hooks/useLayout";
 import { useUserStoreHook } from "@/store/modules/user";
 import { initRouter, getTopMenu } from "@/router/utils";
-import { bg, avatar, illustration } from "./utils/static";
+import { avatar } from "./utils/static";
 import LayLanguage from "@/layout/components/lay-language/index.vue";
 import { useRenderIcon } from "@/components/ReIcon/src/hooks";
 import { useDataThemeChange } from "@/layout/hooks/useDataThemeChange";
@@ -61,6 +63,7 @@ initStorage();
 const { dataTheme, overallStyle, dataThemeChange } = useDataThemeChange();
 dataThemeChange(overallStyle.value);
 const { title } = useNav();
+const year = new Date().getFullYear();
 
 const ruleForm = reactive({
   username: "",
@@ -80,8 +83,16 @@ function enterConsole() {
   });
 }
 
+// 托管试用环境构建时设 VITE_PASSWORD_LOGIN=false：只保留 GitHub 登录
+const passwordLogin = isPasswordLoginEnabled(
+  import.meta.env.VITE_PASSWORD_LOGIN
+);
+// 设置了 VITE_RELEASES_REPO 才显示「下载桌面客户端」
+const releasesRepo = parseReleasesRepo(import.meta.env.VITE_RELEASES_REPO);
+
 // ---- ADR-023：GitHub 登录 ----
 const oauthProviders = ref<OAuthProvider[]>([]);
+const providersLoading = ref(true);
 const oauthLoading = ref(false);
 // 回跳后正在换会话（区别于发起跳转时的 loading）
 const oauthCompleting = ref(false);
@@ -94,12 +105,15 @@ function oauthErrorText(code: string | undefined, status?: number): string {
 }
 
 async function loadOAuthProviders() {
+  providersLoading.value = true;
   try {
     const res = await getOAuthProvidersApi();
     oauthProviders.value = (res?.providers ?? []).map(item => item.id);
   } catch {
-    // 拿不到就只显示口令登录
+    // 拿不到：口令模式只显示表单；GitHub-only 模式显示重试
     oauthProviders.value = [];
+  } finally {
+    providersLoading.value = false;
   }
 }
 
@@ -208,6 +222,7 @@ const immediateDebounce: any = debounce(
 
 useEventListener(document, "keydown", ({ code }) => {
   if (
+    passwordLogin &&
     ["Enter", "NumpadEnter"].includes(code) &&
     !disabled.value &&
     !loading.value
@@ -217,96 +232,91 @@ useEventListener(document, "keydown", ({ code }) => {
 </script>
 
 <template>
-  <div class="select-none">
-    <img :src="bg" class="wave" />
-    <div class="flex-c absolute right-5 top-3">
-      <!-- 语言 -->
-      <LayLanguage compact />
-      <!-- 主题 -->
-      <el-switch
-        v-model="dataTheme"
-        inline-prompt
-        class="ml-3"
-        :active-icon="dayIcon"
-        :inactive-icon="darkIcon"
-        @change="dataThemeChange"
-      />
-    </div>
-    <div class="login-container">
-      <div class="img">
-        <component :is="toRaw(illustration)" />
+  <div class="login-page" :class="{ 'login-page--wide': releasesRepo }">
+    <header class="login-topbar">
+      <div class="flex-c">
+        <LayLanguage compact />
+        <el-switch
+          v-model="dataTheme"
+          inline-prompt
+          class="ml-3"
+          :active-icon="dayIcon"
+          :inactive-icon="darkIcon"
+          @change="dataThemeChange"
+        />
       </div>
-      <div class="login-box">
-        <div class="login-form">
-          <avatar class="avatar" />
-          <Motion>
-            <h2 class="outline-hidden">{{ title }}</h2>
-          </Motion>
+    </header>
+
+    <main class="login-main">
+      <Motion>
+        <section class="login-hero">
+          <avatar class="login-hero__logo" />
+          <h1 class="login-hero__title">{{ title }}</h1>
+          <p class="login-hero__tagline">{{ t("shell.login.tagline") }}</p>
+        </section>
+      </Motion>
+
+      <Motion :delay="100">
+        <el-card class="login-card" shadow="never">
+          <h2 class="login-card__title">{{ t("shell.login.signInTitle") }}</h2>
 
           <el-form
+            v-if="passwordLogin"
             ref="ruleFormRef"
             :model="ruleForm"
             :rules="loginRules"
             size="large"
           >
-            <Motion :delay="100">
-              <el-form-item
-                :rules="[
-                  {
-                    required: true,
-                    message: t('shell.login.usernameRequired'),
-                    trigger: 'blur'
-                  }
-                ]"
-                prop="username"
-              >
-                <el-input
-                  v-model="ruleForm.username"
-                  clearable
-                  :placeholder="t('shell.login.username')"
-                  :prefix-icon="useRenderIcon(User)"
-                />
-              </el-form-item>
-            </Motion>
+            <el-form-item
+              :rules="[
+                {
+                  required: true,
+                  message: t('shell.login.usernameRequired'),
+                  trigger: 'blur'
+                }
+              ]"
+              prop="username"
+            >
+              <el-input
+                v-model="ruleForm.username"
+                clearable
+                :placeholder="t('shell.login.username')"
+                :prefix-icon="useRenderIcon(User)"
+              />
+            </el-form-item>
 
-            <Motion :delay="150">
-              <el-form-item prop="password">
-                <el-input
-                  v-model="ruleForm.password"
-                  clearable
-                  show-password
-                  :placeholder="t('shell.login.password')"
-                  :prefix-icon="useRenderIcon(Lock)"
-                />
-              </el-form-item>
-            </Motion>
+            <el-form-item prop="password">
+              <el-input
+                v-model="ruleForm.password"
+                clearable
+                show-password
+                :placeholder="t('shell.login.password')"
+                :prefix-icon="useRenderIcon(Lock)"
+              />
+            </el-form-item>
 
-            <Motion :delay="250">
-              <el-button
-                class="w-full mt-4!"
-                size="default"
-                type="primary"
-                :loading="loading"
-                :disabled="disabled"
-                @click="onLogin(ruleFormRef)"
-              >
-                {{ t("shell.login.submit") }}
-              </el-button>
-            </Motion>
+            <el-button
+              class="w-full"
+              size="large"
+              type="primary"
+              :loading="loading"
+              :disabled="disabled"
+              @click="onLogin(ruleFormRef)"
+            >
+              {{ t("shell.login.submit") }}
+            </el-button>
           </el-form>
 
-          <Motion
-            v-if="oauthProviders.includes('github') || oauthCompleting"
-            :delay="300"
-          >
-            <el-divider>
+          <template v-if="oauthProviders.includes('github') || oauthCompleting">
+            <el-divider v-if="passwordLogin">
               <span class="text-xs text-gray-400">
                 {{ t("shell.login.or") }}
               </span>
             </el-divider>
             <el-button
-              class="w-full"
-              size="default"
+              class="login-card__github"
+              size="large"
+              :type="passwordLogin ? 'default' : 'primary'"
               :icon="useRenderIcon(GithubFill)"
               :loading="oauthLoading"
               :disabled="disabled || loading"
@@ -319,15 +329,188 @@ useEventListener(document, "keydown", ({ code }) => {
                   : t("shell.login.oauth.github")
               }}
             </el-button>
-          </Motion>
-        </div>
-      </div>
-    </div>
+          </template>
+
+          <!-- GitHub-only 时拿不到登录方式（网络或服务端未配置）：给出重试，避免空白卡片 -->
+          <div
+            v-else-if="!passwordLogin"
+            class="login-card__unavailable"
+            data-testid="login-oauth-unavailable"
+          >
+            <p role="status">
+              {{
+                providersLoading
+                  ? t("shell.login.oauth.loading")
+                  : t("shell.login.oauth.unavailable")
+              }}
+            </p>
+            <el-button
+              v-if="!providersLoading"
+              class="w-full"
+              size="large"
+              data-testid="login-oauth-retry"
+              @click="loadOAuthProviders"
+            >
+              {{ t("shell.login.oauth.retry") }}
+            </el-button>
+          </div>
+
+          <p
+            v-if="!passwordLogin"
+            class="login-card__hint"
+            data-testid="login-admin-hint"
+          >
+            {{ t("shell.login.oauth.adminHint") }}
+          </p>
+        </el-card>
+      </Motion>
+
+      <Motion v-if="releasesRepo" :delay="200" class="login-downloads">
+        <ClientDownloads :repo="releasesRepo" />
+      </Motion>
+    </main>
+
+    <footer class="login-footer">© {{ year }} {{ title }}</footer>
   </div>
 </template>
 
 <style scoped>
-@import url("@/style/login.css");
+.login-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  background: var(--el-bg-color-page);
+}
+
+.login-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 16px 28px;
+}
+
+.login-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: 808px;
+  padding: 24px 24px 48px;
+  margin: 0 auto;
+}
+
+.login-page:not(.login-page--wide) .login-main {
+  justify-content: center;
+  padding-bottom: 96px;
+}
+
+/* Motion 会包一层 div：撑满栏宽，否则在居中的 flex 列里会缩到内容宽度 */
+.login-main > div {
+  width: 100%;
+}
+
+.login-hero {
+  text-align: center;
+}
+
+.login-hero__logo {
+  display: block;
+  width: 56px;
+  height: 56px;
+  margin: 0 auto;
+}
+
+.login-hero__title {
+  margin: 16px 0 8px;
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--el-text-color-primary);
+}
+
+.login-hero__tagline {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--el-text-color-secondary);
+}
+
+/* 与下载卡片网格同宽：上下左右边缘对齐 */
+.login-card {
+  --el-card-padding: 28px 24px;
+
+  width: 100%;
+  margin-top: 28px;
+  border-radius: 12px;
+}
+
+.login-card :deep(.el-card__body) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.login-card :deep(.el-form),
+.login-card__github,
+.login-card__unavailable {
+  width: 100%;
+  max-width: 320px;
+}
+
+.login-card .el-divider {
+  max-width: 320px;
+}
+
+.login-card__title {
+  margin: 0 0 20px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+  text-align: center;
+}
+
+.login-card__unavailable p {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+  text-align: center;
+}
+
+.login-card__hint {
+  max-width: 420px;
+  margin: 14px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--el-text-color-secondary);
+  text-align: center;
+}
+
+.login-downloads {
+  width: 100%;
+  margin-top: 40px;
+}
+
+.login-footer {
+  padding: 0 0 20px;
+  font-size: 12px;
+  color: var(--el-text-color-placeholder);
+  text-align: center;
+}
+
+@media (width <= 760px) {
+  .login-topbar {
+    padding: 14px 16px;
+  }
+
+  .login-main {
+    padding-top: 16px;
+  }
+
+  .login-hero__title {
+    font-size: 28px;
+  }
+}
 </style>
 
 <style lang="scss" scoped>

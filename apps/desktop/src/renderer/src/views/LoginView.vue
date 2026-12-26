@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { isPasswordLoginEnabled } from '@mb-browser/shared'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import { useSettingsStore } from '../stores/settings'
@@ -22,15 +23,29 @@ function handleLocaleChange(event: Event): void {
   void settings.setLocale(next)
 }
 
+// 托管试用版构建时设 VITE_PASSWORD_LOGIN=false：只开放 GitHub 登录（账号需管理员审核）
+const passwordLogin = isPasswordLoginEnabled(import.meta.env.VITE_PASSWORD_LOGIN)
+
 const githubProvider = computed(() => auth.oauthProviders.find(p => p.id === 'github'))
 const busy = computed(() => auth.loading || auth.oauthPending)
+const providersLoading = ref(true)
+
+async function loadProviders() {
+  providersLoading.value = true
+  try {
+    await auth.loadOAuthProviders()
+  }
+  finally {
+    providersLoading.value = false
+  }
+}
 
 onMounted(async () => {
   if (!auth.hydrated)
     await auth.hydrate()
   if (auth.username)
     username.value = auth.username
-  void auth.loadOAuthProviders()
+  void loadProviders()
 })
 
 async function finishLogin() {
@@ -79,7 +94,7 @@ function handleCancelOAuth() {
         </p>
       </div>
 
-      <form class="mb-login-form" @submit.prevent="handleSubmit">
+      <form v-if="passwordLogin" class="mb-login-form" @submit.prevent="handleSubmit">
         <div class="mb-field">
           <label class="mb-label" for="login-username">{{ t('auth.username') }}</label>
           <input
@@ -133,7 +148,30 @@ function handleCancelOAuth() {
         </button>
       </form>
 
-      <div v-if="githubProvider" class="mb-login-oauth" data-testid="login-oauth">
+      <!-- GitHub-only：没有表单，提示与错误放在 GitHub 按钮上方 -->
+      <template v-if="!passwordLogin">
+        <p
+          v-if="auth.notice"
+          class="mb-alert mb-alert--info mb-login-error"
+          data-testid="login-notice"
+          role="status"
+          aria-live="polite"
+        >
+          {{ auth.notice }}
+        </p>
+
+        <p
+          v-if="auth.error"
+          class="mb-alert mb-alert--danger mb-login-error"
+          data-testid="login-error"
+          role="alert"
+          aria-live="polite"
+        >
+          {{ auth.error }}
+        </p>
+      </template>
+
+      <div v-if="githubProvider" class="mb-login-oauth" :class="{ 'mb-login-oauth--only': !passwordLogin }" data-testid="login-oauth">
         <div v-if="auth.oauthPending" class="mb-login-oauth-pending" data-testid="login-oauth-pending" role="status" aria-live="polite">
           <p class="text-sm text-panel-muted">
             {{ t('auth.oauthWaiting') }}
@@ -151,11 +189,31 @@ function handleCancelOAuth() {
           v-else
           type="button"
           class="mb-btn mb-btn--block"
+          :class="{ 'mb-btn--primary': !passwordLogin }"
           data-testid="login-github"
           :disabled="busy"
           @click="handleGithubLogin"
         >
           {{ t('auth.signInWithGithub') }}
+        </button>
+        <p v-if="!passwordLogin" class="mb-login-hint text-xs text-panel-muted" data-testid="login-review-hint">
+          {{ t('auth.reviewHint') }}
+        </p>
+      </div>
+
+      <!-- GitHub-only 构建拿不到登录方式时（网络或服务端未配置），给出重试，避免空白卡片 -->
+      <div v-else-if="!passwordLogin" class="mb-login-oauth mb-login-oauth--only" data-testid="login-oauth-unavailable">
+        <p class="text-sm text-panel-muted" role="status" aria-live="polite">
+          {{ providersLoading ? t('auth.oauthLoading') : t('auth.oauthUnavailable') }}
+        </p>
+        <button
+          v-if="!providersLoading"
+          type="button"
+          class="mb-btn mb-btn--block"
+          data-testid="login-oauth-retry"
+          @click="loadProviders"
+        >
+          {{ t('auth.oauthRetry') }}
         </button>
       </div>
 

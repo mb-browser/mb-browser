@@ -71,6 +71,10 @@ declare global {
     VITE_HIDE_HOME: string;
     VITE_COMPRESSION: ViteCompression;
     VITE_API_BASE_URL?: string;
+    /** false / 0 / off / no：登录页只保留 GitHub 登录 */
+    VITE_PASSWORD_LOGIN?: string;
+    /** `owner/name`：登录页显示「下载桌面客户端」，链接到该仓库最新 Release */
+    VITE_RELEASES_REPO?: string;
   }
 
   /**

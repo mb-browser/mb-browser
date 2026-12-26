@@ -210,6 +210,29 @@ SAME_ORIGIN_PROXY=0 pnpm deploy:admin "https://<worker>.workers.dev"
 
 本地开发仍用 `pnpm dev:admin` + Vite 代理，无需设置 `VITE_API_BASE_URL`。
 
+### 只开放 GitHub 登录的托管环境
+
+公开试用环境可以只保留 GitHub 登录（ADR-023），并在登录页提供客户端下载：
+
+1. 管理员先用口令登录 Admin，在 **登录方式** 里绑定 GitHub。
+2. 部署 Admin 时设置构建变量：
+
+   ```bash
+   VITE_PASSWORD_LOGIN=false VITE_RELEASES_REPO=<owner>/<repo> \
+     pnpm deploy:admin "https://<worker>.workers.dev" "<pages-project>"
+   ```
+
+3. Desktop 安装包同样设置 `VITE_PASSWORD_LOGIN=false`（CI 从仓库变量读取，见 §10）。
+4. `VITE_PASSWORD_LOGIN` 只隐藏界面；要让管理员账号也无法用口令登录，在 D1 把它的 `password_hash` 设为 `!oauth-only`（与 GitHub 首次登录建出的账号相同），并删除不再需要的 `INITIAL_ADMIN_PASSWORD` secret：
+
+   ```bash
+   pnpm --filter @mb-browser/api exec wrangler d1 execute mb-browser-db --remote \
+     --command "UPDATE users SET password_hash='!oauth-only' WHERE username='admin' AND EXISTS (SELECT 1 FROM user_identities i WHERE i.user_id=users.id)"
+   pnpm --filter @mb-browser/api exec wrangler secret delete INITIAL_ADMIN_PASSWORD
+   ```
+
+   GitHub 授权出问题时，用同样方式给管理员写一个新的口令哈希即可恢复。
+
 ## 7. 配置 Admin（生产就绪）
 
 1. 打开 Pages 部署 URL，用 `admin` / `INITIAL_ADMIN_PASSWORD` 登录（生产没有默认口令；缺 `JWT_SECRET` 时登录返回 503）
@@ -246,6 +269,18 @@ API_BASE_URL=https://<worker> API_PASSWORD=<password> pnpm test:r2
 ## 10. Desktop 打包（可选：代理内核）
 
 生产包的内置 API 地址来自构建期 `VITE_API_BASE_URL`：本地打包复制 `apps/desktop/.env.production.example` 为 `.env.production` 并填写；CI `pack` job 从仓库变量 `VITE_API_BASE_URL` 注入，并设置 `MB_BROWSER_REQUIRE_API_BASE_URL=1`，变量缺失时构建失败，不会产出指向 `127.0.0.1:8787` 的安装包。CI workflow 声明最小 `permissions: contents: read`，第三方 action 固定到 commit SHA（注释标注对应版本）。
+
+可选构建变量 `VITE_PASSWORD_LOGIN=false`：登录页隐藏账号密码表单，只保留 GitHub 登录（托管试用版）；CI 从同名仓库变量读取，不设置则保留密码登录。
+
+### 发布到 GitHub Release
+
+推送与 `apps/desktop/package.json` 版本一致的 tag（如 `0.2.0`，不带 `v`）会触发 `.github/workflows/release.yml`：
+
+1. 先建草稿 Release；
+2. macOS（arm64 `dmg`）、Windows（x64 安装器）、Linux（x64 `AppImage` / `deb`）各自打包上传，每个文件另传一份不带版本号的固定名副本（如 `MB-Browser-macOS-arm64.dmg`），供 Admin 登录页的下载按钮使用；
+3. 全部成功后补上 `SHA256SUMS.txt` 并转为正式发布。任何平台失败只留下草稿。
+
+需要仓库变量 `VITE_API_BASE_URL`（必填）与 `VITE_PASSWORD_LOGIN`（可选）。安装包暂未签名，签名与公证见 [desktop-release-hardening.md](./runbooks/desktop-release-hardening.md)。私有仓库的 Release 访客无法下载，登录页的下载链接在仓库公开后才可用。
 
 `pnpm pack:win` / `pack:mac` / `pack:linux` 会**先自动取回并校验**对应平台的 mihomo（约 22MB），再打包；也可手动执行：
 

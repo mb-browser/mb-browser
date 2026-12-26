@@ -1,0 +1,158 @@
+name: Release
+
+# 推送 x.y.z 形式的 tag 时，三个平台打包并发布到 GitHub Release。
+# 流程：先建草稿 Release → 各平台打包上传 → 全部成功后才转为正式发布，
+# 任何一个平台失败都只留下草稿，访客看不到不完整的版本。
+#
+# 除了 electron-builder 产出的带版本号的文件，还会上传一份不带版本号的固定名副本，
+# 供 Admin 登录页用 releases/latest/download/<固定名> 直接下载
+# （固定名与 apps/admin/src/utils/client-download.ts 保持一致，单测会核对）。
+on:
+  push:
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  draft:
+    name: create draft release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Create draft release
+        shell: bash
+        run: |
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; reusing it"
+          else
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --verify-tag \
+              --title "MB Browser $TAG" --generate-notes
+          fi
+
+  pack:
+    name: pack (${{ matrix.os }})
+    needs: draft
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            script: pack:mac
+            assets: dmg
+          - os: windows-latest
+            script: pack:win
+            assets: exe
+          - os: ubuntu-latest
+            script: pack:linux
+            assets: appimage-deb
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      # 客户端连接的 API 与登录方式来自仓库变量（Settings → Variables）
+      VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+      VITE_PASSWORD_LOGIN: ${{ vars.VITE_PASSWORD_LOGIN }}
+      MB_BROWSER_REQUIRE_API_BASE_URL: '1'
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        with:
+          version: 9.15.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Require VITE_API_BASE_URL
+        shell: bash
+        run: |
+          if [ -z "${VITE_API_BASE_URL// }" ]; then
+            echo "::error::Repository variable VITE_API_BASE_URL is not set; refusing to package a desktop build pointing at 127.0.0.1"
+            exit 1
+          fi
+
+      - name: Check tag matches package version
+        shell: bash
+        run: |
+          version=$(node -p "require('./apps/desktop/package.json').version")
+          if [ "$version" != "$TAG" ]; then
+            echo "::error::Tag $TAG does not match apps/desktop/package.json version $version"
+            exit 1
+          fi
+
+      - name: Package desktop
+        run: pnpm run ${{ matrix.script }}
+
+      - name: Collect release files
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          out="$RUNNER_TEMP/release-files"
+          mkdir -p "$out"
+          # 每种类型必须恰好一个文件；复制原文件，再复制一份固定名
+          pick() {
+            local pattern="$1" stable="$2"
+            local matches=(apps/desktop/release/$pattern)
+            if [ "${#matches[@]}" -ne 1 ]; then
+              echo "::error::Expected exactly one file for $pattern, found ${#matches[@]}"
+              exit 1
+            fi
+            cp "${matches[0]}" "$out/"
+            cp "${matches[0]}" "$out/$stable"
+          }
+          case "${{ matrix.assets }}" in
+            dmg) pick '*.dmg' 'MB-Browser-macOS-arm64.dmg' ;;
+            exe) pick '*-setup.exe' 'MB-Browser-Windows-x64-setup.exe' ;;
+            appimage-deb)
+              pick '*.AppImage' 'MB-Browser-Linux-x64.AppImage'
+              pick '*.deb' 'MB-Browser-Linux-x64.deb'
+              ;;
+          esac
+          ls -la "$out"
+          echo "RELEASE_FILES_DIR=$out" >> "$GITHUB_ENV"
+
+      - name: Upload to draft release
+        shell: bash
+        run: gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "$RELEASE_FILES_DIR"/*
+
+  publish:
+    name: publish release
+    needs: pack
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Add checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/assets"
+          mkdir -p "$dir"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$dir" --skip-existing
+          (cd "$dir" && rm -f SHA256SUMS.txt && sha256sum -- * > SHA256SUMS.txt)
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "$dir/SHA256SUMS.txt"
+
+      - name: Publish
+        run: gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --latest

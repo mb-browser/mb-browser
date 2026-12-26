@@ -25,6 +25,8 @@ export default {
       loading: "加载中..."
     },
     login: {
+      tagline: "基于 Cloudflare 的多浏览器实例持久化控制平台",
+      signInTitle: "登录控制台",
       username: "账号",
       usernameRequired: "请输入账号",
       password: "密码",
@@ -37,7 +39,32 @@ export default {
         github: "使用 GitHub 登录",
         processing: "正在完成 GitHub 登录…",
         failed: "第三方登录失败，请重试",
-        adminOnly: "管理后台仅限管理员。普通用户请使用桌面客户端登录。"
+        adminOnly: "管理后台仅限管理员。普通用户请使用桌面客户端登录。",
+        adminHint: "管理后台仅限管理员。申请试用请下载桌面客户端，用 GitHub 登录后等待审核。",
+        loading: "正在获取登录方式…",
+        unavailable: "暂时无法使用 GitHub 登录，请检查网络后重试。",
+        retry: "重试"
+      },
+      download: {
+        title: "下载桌面客户端",
+        subtitle: "在桌面客户端中用 GitHub 登录，审核通过后即可开始使用。",
+        recommended: "推荐",
+        platform: {
+          macos: "macOS",
+          windows: "Windows",
+          linux: "Linux"
+        },
+        arch: {
+          macos: "Apple 芯片（arm64）",
+          windows: "64 位（x64）",
+          linux: "64 位（x64）"
+        },
+        dmg: "下载 .dmg",
+        exe: "下载安装程序",
+        appImage: "下载 AppImage",
+        deb: "下载 .deb",
+        allReleases: "全部版本与更新说明",
+        unsignedNote: "安装包暂未签名：macOS 首次打开请右键选择「打开」；Windows 出现 SmartScreen 提示时选择「更多信息 → 仍要运行」。"
       }
     },
     welcome: {

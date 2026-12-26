@@ -150,3 +150,15 @@ export interface AdminUserTrialInput {
   trialExpiresAt?: string | null
   extendDays?: number
 }
+
+/**
+ * 构建变量 `VITE_PASSWORD_LOGIN`：登录页是否显示账号密码表单。
+ * 默认显示（自建部署可以只用密码登录，ADR-023）；只有明确写 false / 0 / off / no 才隐藏，
+ * 用于只开放 GitHub 登录的托管试用环境。这只是界面开关，服务端的密码登录接口不受影响。
+ */
+export function isPasswordLoginEnabled(raw: string | boolean | undefined | null): boolean {
+  if (typeof raw === 'boolean')
+    return raw
+  const value = (raw ?? '').trim().toLowerCase()
+  return !['false', '0', 'off', 'no'].includes(value)
+}
