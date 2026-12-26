@@ -59,7 +59,8 @@ jobs:
             script: pack:linux
             assets: appimage-deb
     env:
-      GH_TOKEN: ${{ github.token }}
+      # 不在 job 级设置 GH_TOKEN：electron-builder 看到它会自动按 GitHub 生成更新信息并失败，
+      # 只在上传步骤里提供
       TAG: ${{ github.ref_name }}
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       # 客户端连接的 API 与登录方式来自仓库变量（Settings → Variables）
@@ -132,6 +133,8 @@ jobs:
 
       - name: Upload to draft release
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "$RELEASE_FILES_DIR"/*
 
   publish:
