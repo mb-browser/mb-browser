@@ -8,6 +8,8 @@ import {
 } from '../lib/browser-access.js'
 import { requestLog } from '../lib/request-log.js'
 import { apiError } from '../lib/http.js'
+import { TrialLimitError } from '../lib/trial.js'
+import { assertTrialTransferQuota } from '../lib/trial-storage.js'
 
 type AppEnv = {
   Bindings: Env
@@ -97,6 +99,16 @@ adminBrowserOwnerRouter.put('/:id/owner', async (c) => {
 
   if (target.id === fromUserId)
     return c.json({ ok: true, ownerUserId: target.id, ownerUsername: target.username })
+
+  // ADR-023：转入试用账号时校验其 Browser 数量与存储配额
+  try {
+    await assertTrialTransferQuota(c.env.BROWSERS_BUCKET, c.env.DB, target.id, browserId)
+  }
+  catch (err) {
+    if (err instanceof TrialLimitError)
+      return apiError(c, 403, err.code, err.message, err.details)
+    throw err
+  }
 
   await c.env.DB.prepare(
     'UPDATE browsers SET owner_user_id = ?, updated_at = ? WHERE id = ?',

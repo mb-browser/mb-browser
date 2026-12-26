@@ -12,6 +12,11 @@ interface __BaseEnv_Env {
 	ENVIRONMENT?: string;
 	/** 空库时首个 admin 的口令（`wrangler secret put INITIAL_ADMIN_PASSWORD`）。 */
 	INITIAL_ADMIN_PASSWORD?: string;
+	/** ADR-023：GitHub OAuth App（`wrangler secret put`）；两项都配置才启用 GitHub 登录。 */
+	GITHUB_CLIENT_ID?: string;
+	GITHUB_CLIENT_SECRET?: string;
+	/** ADR-023：允许作为 OAuth 回跳目标的 Admin 来源，逗号分隔（例如 https://admin.example.com）。 */
+	ADMIN_ORIGIN?: string;
 }
 declare namespace Cloudflare {
 	interface GlobalProps {

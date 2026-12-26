@@ -15,6 +15,7 @@
 | `JWT_SECRET` | 签发与校验用户登录 JWT | Admin、CLI、Desktop（登录后） | （生产应替换 dev 占位符） |
 | `CONFIG_ENCRYPTION_KEY` | 加密 D1 中的 R2 API 凭证 | 仅 Worker 内部 | `CONFIG_ENCRYPTION_KEY` |
 | `LICENSE_KEK` / `LICENSE_KEY_PEPPER` / `LICENSE_SIGNING_PRIVATE_KEY` | ADR-022 导出包许可：包装 DEK / license key 摘要 / 启动令牌签名 | 仅 Worker 内部 | — |
+| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`（可选） | ADR-023 GitHub 登录：GitHub OAuth App 凭据，两项都配才启用 | 仅 Worker 内部 | — |
 
 ```text
 用户登录 ──► JWT_SECRET 签发 JWT ──► 访问 /api/*
@@ -64,6 +65,22 @@ PROXY_SHARED_SECRET=... pnpm cf:put-secrets           # 可选：Admin 代理透
 - **未配置**：行为与之前相同，登录不受影响；只是经 Admin 登录的人可能共用一个限流桶。Admin → Setup 会显示 `proxy_secret` 提示项（不阻断）。
 - **泄露的后果**：持有者可以直连 Worker 并伪造任意客户端 IP，从而绕过按 IP 的登录限流与 (用户名, IP) 锁定。不涉及数据访问权限。泄露后两端一起轮换。
 - **轮换**：`PROXY_SHARED_SECRET=<新值> pnpm cf:put-secrets --rotate PROXY_SHARED_SECRET`，随后用同一个值重跑 `pnpm deploy:admin`。两步之间 Worker 会忽略代理透传的 IP（退回原逻辑），不会拒绝请求。
+
+## GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET（可选，ADR-023）
+
+启用 GitHub 登录与试用申请。两项**都**配置时 `GET /api/auth/oauth/providers` 才返回 `github`，客户端才显示 GitHub 登录按钮；缺任一项时 OAuth 接口返回 `oauth_disabled`，行为与只用密码登录的部署完全一样。
+
+- **准备 OAuth App**：GitHub → Settings → Developer settings → OAuth Apps → New。Authorization callback URL 填 `https://<your-worker>.<your-subdomain>.workers.dev/api/auth/oauth/github/callback`（Worker 自己的地址，不是 Admin 地址）。不需要申请任何 scope。
+- **上传**：两项都是普通 Worker secret，`pnpm cf:put-secrets` 不管它们，直接用 Wrangler：
+
+  ```bash
+  pnpm --filter @mb-browser/api exec wrangler secret put GITHUB_CLIENT_ID
+  pnpm --filter @mb-browser/api exec wrangler secret put GITHUB_CLIENT_SECRET
+  ```
+
+- **Admin 回跳来源**：Admin 端的 GitHub 登录还需要 Worker 变量 `ADMIN_ORIGIN`（不是 secret，写在 `wrangler.jsonc` 的 `vars`，逗号分隔多个来源，例如 `https://admin.example.com`）。未配置时只有 Desktop 能用 GitHub 登录；`ENVIRONMENT=local` 时额外允许 `http://localhost:*` / `http://127.0.0.1:*`。
+- **泄露的后果**：持有 client secret 的人可以冒充本部署向 GitHub 换取授权码对应的 token，但授权码只发给登记的回调地址（Worker）。不涉及本系统的账号或数据。泄露后在 GitHub 上重新生成 secret 并重新上传。
+- **GitHub 返回的 access token 不落库**：Worker 用它读一次用户资料后即丢弃。
 
 ## JWT_SECRET
 

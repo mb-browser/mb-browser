@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
@@ -22,12 +22,22 @@ function handleLocaleChange(event: Event): void {
   void settings.setLocale(next)
 }
 
+const githubProvider = computed(() => auth.oauthProviders.find(p => p.id === 'github'))
+const busy = computed(() => auth.loading || auth.oauthPending)
+
 onMounted(async () => {
   if (!auth.hydrated)
     await auth.hydrate()
   if (auth.username)
     username.value = auth.username
+  void auth.loadOAuthProviders()
 })
+
+async function finishLogin() {
+  await syncPreferencesAfterLogin()
+  const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/'
+  await router.replace(redirect)
+}
 
 async function handleSubmit() {
   try {
@@ -35,13 +45,25 @@ async function handleSubmit() {
       username: username.value,
       password: password.value,
     })
-    await syncPreferencesAfterLogin()
-    const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/'
-    await router.replace(redirect)
+    await finishLogin()
   }
   catch {
     // 错误通过 auth.error 展示
   }
+}
+
+async function handleGithubLogin() {
+  try {
+    await auth.loginWithOAuth('github')
+    await finishLogin()
+  }
+  catch {
+    // 错误 / 待审批提示通过 auth.error / auth.notice 展示
+  }
+}
+
+function handleCancelOAuth() {
+  void auth.cancelOAuthLogin()
 }
 </script>
 
@@ -83,6 +105,16 @@ async function handleSubmit() {
         </div>
 
         <p
+          v-if="auth.notice"
+          class="mb-alert mb-alert--info mb-login-error"
+          data-testid="login-notice"
+          role="status"
+          aria-live="polite"
+        >
+          {{ auth.notice }}
+        </p>
+
+        <p
           v-if="auth.error"
           class="mb-alert mb-alert--danger mb-login-error"
           data-testid="login-error"
@@ -95,11 +127,37 @@ async function handleSubmit() {
         <button
           type="submit"
           class="mb-btn mb-btn--primary mb-btn--block mb-login-submit"
-          :disabled="auth.loading"
+          :disabled="busy"
         >
           {{ auth.loading ? t('auth.signingIn') : t('auth.signIn') }}
         </button>
       </form>
+
+      <div v-if="githubProvider" class="mb-login-oauth" data-testid="login-oauth">
+        <div v-if="auth.oauthPending" class="mb-login-oauth-pending" data-testid="login-oauth-pending" role="status" aria-live="polite">
+          <p class="text-sm text-panel-muted">
+            {{ t('auth.oauthWaiting') }}
+          </p>
+          <button
+            type="button"
+            class="mb-btn mb-btn--block"
+            data-testid="login-oauth-cancel"
+            @click="handleCancelOAuth"
+          >
+            {{ t('auth.oauthCancel') }}
+          </button>
+        </div>
+        <button
+          v-else
+          type="button"
+          class="mb-btn mb-btn--block"
+          data-testid="login-github"
+          :disabled="busy"
+          @click="handleGithubLogin"
+        >
+          {{ t('auth.signInWithGithub') }}
+        </button>
+      </div>
 
       <div class="mb-login-foot">
         <span class="text-xs text-panel-muted">{{ t('settings.language') }}</span>

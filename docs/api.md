@@ -13,7 +13,7 @@
 | Admin / CLI / desktop | `Authorization: Bearer <JWT>` | `POST /login` 之后 |
 | Admin（pure-admin-thin） | `Authorization: Bearer <JWT>` | `POST /login` 之后 |
 
-公开（无需先验令牌）：`GET /health`、`POST /login`、`POST /refresh-token`、`POST /api/package-licenses/activate`（license key 自证）。
+公开（无需先验令牌）：`GET /health`、`POST /login`、`POST /refresh-token`、`POST /api/package-licenses/activate`（license key 自证），以及 GitHub 登录的 `GET /api/auth/oauth/providers`、`GET /api/auth/oauth/:provider/start`、`GET /api/auth/oauth/:provider/callback`、`POST /api/auth/oauth/exchange`（见下文「第三方登录」）。
 
 `POST /login` 请求体：`{ username, password, audience, clientType?, machineId? }`。
 
@@ -29,6 +29,45 @@
   - 成功时会话 `expires_at` 滑动到 `now + tokenTtl`，但不超过 `created_at + sessionMaxAgeSeconds`；已超过上限返回 `401 session_expired`。
 - `POST /api/auth/logout`：凭 `Authorization` 撤销当前会话，body 不再需要 `refreshToken`（旧客户端带上也忽略）；无 token 返回 401。
 - `PUT /api/admin/settings/auth`：可选 `sessionMaxAgeSeconds`（限幅 1–365 天，默认 30 天）；`GET` 返回 `sessionMaxAgeSeconds` / `defaultSessionMaxAgeSeconds`。
+- 账号状态（登录、refresh、OAuth exchange 共用）：`pending` → `403 account_pending`；`disabled` → `403 account_disabled`；试用已到期 → `403 trial_expired`。已登录请求在 `authMiddleware` 里同样判断试用到期，返回 `403 { error, code: 'trial_expired' }`（`POST /api/auth/logout` 除外）。`GET /api/auth/me` 多返回 `trialExpiresAt`。
+
+### 第三方登录与试用账号（[ADR-023](./adr/023-github-oauth-and-trial-accounts.md)）
+
+部署同时配置 `GITHUB_CLIENT_ID` 与 `GITHUB_CLIENT_SECRET` 才启用（见 [secrets.md](./secrets.md)）；未启用时下列 provider 相关接口返回 `404 oauth_disabled`。共享类型见 `@mb-browser/shared` 的 `oauth.ts`（含 `computePkceChallenge` / `generateOAuthRandom`）。
+
+登录流程（客户端视角）：
+
+1. 生成 `state` 与 PKCE `code_verifier`，`code_challenge = BASE64URL(SHA-256(code_verifier))`（只支持 S256）。
+2. 浏览器打开 `GET /api/auth/oauth/github/start?client=desktop|admin&redirect_uri=…&state=…&code_challenge=…&code_challenge_method=S256`。
+   - `redirect_uri`：desktop 只允许 `http://127.0.0.1:<端口>/…`（必须显式端口）；admin 只允许 Worker 变量 `ADMIN_ORIGIN` 中的来源（逗号分隔；`ENVIRONMENT=local` 额外允许 `http://localhost:*` / `http://127.0.0.1:*`）。都拒绝 userinfo 与 `#fragment`。不合规 → `400 oauth_invalid_redirect`。
+   - `state` 为 8–512 个可见 ASCII 字符，原样回传。
+   - 成功 → `302` 到 GitHub 授权页。服务端另生成发给 GitHub 的 state（D1 `oauth_flows`，10 分钟）以及与 GitHub 之间的 PKCE。
+3. GitHub 回调 `GET /api/auth/oauth/github/callback`（OAuth App 里登记这个地址）。state 无效 / 过期 / 已用 → `400 oauth_state_invalid`，**不重定向**。否则 `302` 回 `redirect_uri`：
+   - 成功：`?code=<一次性登录码>&state=<客户端 state>`。登录码 60 秒有效、只能用一次、绑定第 1 步的 `code_challenge`。
+   - 失败：`?error=<code>&state=…`，`code` 为 `oauth_access_denied`（用户取消）、`oauth_provider_error`（与 GitHub 通信失败）、`trial_closed`（待审批账号已达 `trial.max_pending`）、`oauth_account_too_new`（GitHub 账号注册不满 `trial.min_github_account_age_days`）。
+   - 首次登录的 GitHub 账号自动建本地账号：用户名 `gh-<login>`（小写，冲突时追加 4 位随机后缀），`role='user'`、`status='pending'`，口令为不可验证的占位值（只能 GitHub 登录，直到 Admin 设置口令）。**不按邮箱合并**已有账号。
+4. 客户端核对 `state` 后 `POST /api/auth/oauth/exchange`，body `{ code, codeVerifier, machineId? }`。响应与 `POST /login` 同结构（`{ success, data }` / `{ success: false, message, code, data: null }`）：
+   - `client=desktop` 建 `clientType='desktop'`、`audience='client'` 会话；`client=admin` 建 `clientType='admin'`、`audience='admin'` 会话，且要求 `role='admin'`，否则 `403 admin_only`。
+   - 登录码无效 / 过期 / 已用 / verifier 不匹配 → `400 oauth_code_invalid`（verifier 错误不会烧掉登录码）；账号状态错误见上文（`account_pending` 时不建会话）。
+
+已登录用户绑定 GitHub（浏览器跳转带不了 Bearer，所以绑定入口是 JSON 接口）：
+
+- `POST /api/auth/oauth/github/link`（Bearer）：body `{ client, redirectUri, state, codeChallenge }`，校验同 start，返回 `{ authorizeUrl }`；客户端用浏览器打开。回调成功时同样带 `code` + `state` 回跳；该 GitHub 身份已属于别的账号 → `error=oauth_identity_in_use`，当前账号已绑定另一个 GitHub 身份 → `error=oauth_identity_exists`。
+- `POST /api/auth/oauth/link/complete`（Bearer）：body `{ code, codeVerifier }`，登录码必须由同一用户发起，返回 `{ identity }`。绑定码不能用于 exchange，登录码也不能用于 link/complete。
+- `GET /api/auth/oauth/identities`（Bearer）：当前用户已绑定的身份。
+- `DELETE /api/auth/oauth/identities/:provider`（Bearer）：解绑；账号没有可用口令时 `409 oauth_unlink_forbidden`，未绑定 `404 oauth_identity_not_found`。
+
+限流：start / callback / exchange / link 各自按 IP 每分钟 20 次（link/complete 与 exchange 共用一个桶），超出 `429 rate_limited`。
+
+试用账号（`users.trial_expires_at` 非空）：
+
+- Admin `POST /api/admin/users/:id/approve` 放行 pending 账号（body `{ trial?: boolean }`，默认 `true`：试用期从现在起 `trial.duration_days` 天；`false` 直接转正式账号）；`POST /api/admin/users/:id/reject` 转为 `disabled`。非 pending → `409 user_not_pending`。
+- `PUT /api/admin/users/:id/trial`：`{ trialExpiresAt: ISO | null }`（设置 / 清空 = 转正式账号）或 `{ extendDays }`（从 max(当前到期, 现在) 起延长），二选一。
+- 配额按 Browser **owner** 计（ADR-018），共享池不受限：
+  - 新建 / 克隆 / 转交 / Admin 改 owner 到试用账号时，名下 Browser 数 ≥ `trial.max_browsers` → `403 quota_exceeded`（附 `quota: 'browsers'`、`limit`、`used`）。
+  - 同步提交（`POST /api/browsers/:id/sync/push`）、克隆、转入时按 R2 记录的对象大小计算存储量，超过 `trial.max_storage_bytes` → `403 quota_exceeded`（`quota: 'storage'`），提交被拒时删除本版本暂存。统计口径与缺口见 [security.md](./security.md#试用配额)。
+  - 导出包许可签发（`POST /api/browsers/:id/package-licenses`）与设置新代理（`PUT /api/browsers/:id/browser-config` 改 `proxy.server` 或换 `proxyProfileId`；Admin 给试用账号分配代理档案）默认 `403 trial_feature_disabled`，由 `trial.allow_package_export` / `trial.allow_proxy_profiles` 打开。
+- `GET/PUT /api/admin/settings/trial`：`{ maxBrowsers, maxStorageBytes, durationDays, allowPackageExport, allowProxyProfiles, maxPending, minGithubAccountAgeDays }`，默认 `2 / 200 MiB / 7 / false / false / 50 / 0`；PUT 可只传部分字段，类型错误 `400 invalid_body`，数值超范围夹紧。
 
 ## 请求关联（traceId）
 
@@ -56,6 +95,15 @@
 | GET | `/api/admin/client-logs/download?key=` | 下载诊断包（仅 admin；key 限定 `client-logs/*.zip`） |
 | GET/PUT | `/api/admin/settings/auth` | Token TTL（仅 admin） |
 | GET/PUT | `/api/admin/settings/snapshot` | History 每 Browser 快照上限（仅 admin；默认 20，夹紧 5–100） |
+| GET/PUT | `/api/admin/settings/trial` | 试用配额与防滥用配置（仅 admin；ADR-023） |
+| GET | `/api/auth/oauth/providers` | 已启用的第三方登录提供方（公开） |
+| GET | `/api/auth/oauth/:provider/start` | 发起第三方登录，302 到提供方（公开） |
+| GET | `/api/auth/oauth/:provider/callback` | 提供方回调，302 回客户端并附一次性登录码（公开） |
+| POST | `/api/auth/oauth/exchange` | 登录码 + PKCE verifier 换会话（公开，响应同 `/login`） |
+| POST | `/api/auth/oauth/:provider/link` | 已登录用户发起绑定，返回 `authorizeUrl`（JWT） |
+| POST | `/api/auth/oauth/link/complete` | 完成绑定（JWT） |
+| GET | `/api/auth/oauth/identities` | 当前用户已绑定的身份（JWT） |
+| DELETE | `/api/auth/oauth/identities/:provider` | 解绑（JWT；无可用口令时拒绝） |
 | POST | `/login` | Admin 登录（`success` + `data` pure-admin 格式） |
 | POST | `/refresh-token` | 刷新 JWT 对 |
 | GET | `/api/auth/me` | 当前用户（JWT） |
@@ -131,8 +179,11 @@
 | GET | `/api/browser-groups` | 浏览器分组列表（用户 metadata 选择） |
 | GET/POST/PUT/DELETE | `/api/admin/browser-groups` | 分组 CRUD（仅 admin） |
 | POST | `/api/auth/change-password` | 当前用户修改自己的密码（JWT；`{ currentPassword, newPassword }`；当前密码错误 → `401 password_incorrect`；成功后撤销该用户全部会话） |
-| GET/POST | `/api/admin/users` | 用户列表 / 创建（仅 admin） |
-| GET/PUT/DELETE | `/api/admin/users/:id` | 用户详情 / 更新（角色、状态、昵称、重置密码）/ 删除（仅 admin；不能禁用、降级或删除自己与最后一个 active admin；删除后其 Browser 回共享池） |
+| GET/POST | `/api/admin/users` | 用户列表 / 创建（仅 admin；`?status=pending` 为待审批筛选；列表项含 `trialExpiresAt`、`identities`） |
+| POST | `/api/admin/users/:id/approve` | 放行 pending 账号（仅 admin；`{ trial?: boolean }`，默认开始试用期） |
+| POST | `/api/admin/users/:id/reject` | 拒绝 pending 账号 → `disabled`（仅 admin） |
+| PUT | `/api/admin/users/:id/trial` | 设置 / 延长 / 清空试用到期（仅 admin；`trialExpiresAt` 或 `extendDays` 二选一） |
+| GET/PUT/DELETE | `/api/admin/users/:id` | 用户详情 / 更新（角色、状态 `active \| disabled`（`pending` 只由系统产生）、昵称、重置密码）/ 删除（仅 admin；不能禁用、降级或删除自己与最后一个 active admin；删除后其 Browser 回共享池） |
 | GET | `/api/browser-tags` | 启用中的标签列表（已登录；用户 metadata 选择） |
 | GET/POST | `/api/admin/browser-tags` | 标签列表 / 创建（仅 admin） |
 | GET/PUT/DELETE | `/api/admin/browser-tags/:id` | 标签详情 / 更新 / 删除（仅 admin） |

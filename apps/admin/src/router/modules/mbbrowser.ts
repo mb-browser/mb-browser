@@ -23,6 +23,18 @@ export default {
       },
     },
     {
+      // ADR-023：当前管理员的第三方登录绑定；从右上角用户菜单进入，不进侧栏
+      path: '/mbbrowser/account',
+      name: 'MbAccount',
+      component: () => import('@/views/mbbrowser/account.vue'),
+      meta: {
+        title: '账号与登录方式',
+        titleKey: 'mbbrowser.nav.account',
+        roles: ['admin'],
+        showLink: false,
+      },
+    },
+    {
       path: '/mbbrowser/users',
       name: 'MbUsers',
       component: () => import('@/views/mbbrowser/users.vue'),

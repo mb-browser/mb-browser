@@ -33,7 +33,14 @@ const en: typeof zh = {
       passwordRequired: "Please enter your password",
       submit: "Sign in",
       success: "Signed in successfully",
-      failed: "Sign in failed"
+      failed: "Sign in failed",
+      or: "or",
+      oauth: {
+        github: "Sign in with GitHub",
+        processing: "Finishing GitHub sign-in…",
+        failed: "Third-party sign-in failed. Please try again.",
+        adminOnly: "The admin console is for administrators only. Regular users should sign in with the desktop client."
+      }
     },
     welcome: {
       title: "Welcome to MB Browser Admin"

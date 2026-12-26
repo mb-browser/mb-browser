@@ -20,6 +20,9 @@ interface RuntimeVars {
   JWT_SECRET?: string
   CONFIG_ENCRYPTION_KEY?: string
   PROXY_SHARED_SECRET?: string
+  GITHUB_CLIENT_ID?: string
+  GITHUB_CLIENT_SECRET?: string
+  ADMIN_ORIGIN?: string
 }
 
 function vars(env: Env): RuntimeVars {
@@ -54,4 +57,34 @@ export function configEncryptionKey(env: Env): string {
 export function proxySharedSecret(env: Env): string | undefined {
   const secret = vars(env).PROXY_SHARED_SECRET?.trim()
   return secret || undefined
+}
+
+/** ADR-023：GitHub OAuth App 凭据；两项都配置才启用 GitHub 登录。 */
+export function githubOAuthCredentials(env: Env): { clientId: string, clientSecret: string } | null {
+  const clientId = vars(env).GITHUB_CLIENT_ID?.trim()
+  const clientSecret = vars(env).GITHUB_CLIENT_SECRET?.trim()
+  return clientId && clientSecret ? { clientId, clientSecret } : null
+}
+
+/**
+ * ADR-023：允许作为 OAuth 回跳目标的 Admin 来源（逗号分隔，按 URL origin 归一）。
+ * 无效项忽略；未配置返回空数组（admin 端 OAuth 不可用）。
+ */
+export function adminOrigins(env: Env): string[] {
+  const raw = vars(env).ADMIN_ORIGIN ?? ''
+  const origins: string[] = []
+  for (const part of raw.split(',')) {
+    const value = part.trim()
+    if (!value)
+      continue
+    try {
+      const url = new URL(value)
+      if (url.protocol === 'https:' || url.protocol === 'http:')
+        origins.push(url.origin)
+    }
+    catch {
+      // 忽略无效项
+    }
+  }
+  return origins
 }

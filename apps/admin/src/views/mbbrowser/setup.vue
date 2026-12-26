@@ -1,8 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { AuthSettings, HealthCheckItem, SetupStatusResponse, SnapshotSettings } from '@mb-browser/shared'
+import type { AuthSettings, HealthCheckItem, SetupStatusResponse, SnapshotSettings, TrialSettings } from '@mb-browser/shared'
 import { getMbApi } from '@/utils/mb-api'
+import { getTrialSettingsApi, updateTrialSettingsApi } from '@/api/admin-users'
+import { useApiErrorMessage } from '@/utils/api-error'
+import {
+  findInvalidTrialField,
+  TRIAL_FIELD_LIMITS,
+  trialFormToInput,
+  type TrialSettingsForm,
+  trialSettingsToForm,
+} from '@/utils/trial-settings'
 import { ElMessage } from 'element-plus'
 
 defineOptions({ name: 'MbSetup' })
@@ -21,6 +30,12 @@ const backupLastAt = ref<string | null>(null)
 const backupLastOk = ref<boolean | null>(null)
 const runningBackup = ref(false)
 const { t, te } = useI18n()
+const apiErrorMessage = useApiErrorMessage()
+
+// ADR-023：试用账号配额
+const trialSettings = ref<TrialSettings | null>(null)
+const trialForm = ref<TrialSettingsForm | null>(null)
+const savingTrial = ref(false)
 
 const ttlHint = computed(() => {
   const max = authSettings.value?.maxTokenTtlSeconds ?? 86_400
@@ -191,9 +206,49 @@ async function runBackupNow() {
   }
 }
 
-onMounted(() => {
+async function fetchTrialSettings() {
+  try {
+    const settings = await getTrialSettingsApi()
+    trialSettings.value = settings
+    trialForm.value = trialSettingsToForm(settings)
+  }
+  catch (e) {
+    ElMessage.error(apiErrorMessage(e, 'mbbrowser.setup.trial.loadFailed'))
+  }
+}
+
+async function saveTrialSettings() {
+  if (!trialForm.value)
+    return
+  const invalid = findInvalidTrialField(trialForm.value)
+  if (invalid) {
+    ElMessage.warning(t('mbbrowser.setup.trial.invalid', {
+      ...TRIAL_FIELD_LIMITS[invalid],
+      field: t(`mbbrowser.setup.trial.${invalid}`),
+    }))
+    return
+  }
+  savingTrial.value = true
+  try {
+    const settings = await updateTrialSettingsApi(trialFormToInput(trialForm.value, trialSettings.value))
+    trialSettings.value = settings
+    trialForm.value = trialSettingsToForm(settings)
+    ElMessage.success(t('mbbrowser.setup.trial.saved'))
+  }
+  catch (e) {
+    ElMessage.error(apiErrorMessage(e, 'mbbrowser.setup.trial.saveFailed'))
+  }
+  finally {
+    savingTrial.value = false
+  }
+}
+
+function refreshAll() {
   void fetchStatus()
-})
+  void fetchTrialSettings()
+}
+
+onMounted(refreshAll)
 </script>
 
 <template>
@@ -207,7 +262,7 @@ onMounted(() => {
           {{ t('mbbrowser.setup.description') }}
         </p>
       </div>
-      <el-button :loading="loading" @click="fetchStatus">
+      <el-button :loading="loading" @click="refreshAll">
         {{ t('mbbrowser.common.refresh') }}
       </el-button>
     </div>
@@ -325,6 +380,89 @@ onMounted(() => {
             :step="1"
             :precision="0"
           />
+        </el-form-item>
+      </el-form>
+    </div>
+
+    <div class="mt-6 rounded border border-gray-200 p-4" data-testid="setup-trial-settings">
+      <div class="mb-3 flex items-center justify-between">
+        <div>
+          <h3 class="text-base font-semibold">
+            {{ t('mbbrowser.setup.trial.title') }}
+          </h3>
+          <p class="text-sm text-gray-500">
+            {{ t('mbbrowser.setup.trial.description') }}
+          </p>
+        </div>
+        <el-button
+          type="primary"
+          :loading="savingTrial"
+          :disabled="!trialForm"
+          data-testid="setup-trial-save"
+          @click="saveTrialSettings"
+        >
+          {{ t('mbbrowser.setup.trial.save') }}
+        </el-button>
+      </div>
+      <el-form v-if="trialForm" label-width="220px" class="max-w-2xl">
+        <el-form-item :label="t('mbbrowser.setup.trial.maxBrowsers')">
+          <el-input-number
+            v-model="trialForm.maxBrowsers"
+            data-testid="setup-trial-max-browsers"
+            :min="TRIAL_FIELD_LIMITS.maxBrowsers.min"
+            :max="TRIAL_FIELD_LIMITS.maxBrowsers.max"
+            :step="1"
+            :precision="0"
+          />
+        </el-form-item>
+        <el-form-item :label="t('mbbrowser.setup.trial.maxStorageMiB')">
+          <el-input-number
+            v-model="trialForm.maxStorageMiB"
+            data-testid="setup-trial-max-storage"
+            :min="TRIAL_FIELD_LIMITS.maxStorageMiB.min"
+            :max="TRIAL_FIELD_LIMITS.maxStorageMiB.max"
+            :step="50"
+            :precision="0"
+          />
+        </el-form-item>
+        <el-form-item :label="t('mbbrowser.setup.trial.durationDays')">
+          <el-input-number
+            v-model="trialForm.durationDays"
+            data-testid="setup-trial-duration-days"
+            :min="TRIAL_FIELD_LIMITS.durationDays.min"
+            :max="TRIAL_FIELD_LIMITS.durationDays.max"
+            :step="1"
+            :precision="0"
+          />
+          <span class="ml-2 text-xs text-gray-500">{{ t('mbbrowser.setup.trial.durationDaysHint') }}</span>
+        </el-form-item>
+        <el-form-item :label="t('mbbrowser.setup.trial.allowPackageExport')">
+          <el-switch v-model="trialForm.allowPackageExport" data-testid="setup-trial-allow-package-export" />
+        </el-form-item>
+        <el-form-item :label="t('mbbrowser.setup.trial.allowProxyProfiles')">
+          <el-switch v-model="trialForm.allowProxyProfiles" data-testid="setup-trial-allow-proxy-profiles" />
+        </el-form-item>
+        <el-form-item :label="t('mbbrowser.setup.trial.maxPending')">
+          <el-input-number
+            v-model="trialForm.maxPending"
+            data-testid="setup-trial-max-pending"
+            :min="TRIAL_FIELD_LIMITS.maxPending.min"
+            :max="TRIAL_FIELD_LIMITS.maxPending.max"
+            :step="1"
+            :precision="0"
+          />
+          <span class="ml-2 text-xs text-gray-500">{{ t('mbbrowser.setup.trial.maxPendingHint') }}</span>
+        </el-form-item>
+        <el-form-item :label="t('mbbrowser.setup.trial.minGithubAccountAgeDays')">
+          <el-input-number
+            v-model="trialForm.minGithubAccountAgeDays"
+            data-testid="setup-trial-min-github-age"
+            :min="TRIAL_FIELD_LIMITS.minGithubAccountAgeDays.min"
+            :max="TRIAL_FIELD_LIMITS.minGithubAccountAgeDays.max"
+            :step="1"
+            :precision="0"
+          />
+          <span class="ml-2 text-xs text-gray-500">{{ t('mbbrowser.setup.trial.minGithubAccountAgeDaysHint') }}</span>
         </el-form-item>
       </el-form>
     </div>

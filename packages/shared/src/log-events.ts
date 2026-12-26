@@ -18,6 +18,11 @@ export const LOG_EVENTS = {
   /** 已轮换的 refresh token 被再次使用，会话已撤销。 */
   authRefreshReplay: 'auth.refresh.replay',
   authLogout: 'auth.logout',
+  // ADR-023：第三方登录
+  authOAuthLoginSuccess: 'auth.oauth.login.success',
+  authOAuthFail: 'auth.oauth.fail',
+  authOAuthAccountCreated: 'auth.oauth.account_created',
+  authOAuthIdentityLinked: 'auth.oauth.identity_linked',
   authPortableInjectFail: 'auth.portable.inject.fail',
   alertSkipped: 'alert.skipped',
   alertWebhookNon2xx: 'alert.webhook.non_2xx',

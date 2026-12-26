@@ -112,8 +112,21 @@ export const API_ROUTES = {
   health: '/health',
   auth: {
     changePassword: '/api/auth/change-password',
+    /** 当前用户资料（含试用到期 `trialExpiresAt`）。 */
+    me: '/api/auth/me' as const,
     /** 凭 access token 撤销当前会话。 */
     logout: '/api/auth/logout' as const,
+    // ADR-023：第三方登录。providers / start / callback / exchange 无需 JWT；link / identities 需要。
+    oauth: {
+      providers: '/api/auth/oauth/providers' as const,
+      start: (provider: string) => `/api/auth/oauth/${encodeURIComponent(provider)}/start` as const,
+      callback: (provider: string) => `/api/auth/oauth/${encodeURIComponent(provider)}/callback` as const,
+      exchange: '/api/auth/oauth/exchange' as const,
+      linkStart: (provider: string) => `/api/auth/oauth/${encodeURIComponent(provider)}/link` as const,
+      linkComplete: '/api/auth/oauth/link/complete' as const,
+      identities: '/api/auth/oauth/identities' as const,
+      identity: (provider: string) => `/api/auth/oauth/identities/${encodeURIComponent(provider)}` as const,
+    },
   },
   // ADR-022：导出包的公开许可接口（无 JWT，license key 自证）
   packageLicenses: {
@@ -127,6 +140,10 @@ export const API_ROUTES = {
       get: (id: string) => `/api/admin/users/${encodeURIComponent(id)}` as const,
       update: (id: string) => `/api/admin/users/${encodeURIComponent(id)}` as const,
       delete: (id: string) => `/api/admin/users/${encodeURIComponent(id)}` as const,
+      // ADR-023：待审批账号放行 / 拒绝；试用到期时间设置 / 延长 / 清空
+      approve: (id: string) => `/api/admin/users/${encodeURIComponent(id)}/approve` as const,
+      reject: (id: string) => `/api/admin/users/${encodeURIComponent(id)}/reject` as const,
+      trial: (id: string) => `/api/admin/users/${encodeURIComponent(id)}/trial` as const,
     },
     cloudflareAccounts: {
       list: '/api/admin/cloudflare-accounts',
@@ -138,6 +155,7 @@ export const API_ROUTES = {
     settings: {
       auth: '/api/admin/settings/auth',
       snapshot: '/api/admin/settings/snapshot',
+      trial: '/api/admin/settings/trial' as const,
     },
     ops: {
       d1Backup: '/api/admin/ops/d1-backup' as const,
@@ -293,6 +311,30 @@ export type ApiErrorCode =
   | 'password_too_short'
   | 'password_whitespace'
   | 'password_change_failed'
+  // 第三方登录与试用（ADR-023）
+  /** 本部署未配置该提供方（或提供方未知）。 */
+  | 'oauth_disabled'
+  | 'oauth_invalid_redirect'
+  | 'oauth_state_invalid'
+  | 'oauth_code_invalid'
+  /** 用户在提供方授权页取消。 */
+  | 'oauth_access_denied'
+  /** 与提供方换 token / 读用户信息失败。 */
+  | 'oauth_provider_error'
+  /** GitHub 账号注册时间不足 trial.min_github_account_age_days。 */
+  | 'oauth_account_too_new'
+  /** 该第三方身份已绑定到另一个账号。 */
+  | 'oauth_identity_in_use'
+  /** 当前账号已绑定了该提供方的另一个身份。 */
+  | 'oauth_identity_exists'
+  | 'oauth_identity_not_found'
+  /** 解绑后账号将没有任何登录方式（无可用口令）。 */
+  | 'oauth_unlink_forbidden'
+  | 'account_pending'
+  | 'trial_expired'
+  | 'trial_closed'
+  | 'trial_feature_disabled'
+  | 'quota_exceeded'
   // 用户管理
   | 'username_required'
   | 'username_exists'
@@ -300,6 +342,8 @@ export type ApiErrorCode =
   | 'user_create_failed'
   | 'user_update_failed'
   | 'user_delete_failed'
+  /** 放行 / 拒绝只适用于 pending 账号。 */
+  | 'user_not_pending'
   | 'cannot_disable_self'
   | 'cannot_demote_self'
   | 'cannot_delete_self'

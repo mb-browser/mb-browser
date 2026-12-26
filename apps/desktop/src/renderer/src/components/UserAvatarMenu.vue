@@ -4,6 +4,7 @@ import { onClickOutside } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
+import { describeTrialExpiry } from '../utils/trial-expiry'
 import ConfirmDialog from './ConfirmDialog.vue'
 
 const emit = defineEmits<{
@@ -26,6 +27,13 @@ const rootRef = ref<HTMLElement | null>(null)
 const initial = computed(() => {
   const name = auth.displayName?.trim() || 'U'
   return name.charAt(0).toUpperCase()
+})
+
+// 每次打开菜单重新计算，「剩余不足 2 天」随时间推移生效
+const trialExpiry = computed(() => {
+  if (!open.value)
+    return null
+  return describeTrialExpiry(auth.trialExpiresAt)
 })
 
 onClickOutside(rootRef, () => {
@@ -107,6 +115,14 @@ async function stopAllAndLogout(options?: { skipSync?: boolean }): Promise<void>
           </p>
           <p class="truncate text-xs text-panel-muted">
             {{ t('settings.account') }}
+          </p>
+          <p
+            v-if="trialExpiry"
+            class="truncate text-xs"
+            :class="trialExpiry.soon ? 'mb-user-trial--soon' : 'text-panel-muted'"
+            data-testid="user-trial-expiry"
+          >
+            {{ t('auth.trialUntil', { date: trialExpiry.date }) }}
           </p>
         </div>
       </div>

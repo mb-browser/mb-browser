@@ -13,6 +13,7 @@ import { getTagsForBrowsers } from '../lib/browser-tags.js'
 import { requestLog } from '../lib/request-log.js'
 import { apiError, parseJsonObject } from '../lib/http.js'
 import { purgeBrowserObjectsLogged } from '../lib/browser-purge.js'
+import { assertTrialBrowserQuota, TrialLimitError } from '../lib/trial.js'
 
 type AppEnv = {
   Bindings: Env
@@ -127,6 +128,16 @@ browsersRouter.post('/', async (c) => {
       return apiError(c, 400, 'user_not_found', 'User not found or inactive')
     ownerUserId = target.id
     ownerUsername = target.username
+  }
+
+  // ADR-023：试用账号拥有的 Browser 数量上限（按 owner 计，Admin 分配给试用账号同样受限）
+  try {
+    await assertTrialBrowserQuota(c.env.DB, ownerUserId)
+  }
+  catch (err) {
+    if (err instanceof TrialLimitError)
+      return apiError(c, 403, err.code, err.message, err.details)
+    throw err
   }
 
   await c.env.DB.prepare(

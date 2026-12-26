@@ -1,5 +1,6 @@
 import { getAppSetting } from './app-settings.js'
 import { pruneSyncLockRevocations } from './sync-lock-revocations.js'
+import { pruneOAuthFlows } from './oauth-flow.js'
 
 /** 心跳超过此时长仍为 running 的实例视为已崩溃，由每日 Cron 置为 stopped。 */
 export const INSTANCE_STALE_STOP_MS = 24 * 60 * 60 * 1000
@@ -29,6 +30,8 @@ export interface RuntimePruneResult {
   loginLockoutsDeleted: number
   /** 7 天前的锁吊销记录 */
   lockRevocationsDeleted: number
+  /** ADR-023：过期的 OAuth state / 一次性登录码 */
+  oauthFlowsDeleted: number
   retentionDays: number
 }
 
@@ -73,6 +76,7 @@ export async function pruneRuntimeTables(db: D1Database, nowMs: number): Promise
   ).bind(limiterCutoff).run()
 
   const lockRevocationsDeleted = await pruneSyncLockRevocations(db, nowMs)
+  const oauthFlowsDeleted = await pruneOAuthFlows(db, nowMs)
 
   return {
     instancesStopped: stopped.meta.changes ?? 0,
@@ -82,6 +86,7 @@ export async function pruneRuntimeTables(db: D1Database, nowMs: number): Promise
     rateLimitBucketsDeleted: buckets.meta.changes ?? 0,
     loginLockoutsDeleted: lockouts.meta.changes ?? 0,
     lockRevocationsDeleted,
+    oauthFlowsDeleted,
     retentionDays,
   }
 }

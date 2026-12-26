@@ -91,7 +91,24 @@ export default {
         tag_invalid: "Invalid tag",
         group_not_found: "Group not found",
         group_invalid: "Invalid group",
-        internal_error: "Server error. Please try again later."
+        internal_error: "Server error. Please try again later.",
+        account_pending: "Your trial request is waiting for administrator approval",
+        trial_expired: "Your trial has ended. Please contact the administrator.",
+        trial_closed: "Trial sign-ups are full. Please try again later.",
+        trial_feature_disabled: "This feature is not available to trial accounts",
+        quota_exceeded: "Trial account quota exceeded",
+        user_not_pending: "This account is no longer pending. Please refresh.",
+        oauth_disabled: "This sign-in provider is not enabled on this deployment",
+        oauth_invalid_redirect: "Redirect address not allowed. Check that the Worker's ADMIN_ORIGIN equals this Admin site's origin.",
+        oauth_state_invalid: "The sign-in request expired. Please start again.",
+        oauth_code_invalid: "The sign-in code is invalid or expired. Please start again.",
+        oauth_access_denied: "Authorization was cancelled on GitHub",
+        oauth_provider_error: "Could not reach GitHub. Please try again later.",
+        oauth_account_too_new: "This GitHub account is too new to request a trial",
+        oauth_identity_in_use: "This GitHub account is already linked to another user",
+        oauth_identity_exists: "This account is already linked to a different GitHub account. Unlink it first.",
+        oauth_identity_not_found: "No linked account for this provider",
+        oauth_unlink_forbidden: "This is the account's only sign-in method. Set a password before unlinking."
       },
       http: {
         "400": "Invalid request parameters",
@@ -120,7 +137,8 @@ export default {
       cloudflare: "Cloudflare",
       geoTemplates: "Geo Templates",
       proxyProfiles: "Proxy Profiles",
-      packageLicenses: "Package Licenses"
+      packageLicenses: "Package Licenses",
+      account: "Account & sign-in"
     },
     account: {
       changePassword: "Change password",
@@ -132,7 +150,27 @@ export default {
       newPasswordRequired: "New password is required",
       confirmPasswordRequired: "Please confirm your new password",
       passwordMismatch: "Passwords do not match",
-      passwordChanged: "Password updated. Please sign in again."
+      passwordChanged: "Password updated. Please sign in again.",
+      signInMethods: "Sign-in methods",
+      title: "Account & sign-in methods",
+      description: "Manage third-party sign-in for this administrator account. After linking GitHub you can sign in to Admin with GitHub.",
+      identities: "Linked accounts",
+      noIdentities: "No linked accounts yet",
+      linkGithub: "Link GitHub",
+      unlink: "Unlink",
+      unlinkConfirm: "Unlink {provider} account \"{login}\"? You will no longer be able to sign in with it.",
+      unlinked: "Unlinked",
+      linked: "Linked GitHub account {login}",
+      linking: "Finishing linking…",
+      linkFailed: "Linking failed",
+      loadFailed: "Failed to load sign-in methods",
+      providerDisabled: "GitHub sign-in is not enabled on this deployment (set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET on the Worker)",
+      table: {
+        provider: "Provider",
+        login: "Account",
+        linkedAt: "Linked at",
+        lastLoginAt: "Last sign-in"
+      }
     },
     passwordPolicy: {
       hint: "At least {min} characters, with no leading or trailing whitespace",
@@ -816,6 +854,25 @@ export default {
         saved: "Snapshot retention saved",
         saveFailed: "Failed to save snapshot retention"
       },
+      trial: {
+        title: "Trial accounts",
+        description: "Quotas and anti-abuse settings for trial accounts created by first-time GitHub sign-in. Only trial accounts are affected.",
+        save: "Save",
+        saved: "Trial settings saved",
+        saveFailed: "Failed to save trial settings",
+        loadFailed: "Failed to load trial settings",
+        maxBrowsers: "Browsers per account",
+        maxStorageMiB: "Storage per account (MiB)",
+        durationDays: "Trial length (days)",
+        durationDaysHint: "Counted from approval",
+        allowPackageExport: "Allow portable package export",
+        allowProxyProfiles: "Allow proxies / proxy profiles",
+        maxPending: "Max pending accounts",
+        maxPendingHint: "New first-time GitHub sign-ins are refused once reached",
+        minGithubAccountAgeDays: "Min GitHub account age (days)",
+        minGithubAccountAgeDaysHint: "0 = no requirement",
+        invalid: "Enter a whole number between {min} and {max}: {field}"
+      },
       nextSteps: {
         title: "Next steps if checks fail",
         d1: "D1 / migrations: {cmd}",
@@ -998,14 +1055,49 @@ export default {
       },
       statuses: {
         active: "Active",
-        disabled: "Disabled"
+        disabled: "Disabled",
+        pending: "Pending"
+      },
+      filter: {
+        label: "Status",
+        all: "All statuses"
+      },
+      trialExpired: "Expired",
+      trialNone: "Not a trial account",
+      approve: {
+        action: "Approve",
+        title: "Approve \"{username}\"",
+        startTrial: "Start trial",
+        startTrialHint: "Starts a trial for the length set in Setup → Trial accounts. Uncheck to make it a regular account right away.",
+        confirm: "Approve",
+        done: "Approved"
+      },
+      reject: {
+        action: "Reject",
+        confirm: "Reject the trial request from \"{username}\"? The account will be disabled; signing in again with the same GitHub account will report it as disabled.",
+        done: "Rejected"
+      },
+      trial: {
+        action: "Trial",
+        title: "Trial · {username}",
+        current: "Current expiry",
+        extendDays: "Extend by days",
+        extend: "Extend",
+        setDate: "Set expiry",
+        applyDate: "Set",
+        dateRequired: "Please pick an expiry time",
+        clear: "Make regular account",
+        clearConfirm: "Clear the trial expiry of \"{username}\" and make it a regular account?",
+        updated: "Trial updated"
       },
       table: {
         username: "Username",
         nickname: "Nickname",
         role: "Role",
         status: "Status",
-        created: "Created"
+        created: "Created",
+        trial: "Trial expiry",
+        identities: "Linked accounts"
       },
       dialog: {
         addTitle: "Add user",

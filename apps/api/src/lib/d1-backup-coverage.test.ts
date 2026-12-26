@@ -47,6 +47,13 @@ describe('D1 backup table guard', () => {
       expect(reason.length).toBeGreaterThan(0)
   })
 
+  it('backs up user_identities after users and excludes the ephemeral oauth_flows (ADR-023)', () => {
+    const order: string[] = [...D1_BACKUP_RESTORE_ORDER]
+    expect(D1_BACKUP_TABLES).toContain('user_identities')
+    expect(order.indexOf('users')).toBeLessThan(order.indexOf('user_identities'))
+    expect(D1_BACKUP_EXCLUDED.oauth_flows).toBeTruthy()
+  })
+
   it('backs up the package license tables in FK order', () => {
     const order: string[] = [...D1_BACKUP_RESTORE_ORDER]
     for (const t of ['package_licenses', 'package_license_activations', 'package_license_launches'])

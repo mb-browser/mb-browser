@@ -12,6 +12,7 @@ import { pruneRuntimeTables } from './lib/runtime-retention.js'
 import { getLogPersistLevels } from './lib/log-levels.js'
 import { apiLogger, runWithRequestLogPersist } from './lib/logger.js'
 import { authRouter } from './routes/auth.js'
+import { oauthRouter } from './routes/auth-oauth.js'
 import { mePreferencesRouter } from './routes/me-preferences.js'
 import { meInboxRouter } from './routes/me-inbox.js'
 import { browsersRouter } from './routes/browsers.js'
@@ -83,6 +84,8 @@ app.use('/refresh-token', accessLogMiddleware)
 app.use('/api/*', authMiddleware)
 // pure-admin-thin 期望 POST /login 与 POST /refresh-token 位于 API 根路径
 app.route('/', authRouter)
+// ADR-023：第三方登录（providers / start / callback / exchange 在 authMiddleware 的公开名单里）
+app.route('/api/auth/oauth', oauthRouter)
 app.route('/api/auth', authRouter)
 
 app.get('/', (c) => {

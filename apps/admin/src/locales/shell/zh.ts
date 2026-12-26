@@ -31,7 +31,14 @@ export default {
       passwordRequired: "请输入密码",
       submit: "登录",
       success: "登录成功",
-      failed: "登录失败"
+      failed: "登录失败",
+      or: "或",
+      oauth: {
+        github: "使用 GitHub 登录",
+        processing: "正在完成 GitHub 登录…",
+        failed: "第三方登录失败，请重试",
+        adminOnly: "管理后台仅限管理员。普通用户请使用桌面客户端登录。"
+      }
     },
     welcome: {
       title: "欢迎使用 MB Browser 管理后台"

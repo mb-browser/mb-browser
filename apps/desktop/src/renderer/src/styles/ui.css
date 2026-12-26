@@ -1106,6 +1106,23 @@ html.dark .mb-select {
   margin-top: 16px;
 }
 
+/* ADR-023：第三方登录入口，位于口令表单下方 */
+.mb-login-oauth {
+  margin-top: 12px;
+}
+
+.mb-login-oauth .mb-btn {
+  height: 36px;
+  font-size: 13.5px;
+}
+
+.mb-login-oauth-pending {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: center;
+}
+
 /* ---------- 用户头像下拉（对齐 vben UserDropdown 结构） ---------- */
 .mb-user-menu {
   position: relative;
@@ -2327,4 +2344,10 @@ html.dark .mb-select {
   .mb-modal-foot {
     flex-wrap: wrap;
   }
+}
+
+/* 用户菜单：试用即将到期（不足 2 天）时用警示色 */
+.mb-user-trial--soon {
+  color: hsl(var(--warning-text));
+  font-weight: 500;
 }

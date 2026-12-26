@@ -199,6 +199,17 @@ function formatIpcError(info: IpcErrorInfo): string {
       return translate('error.code.credentialsRequired')
     case 'api_unhealthy':
       return translate('error.code.apiUnhealthy')
+    // ADR-023 试用账号
+    case 'trial_expired':
+      return translate('error.code.trialExpired')
+    case 'quota_exceeded':
+      if (info.quota === 'browsers')
+        return translate('error.code.quotaExceededBrowsers')
+      if (info.quota === 'storage')
+        return translate('error.code.quotaExceededStorage')
+      return translate('error.code.quotaExceeded')
+    case 'trial_feature_disabled':
+      return translate('error.code.trialFeatureDisabled')
     default:
       break
   }

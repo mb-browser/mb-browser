@@ -353,6 +353,12 @@ Admin 维护 geo lookup URL 与 field map；Desktop 启动时经代理探测（[
 | 创建用户 | 用户名、密码、角色（`admin` / `user`） |
 | 编辑 | 修改密码、角色、`status`（`active` / `disabled`） |
 | 删除 | 移除用户（不可删除当前登录中的自己） |
+| 待审批（ADR-023） | 状态筛选选 **待审批**；**放行**（默认开始试用期，可取消勾选直接转正式账号）/ **拒绝**（转为 `disabled`） |
+| 试用期 | 列表显示试用到期与绑定的 GitHub 账号；**试用期** 对话框可延长 N 天、指定到期时间或转为正式账号 |
+
+试用配额（Browser 数、存储、试用天数、导出 / 代理开关、待审批上限、GitHub 账号最少注册天数）在 **Setup → 试用账号** 修改。
+
+Admin 的 GitHub 登录（可选）：Worker 需配置 `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`，并把 Worker 变量 `ADMIN_ORIGIN` 设为 Admin 站点来源（如 `https://admin.example.com`）；GitHub OAuth App 的回调地址填 Worker 的 `/api/auth/oauth/github/callback`，不是 Admin 地址（见 [secrets.md](./secrets.md#github_client_id--github_client_secret可选adr-023)）。Admin 仍只允许 `admin` 角色：管理员先用口令登录，在右上角用户菜单 → **登录方式** 绑定 GitHub，之后才能在登录页用 GitHub 登录。
 
 权限模型：
 
@@ -424,6 +430,22 @@ pnpm cli settings set apiBaseUrl http://127.0.0.1:8787
 ```
 
 登录后 JWT 与 URL 均保存在 `~/.mb-browser/settings.json`（与 CLI 共用）。
+
+#### GitHub 登录（可选，ADR-023）
+
+API 配置了 `GITHUB_CLIENT_ID` 与 `GITHUB_CLIENT_SECRET`（见 [secrets.md](./secrets.md#github_client_id--github_client_secret可选adr-023)）时，登录页在口令表单下方多一个 **使用 GitHub 登录** 按钮；登录页打开时调用 `GET /api/auth/oauth/providers`，没启用或请求失败就不显示按钮。
+
+流程（RFC 8252 回环重定向，逻辑在 core `auth/oauth-login.ts`，Desktop 主进程只负责打开浏览器与 IPC）：
+
+1. 主进程在 `127.0.0.1` 上开一个只接一次回调的临时 HTTP 端口（端口由系统分配），生成 `state` 与 PKCE verifier；
+2. 用**系统默认浏览器**打开 `<API>/api/auth/oauth/github/start?client=desktop&redirect_uri=http://127.0.0.1:<端口>/callback&…`，登录页显示「已在浏览器中打开 GitHub 授权…」和 **取消**；
+3. 在浏览器里完成 GitHub 授权后，API 跳回本机端口，页面提示「可以返回 MB Browser 了」，Desktop 核对 `state` 后用一次性登录码 + verifier 换会话，窗口自动回到前台。会话与口令登录存在同一处、续期方式相同。
+
+需要注意：
+
+- 等待授权最多 5 分钟，超时或点 **取消** 都会关闭本地端口，可直接重试；同一时间只能有一个 GitHub 登录在进行。
+- GitHub 账号第一次登录会自动建一个**待审批**账号（用户名 `gh-<login>`），登录页提示「已提交试用申请，等待管理员审核」；Admin 在 Users 页放行后，再点一次 GitHub 登录即可进入。试用到期、名额已满（`trial_closed`）、账号被拒绝都会给出对应提示。
+- 防火墙 / 安全软件需允许 Desktop 在 `127.0.0.1` 上监听（不对外网开放）。系统没有默认浏览器时无法使用 GitHub 登录，请改用口令（需 Admin 为该账号设置口令）。
 
 ### 9.2 Settings — API Connection
 

@@ -22,6 +22,8 @@ import { ensureTagDefinitionBySlug, getTagsForBrowser, getTagsForBrowsers } from
 import { ensureBundleMatchesHead, withBrowserQuiesced } from './browser-snapshots.js'
 import { purgeBrowserObjects } from './browser-purge.js'
 import { insertSyncLog } from './sync-log.js'
+import { assertTrialBrowserQuota, trialOwnerOf } from './trial.js'
+import { assertTrialStorageQuota } from './trial-storage.js'
 import {
   bundleKey,
   manifestKey,
@@ -101,6 +103,13 @@ export async function cloneBrowserFromSource(
     if (!target)
       throw new Error('Owner user not found or inactive')
     ownerUserId = target.id
+  }
+
+  // ADR-023：新 Browser 的 owner 是试用账号时，数量与存储（复制的源 bundle 计入）都要在配额内
+  await assertTrialBrowserQuota(db, ownerUserId)
+  if (await trialOwnerOf(db, ownerUserId)) {
+    const sourceBundle = await bucket.head(bundleKey(sourceBrowserId))
+    await assertTrialStorageQuota(bucket, db, ownerUserId, { extraBytes: sourceBundle?.size ?? 0 })
   }
 
   // 分叉默认轮换指纹，避免同 seed 双活会话；显式 seed 优先

@@ -39,6 +39,8 @@ import {
 } from '../lib/sync-failures.js'
 import { consumeD1Bucket } from '../lib/rate-limit.js'
 import { apiError, parseJsonObject } from '../lib/http.js'
+import { TrialLimitError } from '../lib/trial.js'
+import { assertTrialStorageQuota } from '../lib/trial-storage.js'
 
 type AppEnv = {
   Bindings: Env
@@ -314,7 +316,7 @@ browserSyncRouter.post('/:id/sync/push', async (c) => {
     await deleteStagingStorageState(bucket, browserId, version.version).catch(() => {})
   }
 
-  const browser = await c.env.DB.prepare('SELECT id FROM browsers WHERE id = ?').bind(browserId).first()
+  const browser = await c.env.DB.prepare('SELECT id, owner_user_id FROM browsers WHERE id = ?').bind(browserId).first<{ id: string, owner_user_id: string | null }>()
   if (!browser)
     return c.json({ error: 'Browser not found' }, 404)
 
@@ -348,6 +350,25 @@ browserSyncRouter.post('/:id/sync/push', async (c) => {
   if (!storageCheck.ok) {
     await discardStaging()
     return apiError(c, storageCheck.status, storageCheck.code, storageCheck.error)
+  }
+
+  // ADR-023：owner 是试用账号时按「提交后」的存储量校验（R2 记录的对象大小，见 trial-storage.ts）。
+  // 谁推送不重要——共享给别人用的试用 Browser 同样算在 owner 名下。
+  try {
+    await assertTrialStorageQuota(bucket, c.env.DB, browser.owner_user_id, {
+      projection: {
+        browserId,
+        files: version.files,
+        stagedBundleKey: version.type === 'full' ? bundleStagingKey(browserId, version.version) : undefined,
+      },
+    })
+  }
+  catch (err) {
+    if (err instanceof TrialLimitError) {
+      await discardStaging()
+      return apiError(c, 403, err.code, err.message, err.details)
+    }
+    throw err
   }
 
   // 不信任客户端时钟：版本时间以服务端为准（GC 排序依赖它）

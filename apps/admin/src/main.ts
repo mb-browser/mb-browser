@@ -1,3 +1,5 @@
+// 必须最先执行：在 router 创建前收走 OAuth 回跳参数（见文件内说明）
+import "./oauth-callback-capture";
 import App from "./App.vue";
 import router from "./router";
 import { setupStore } from "@/store";

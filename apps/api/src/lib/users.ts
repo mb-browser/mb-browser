@@ -5,6 +5,7 @@ import {
   type AdminUserPublic,
   type AdminUserUpdateInput,
   type PasswordPolicyViolation,
+  type UserIdentitySummary,
   type UserRole,
   type UserStatus,
 } from '@mb-browser/shared'
@@ -27,12 +28,16 @@ export interface UserRow {
   role: string
   permissions: string
   status: string
+  /** ADR-023：非空即试用账号（ISO 时间）。 */
+  trial_expires_at: string | null
   created_at: string
   updated_at: string
 }
 
 export const USER_ROLES: readonly UserRole[] = ['admin', 'user']
-export const USER_STATUSES: readonly UserStatus[] = ['active', 'disabled']
+export const USER_STATUSES: readonly UserStatus[] = ['active', 'pending', 'disabled']
+/** 管理员可直接写入的状态；pending 只由第三方首次登录产生，放行 / 拒绝走专门接口。 */
+export const ASSIGNABLE_USER_STATUSES: readonly UserStatus[] = ['active', 'disabled']
 
 /** 口令不符合 shared 的统一规则；路由按 code 返回 400。 */
 export class PasswordPolicyError extends Error {
@@ -55,7 +60,7 @@ export function rolePermissions(role: UserRole): string[] {
   return ['read:client:config', 'read:browsers', 'use:client']
 }
 
-export function rowToPublic(row: UserRow): AdminUserPublic {
+export function rowToPublic(row: Omit<UserRow, 'password_hash' | 'permissions'>, identities?: UserIdentitySummary[]): AdminUserPublic {
   return {
     id: row.id,
     username: row.username,
@@ -63,16 +68,38 @@ export function rowToPublic(row: UserRow): AdminUserPublic {
     avatar: row.avatar,
     role: row.role as UserRole,
     status: row.status as UserStatus,
+    trialExpiresAt: row.trial_expires_at ?? null,
+    ...(identities ? { identities } : {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }
 }
 
-export async function listUsers(db: D1Database): Promise<AdminUserPublic[]> {
-  const { results } = await db.prepare(
-    'SELECT id, username, nickname, avatar, role, status, created_at, updated_at FROM users ORDER BY created_at ASC',
-  ).all()
-  return (results ?? []).map(row => rowToPublic(row as unknown as UserRow))
+export async function listUserIdentitySummaries(db: D1Database, userId?: string): Promise<Map<string, UserIdentitySummary[]>> {
+  const stmt = userId
+    ? db.prepare('SELECT user_id, provider, login FROM user_identities WHERE user_id = ? ORDER BY provider').bind(userId)
+    : db.prepare('SELECT user_id, provider, login FROM user_identities ORDER BY provider')
+  const { results } = await stmt.all<{ user_id: string, provider: string, login: string | null }>()
+  const byUser = new Map<string, UserIdentitySummary[]>()
+  for (const row of results ?? []) {
+    const list = byUser.get(row.user_id) ?? []
+    list.push({ provider: row.provider as UserIdentitySummary['provider'], login: row.login })
+    byUser.set(row.user_id, list)
+  }
+  return byUser
+}
+
+export async function listUsers(db: D1Database, filter: { status?: UserStatus } = {}): Promise<AdminUserPublic[]> {
+  const columns = 'id, username, nickname, avatar, role, status, trial_expires_at, created_at, updated_at'
+  const stmt = filter.status
+    ? db.prepare(`SELECT ${columns} FROM users WHERE status = ? ORDER BY created_at ASC`).bind(filter.status)
+    : db.prepare(`SELECT ${columns} FROM users ORDER BY created_at ASC`)
+  const { results } = await stmt.all()
+  const identities = await listUserIdentitySummaries(db)
+  return (results ?? []).map((row) => {
+    const user = row as unknown as UserRow
+    return rowToPublic(user, identities.get(user.id) ?? [])
+  })
 }
 
 export async function getUserById(db: D1Database, id: string): Promise<UserRow | null> {
@@ -141,7 +168,7 @@ export async function updateUser(
       throw new Error('Cannot demote the last active admin')
   }
 
-  if (existing.role === 'admin' && nextStatus === 'disabled') {
+  if (existing.role === 'admin' && nextStatus !== 'active') {
     const admins = await countActiveAdmins(db, id)
     if (admins === 0)
       throw new Error('Cannot disable the last active admin')
@@ -199,7 +226,7 @@ export async function updateUser(
       .run()
   }
 
-  if (input.status === 'disabled' && existing.status !== 'disabled')
+  if (input.status !== undefined && input.status !== 'active' && existing.status === 'active')
     await revokeAllUserSessions(db, id)
 
   const row = await getUserById(db, id)
@@ -254,6 +281,94 @@ export async function deleteUser(
 
 export function isUserActive(row: Pick<UserRow, 'status'>): boolean {
   return row.status === 'active'
+}
+
+/** 放行 / 拒绝 / 试用期调整的类型化失败原因。 */
+export class UserLifecycleError extends Error {
+  constructor(readonly code: 'user_not_found' | 'user_not_pending' | 'invalid_body', message: string) {
+    super(message)
+    this.name = 'UserLifecycleError'
+  }
+}
+
+async function requireUser(db: D1Database, id: string): Promise<UserRow> {
+  const row = await getUserById(db, id)
+  if (!row)
+    throw new UserLifecycleError('user_not_found', 'User not found')
+  return row
+}
+
+async function publicUser(db: D1Database, id: string): Promise<AdminUserPublic> {
+  const row = await requireUser(db, id)
+  const identities = await listUserIdentitySummaries(db, id)
+  return rowToPublic(row, identities.get(id) ?? [])
+}
+
+/**
+ * ADR-023 §3：放行 pending 账号。trial=true（默认）从现在起按 durationDays 开始试用期；
+ * false 直接转为正式账号。条件更新只命中 pending，重复放行返回 user_not_pending。
+ */
+export async function approvePendingUser(
+  db: D1Database,
+  id: string,
+  options: { trial: boolean, durationDays: number, nowMs?: number },
+): Promise<AdminUserPublic> {
+  await requireUser(db, id)
+  const nowMs = options.nowMs ?? Date.now()
+  const trialExpiresAt = options.trial ? new Date(nowMs + options.durationDays * 86_400_000).toISOString() : null
+  const result = await db.prepare(
+    `UPDATE users SET status = 'active', trial_expires_at = ?, updated_at = ?
+     WHERE id = ? AND status = 'pending'`,
+  ).bind(trialExpiresAt, new Date(nowMs).toISOString(), id).run()
+  if (!result.meta.changes)
+    throw new UserLifecycleError('user_not_pending', 'Only pending accounts can be approved')
+  return publicUser(db, id)
+}
+
+/** 拒绝 pending 账号：转为 disabled（保留行，避免同一 GitHub 账号再次登录又建出新的待审批账号）。 */
+export async function rejectPendingUser(db: D1Database, id: string): Promise<AdminUserPublic> {
+  await requireUser(db, id)
+  const result = await db.prepare(
+    `UPDATE users SET status = 'disabled', updated_at = ? WHERE id = ? AND status = 'pending'`,
+  ).bind(new Date().toISOString(), id).run()
+  if (!result.meta.changes)
+    throw new UserLifecycleError('user_not_pending', 'Only pending accounts can be rejected')
+  await revokeAllUserSessions(db, id)
+  return publicUser(db, id)
+}
+
+/**
+ * 设置 / 延长 / 清空试用期。清空即转为正式账号；延长从 max(当前到期, 现在) 起算，
+ * 所以对已过期的试用账号延长会从现在重新开始。
+ */
+export async function setUserTrial(
+  db: D1Database,
+  id: string,
+  input: { trialExpiresAt?: string | null, extendDays?: number },
+  nowMs: number = Date.now(),
+): Promise<AdminUserPublic> {
+  const existing = await requireUser(db, id)
+  let next: string | null
+  if (input.extendDays !== undefined) {
+    if (!Number.isFinite(input.extendDays) || input.extendDays <= 0 || input.extendDays > 3650)
+      throw new UserLifecycleError('invalid_body', 'extendDays must be between 1 and 3650')
+    const current = existing.trial_expires_at ? Date.parse(existing.trial_expires_at) : Number.NaN
+    const base = Number.isFinite(current) ? Math.max(current, nowMs) : nowMs
+    next = new Date(base + Math.floor(input.extendDays) * 86_400_000).toISOString()
+  }
+  else if (input.trialExpiresAt === null) {
+    next = null
+  }
+  else {
+    const parsed = typeof input.trialExpiresAt === 'string' ? Date.parse(input.trialExpiresAt) : Number.NaN
+    if (!Number.isFinite(parsed))
+      throw new UserLifecycleError('invalid_body', 'trialExpiresAt must be an ISO date or null')
+    next = new Date(parsed).toISOString()
+  }
+  await db.prepare('UPDATE users SET trial_expires_at = ?, updated_at = ? WHERE id = ?')
+    .bind(next, new Date(nowMs).toISOString(), id)
+    .run()
+  return publicUser(db, id)
 }
 
 export type PasswordChangeErrorCode =

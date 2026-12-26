@@ -91,6 +91,11 @@ export function useNav() {
     emitter.emit("openChangePassword");
   }
 
+  /** ADR-023：账号与登录方式（第三方登录绑定） */
+  function openAccount() {
+    router.push("/mbbrowser/account");
+  }
+
   function backTopMenu() {
     router.push(getTopMenu()?.path);
   }
@@ -140,6 +145,7 @@ export function useNav() {
     layout,
     logout,
     openChangePassword,
+    openAccount,
     routers,
     $storage,
     isFullscreen,

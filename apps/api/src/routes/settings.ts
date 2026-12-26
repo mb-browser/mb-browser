@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
-import type { AuthSettingsInput, SnapshotSettingsInput } from '@mb-browser/shared'
+import type { AuthSettingsInput, SnapshotSettingsInput, TrialSettingsInput } from '@mb-browser/shared'
+import { getTrialSettings, TrialSettingsValidationError, updateTrialSettings } from '../lib/trial.js'
 import { getAuthSettings, updateAuthSettings } from '../lib/app-settings.js'
 import { getSnapshotSettings, updateSnapshotSettings } from '../lib/snapshot-settings.js'
 import { apiError, parseJsonObject } from '../lib/http.js'
@@ -49,4 +50,23 @@ settingsRouter.put('/snapshot', async (c) => {
 
   const settings = await updateSnapshotSettings(c.env.DB, body)
   return c.json(settings)
+})
+
+/** ADR-023：试用配额与防滥用配置。 */
+settingsRouter.get('/trial', async (c) => {
+  return c.json(await getTrialSettings(c.env.DB))
+})
+
+settingsRouter.put('/trial', async (c) => {
+  const body = await parseJsonObject<TrialSettingsInput>(c)
+  if (!body)
+    return apiError(c, 400, 'invalid_body', 'Invalid JSON body')
+  try {
+    return c.json(await updateTrialSettings(c.env.DB, body))
+  }
+  catch (err) {
+    if (err instanceof TrialSettingsValidationError)
+      return apiError(c, 400, 'invalid_body', err.message)
+    throw err
+  }
 })

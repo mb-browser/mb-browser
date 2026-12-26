@@ -100,6 +100,7 @@ renderer                    # HomeView / LoginView、stores、locales（zh / en�
 - 接管握手：B 请求 → 服务端记录 → A 轮询弹窗/系统通知 → A 同意后自行关闭上传 → B 自动拉起；A 离线时 B/Admin 可 force。
 - 系统通知：`system-notifications.ts` 统一入口（接管 + 收件箱共用）；主进程 `inbox-watcher.ts` 登录后每 30s 拉未读回复，新回复弹系统通知并通过 `inbox:unread` 更新顶栏徽标；点击通知聚焦窗口并发 `inbox:open` 打开收件箱。E2E 下禁用 watcher。
 - 单实例：`main/index.ts` 在设置 userData 之后 `requestSingleInstanceLock()`，第二个进程直接 `app.exit(0)`，已有进程在 `second-instance` 中 `showMainWindow()`（后台模式下重新创建窗口）。E2E harness 为每个 fixture 指定独立 userData（`MB_BROWSER_E2E_USER_DATA_PATH`），不与本机已安装的 Desktop 抢锁。
+- 第三方登录（ADR-023）：`auth:oauth-login` 调 core `startOAuthLogin`，主进程只提供 `openExternal`（仅允许当前 API 源下的 OAuth start 地址，`main/oauth-external.ts`）并保证同一时间一个流程；`auth:oauth-cancel` 中止。成功后与口令登录共用同一段落盘逻辑（`applyLoginSession`），并把主窗口拉回前台。
 - 登出：
   - **主动登出**：有运行中 Browser 时主进程拒绝（`instances_running`），renderer 弹确认，确认后按关闭面板的顺序停止并同步全部 Browser。随后调用 `ApiClient.logout()` 撤销服务端会话，失败不阻塞本地清理。
   - **会话过期**：只清本地 token，运行中 Browser 保持打开；用另一账号重新登录时，先放弃旧实例（不上传）。401 只清「发出该请求时用的那个会话」：保留实例的心跳 / 续锁在重新登录之后才返回的 401 不会清掉新会话。token 到期时间按本机时钟记（收到时刻 + `exp - iat`），刷新与登录态判断不受本机与服务端时钟差影响。
@@ -158,6 +159,7 @@ cors（expose X-Request-Id）
 |------|------|
 | `/health`、`/api/setup/*` | `/health` 公开健康检查；`/api/setup/status` 搭建检查清单（仅 admin） |
 | `/login`、`/refresh-token`、`/api/auth/*` | pure-admin 登录 / 刷新 / me / logout / change-password |
+| `/api/auth/oauth/*` | 第三方登录（ADR-023）：providers / start / callback / exchange 公开（state、一次性登录码 + PKCE 自证）；link / identities 需 JWT。提供方适配器在 `lib/oauth-providers.ts`，流程与账号在 `lib/oauth-flow.ts` |
 | `/api/me/preferences` | 用户 UI 偏好（theme / color / locale） |
 | `/api/me/inbox` | 用户收件箱 / 未读数 / 标记已读（ADR-018） |
 | `/api/client/logs` | Desktop 诊断包上传（默认关闭，用户显式同意；20 MB / 5 次每日） |
@@ -189,7 +191,7 @@ cors（expose X-Request-Id）
 | `browser/` | `BrowserController`、`BrowserLauncher`、profile 格式、会话恢复、跨 OS 认证 |
 | `package/` | ADR-022 导出包：按文件加密、离线启动、许可客户端、导出编排 |
 | `platform/` | 平台支持检测、机器指纹（许可绑定） |
-| `auth/` | 登录与 refresh 控制器 |
+| `auth/` | 登录与 refresh 控制器；`oauth-login.ts` 为 Desktop 第三方登录（ADR-023：127.0.0.1 回环监听 + state + PKCE，`openExternal` 与监听器可注入） |
 | `settings/` | 文件设置存储、machine id、locale |
 | `runtime/` | `MbRuntimeHolder` |
 | `geo/` | geo 解析与代理探测 |
@@ -212,11 +214,11 @@ cors（expose X-Request-Id）
 
 | 域 | 表 |
 |----|----|
-| 账号与会话 | `users`、`refresh_tokens`、`sessions`、`user_preferences` |
+| 账号与会话 | `users`（`status`：`active \| pending \| disabled`；`trial_expires_at` 非空即试用账号，ADR-023）、`user_identities`（第三方身份 → 账号，`UNIQUE(provider, provider_user_id)`，ADR-023）、`refresh_tokens`、`sessions`、`user_preferences` |
 | 平台配置 | `app_settings`、`cloudflare_accounts`、`geo_lookup_templates`、`proxy_profiles`（ADR-021；配置加密落库，`browsers.proxy_profile_id` 引用） |
 | Browser | `browsers`、`browser_groups`、`browser_tag_definitions`、`browser_tag_assignments`、`browser_shares`、`browser_extensions`、`proxy_profiles`、`proxy_profile_grants`（代理档案分配） |
 | 导出许可（ADR-022） | `package_licenses`、`package_license_activations`、`package_license_launches`（`request_nonce` 唯一，activate 按 nonce 幂等；签发时的次数上限 / 到期快照与 `replayed_at` 供重放） |
-| 运行时 | `instances`（`user_id`）、`sync_locks`（`holder_user_id`、`renewed_at`；Admin 恢复 / 克隆 / 手动快照期间由服务端以 `server:<op>:<uuid>` + `@server` 持有）、`sync_lock_revocations`（管理员强制释放 / 强制接管与删锁同事务写入，续期按实例判定 `lock_revoked`，保留 7 天）、`sync_log`、`takeover_requests`；每日 Cron 清理：心跳 >24h 的 running 置 stopped、停止 >30 天删除、`sync_log` / `takeover_requests` 按 `runtime_retention_days`（默认 180）删除，审计表不删 |
+| 运行时 | `oauth_flows`（ADR-023：OAuth state 10 分钟 / 一次性登录码 60 秒，只存登录码的 SHA-256；不备份，每日清理过期行）、`instances`（`user_id`）、`sync_locks`（`holder_user_id`、`renewed_at`；Admin 恢复 / 克隆 / 手动快照期间由服务端以 `server:<op>:<uuid>` + `@server` 持有）、`sync_lock_revocations`（管理员强制释放 / 强制接管与删锁同事务写入，续期按实例判定 `lock_revoked`，保留 7 天）、`sync_log`、`takeover_requests`；每日 Cron 清理：心跳 >24h 的 running 置 stopped、停止 >30 天删除、`sync_log` / `takeover_requests` 按 `runtime_retention_days`（默认 180）删除，审计表不删 |
 | 审计 / 历史 | `browser_config_audit`、`browser_metadata_audit`、`browser_access_audit`、`browser_snapshots`、`admin_messages` |
 | 运维 | `app_logs`、`rate_limit_buckets`、`login_lockouts` |
 
@@ -265,6 +267,7 @@ client-logs/{yyyyMMdd}/{userId}/{ts}-{rand}.zip   # 用户同意的诊断包，3
 | R2 S3 API | 客户端直连上传/下载 | 预签名 URL + `aws4fetch` |
 | Geo lookup | 时区 / locale / 代理地理匹配 | `geo_lookup_templates`（默认 ipinfo；客户端多 provider 并发兜底，先返回合法 IANA 时区者胜出；查询结果与 Browser 配置都没有合法时区时中止启动；SOCKS 代理下经 `node:http(s)` + `socks-proxy-agent` 发出） |
 | 告警 Webhook | 心跳 stale / sync 失败 / 备份失败 | `ALERT_WEBHOOK_URL`（未配置则跳过） |
+| GitHub OAuth App | 可选的 GitHub 登录 / 试用申请（ADR-023） | `GITHUB_CLIENT_ID` + `GITHUB_CLIENT_SECRET`（都配置才启用）；Admin 回跳来源 `ADMIN_ORIGIN`；GitHub access token 用完即丢、不落库 |
 
 ## 6. Deployment & Infrastructure
 
@@ -284,6 +287,7 @@ client-logs/{yyyyMMdd}/{userId}/{ts}-{rand}.zip   # 用户同意的诊断包，3
 
 - **仅 JWT**（ADR-005）：HS256 + WebCrypto，`JWT_SECRET`；Admin 与 user 共用签发，`role` 区分权限。
 - **会话（ADR-017）**：每设备/每客户端独立 `sessions` 行；JWT 使用 `sid`。同一 `clientType:machineId` 重登只替换自己；登出只撤销当前 session，改密/禁用撤销全部。refresh 时 `expires_at` 滑动续期，不超过 `created_at + sessionMaxAgeSeconds`（默认 30 天）；refresh token 一次性轮换，重放即撤销会话。
+- **第三方登录与试用（ADR-023）**：首次 GitHub 登录建 `pending` 账号（不可验证的口令占位，不按邮箱合并），Admin 放行后开始试用期；redirect_uri 白名单（desktop 只允许 `127.0.0.1` 回环，admin 只允许 `ADMIN_ORIGIN`）+ state + PKCE S256；试用到期在 `authMiddleware` 判断（`trial_expired`），配额按 Browser owner 计（数量 / R2 存储 / 导出包 / 自配代理）。
 - **登录限流 / 锁定**：D1 `rate_limit_buckets`、`login_lockouts`。IPv6 客户端按 /64 计；改密接口按用户计失败次数。
 - **口令规则**：设置口令的所有入口共用 shared `checkPasswordPolicy`（至少 12 位、首尾无空白、不 trim）；登录只校验非空。
 - **代理档案**：分配制（`proxy_profile_grants`），非 admin 只能看到并绑定分配给自己的档案；每次下发明文代理凭据写 `browser_access_audit`（`proxy_credentials_read`，ADR-021 修订）。

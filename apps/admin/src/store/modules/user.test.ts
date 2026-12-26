@@ -17,6 +17,12 @@ const api = vi.hoisted(() => ({
 
 vi.mock('@/api/user', () => api)
 
+const oauthApi = vi.hoisted(() => ({
+  oauthExchangeApi: vi.fn(),
+}))
+
+vi.mock('@/api/oauth', () => oauthApi)
+
 const auth = vi.hoisted(() => ({
   setToken: vi.fn(),
   removeToken: vi.fn(),
@@ -136,6 +142,20 @@ describe('user store', () => {
     )
     expect(auth.setToken).not.toHaveBeenCalled()
     expect(session.resetSessionExpiry).not.toHaveBeenCalled()
+  })
+
+  it('stores the token only for a successful OAuth code exchange', async () => {
+    const ok = { success: true, data: { accessToken: 'gh' } }
+    oauthApi.oauthExchangeApi.mockResolvedValueOnce(ok)
+
+    await expect(useUserStore(pinia).loginByOAuthCode({ code: 'c', codeVerifier: 'v' })).resolves.toBe(ok)
+    expect(oauthApi.oauthExchangeApi).toHaveBeenCalledWith({ code: 'c', codeVerifier: 'v' })
+    expect(auth.setToken).toHaveBeenCalledWith(ok.data)
+    expect(session.resetSessionExpiry).toHaveBeenCalledOnce()
+
+    oauthApi.oauthExchangeApi.mockResolvedValueOnce({ success: false, code: 'account_pending', data: null })
+    await useUserStore(pinia).loginByOAuthCode({ code: 'c', codeVerifier: 'v' })
+    expect(auth.setToken).toHaveBeenCalledOnce()
   })
 
   it('refreshes the token only on a successful body', async () => {

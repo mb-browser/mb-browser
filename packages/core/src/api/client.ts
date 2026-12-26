@@ -59,6 +59,7 @@ import {
   type AdminUserPublic,
   type AdminUserUpdateInput,
   type ChangePasswordInput,
+  type CurrentUserResponse,
   type CloudflareAccountInput,
   type CloudflareAccountPublic,
   type CreateBrowserInput,
@@ -637,6 +638,11 @@ export class ApiClient {
     })
     if (!res.ok && res.status !== 401)
       throw await this.buildHttpError(res)
+  }
+
+  /** 当前登录用户资料；走 request()，与其他已登录请求一样先续期、401 清会话。 */
+  getMe(): Promise<CurrentUserResponse> {
+    return this.request(API_ROUTES.auth.me)
   }
 
   changePassword(input: ChangePasswordInput): Promise<{ ok: boolean }> {

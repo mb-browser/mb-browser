@@ -28,6 +28,26 @@ export function resolveApiErrorMessage(
 }
 
 /**
+ * axios（`@/utils/http`）抛出的错误：有响应时取 status 与响应体里的 code；
+ * 没有响应（断网、超时）返回 `{ network: true }`。不是 axios 错误返回 null。
+ */
+export function axiosErrorInfo(
+  error: unknown
+): { status?: number; code?: string; network?: boolean } | null {
+  if (!error || typeof error !== "object" || !("isAxiosError" in error))
+    return null;
+  const response = (
+    error as { response?: { status?: number; data?: { code?: unknown } } }
+  ).response;
+  if (!response) return { network: true };
+  const code = response.data?.code;
+  return {
+    status: response.status,
+    code: typeof code === "string" ? code : undefined
+  };
+}
+
+/**
  * Admin 统一 API 错误文案：
  * - 优先按后端稳定 code 翻译；
  * - 其次按 HTTP status 翻译；
@@ -46,6 +66,16 @@ export function useApiErrorMessage() {
         fallbackKey
       );
     }
+    const axiosInfo = axiosErrorInfo(error);
+    if (axiosInfo?.network) return t("mbbrowser.errors.network");
+    if (axiosInfo)
+      return resolveApiErrorMessage(
+        t,
+        te,
+        axiosInfo.code,
+        axiosInfo.status,
+        fallbackKey
+      );
     if (error instanceof TypeError) return t("mbbrowser.errors.network");
     return t(fallbackKey);
   };

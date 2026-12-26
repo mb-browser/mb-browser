@@ -25,6 +25,7 @@
 005 鉴权 ──► 018 Browser 归属/共享/共享池（已实施）
 006 增量 sync ──► 020 Browser 扩展持久化（已实施：内容寻址单份拷贝走 R2，不进 profile，启动物化）
 007 Browser 配置 ──► 021 代理内核（VLESS 等）与泄漏硬化（已实施：每 Browser 一端口/一进程）
+017 每设备会话 ──► 023 GitHub OAuth 与试用账号（已实施）
 ```
 
 ## 索引
@@ -53,6 +54,7 @@
 | [020](./020-browser-extension-persistence.md) | Browser 扩展持久化与分发 | 已接受 | 运行时注入不持久，故持久化到 R2；内容寻址单份拷贝 + MV3/key 规范化固定跨机 ID；migration `0010`；trust v1（`0013` 权限/风险 + allowlist 策略）已实施 |
 | [021](./021-proxy-core-and-leak-hardening.md) | Browser 代理内核（VLESS 等）与泄漏硬化 | 已接受 | Chromium 不支持 VLESS，需本地内核翻译；每 Browser 一端口/一进程；WebRTC/DNS 硬化；失败即启动失败；已实施 |
 | [022](./022-portable-package-license.md) | 导出包的服务端许可与硬约束 | 已接受 | 单 Browser 导出为独立应用；服务端签发启动授权并保管 DEK；strict 每次启动联网、lease 可配；包体 AES-256-GCM |
+| [023](./023-github-oauth-and-trial-accounts.md) | GitHub OAuth 登录与试用账号 | 已接受 | GitHub 登录自动建待审批账号；服务端回调 + 一次性登录码 + PKCE；试用配额与到期；migration `0026`；API、Admin、Desktop 均已实施 |
 
 ## 按主题
 

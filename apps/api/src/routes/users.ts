@@ -1,8 +1,15 @@
-import { Hono } from 'hono'
-import type { AdminUserInput, AdminUserUpdateInput } from '@mb-browser/shared'
+import { Hono, type Context } from 'hono'
+import type { AdminUserApproveInput, AdminUserInput, AdminUserTrialInput, AdminUserUpdateInput, UserStatus } from '@mb-browser/shared'
 import { adminOnlyMiddleware } from '../middleware/admin-only.js'
+import { getTrialSettings } from '../lib/trial.js'
 import {
+  approvePendingUser,
+  ASSIGNABLE_USER_STATUSES,
   deleteUser,
+  listUserIdentitySummaries,
+  rejectPendingUser,
+  setUserTrial,
+  UserLifecycleError,
   getUserById,
   insertUser,
   listUsers,
@@ -40,7 +47,7 @@ function invalidUserField(body: Record<string, unknown>): string | null {
     return 'avatar'
   if (body.role !== undefined && !(USER_ROLES as readonly unknown[]).includes(body.role))
     return 'role'
-  if (body.status !== undefined && !(USER_STATUSES as readonly unknown[]).includes(body.status))
+  if (body.status !== undefined && !(ASSIGNABLE_USER_STATUSES as readonly unknown[]).includes(body.status))
     return 'status'
   return null
 }
@@ -49,16 +56,72 @@ export const usersRouter = new Hono<AppEnv>()
 
 usersRouter.use('*', adminOnlyMiddleware)
 
+/** `?status=pending` 即 Admin「待审批」筛选。 */
 usersRouter.get('/', async (c) => {
-  const users = await listUsers(c.env.DB)
+  const status = c.req.query('status')
+  if (status !== undefined && !(USER_STATUSES as readonly string[]).includes(status))
+    return apiError(c, 400, 'invalid_body', 'Invalid status filter')
+  const users = await listUsers(c.env.DB, { status: status as UserStatus | undefined })
   return c.json(users)
 })
 
 usersRouter.get('/:id', async (c) => {
-  const row = await getUserById(c.env.DB, c.req.param('id'))
+  const id = c.req.param('id')
+  const row = await getUserById(c.env.DB, id)
   if (!row)
     return apiError(c, 404, 'user_not_found', 'User not found')
-  return c.json(rowToPublic(row))
+  const identities = await listUserIdentitySummaries(c.env.DB, id)
+  return c.json(rowToPublic(row, identities.get(id) ?? []))
+})
+
+function lifecycleError(c: Context<AppEnv>, err: unknown): Response {
+  if (err instanceof UserLifecycleError) {
+    const status = err.code === 'user_not_found' ? 404 : err.code === 'user_not_pending' ? 409 : 400
+    return apiError(c, status, err.code, err.message)
+  }
+  throw err
+}
+
+/** ADR-023：放行 pending 账号（默认开始试用期）。 */
+usersRouter.post('/:id/approve', async (c) => {
+  const body = (await parseJsonObject<AdminUserApproveInput>(c)) ?? {}
+  if (body.trial !== undefined && typeof body.trial !== 'boolean')
+    return apiError(c, 400, 'invalid_body', 'trial must be a boolean')
+  try {
+    const { durationDays } = await getTrialSettings(c.env.DB)
+    return c.json(await approvePendingUser(c.env.DB, c.req.param('id'), { trial: body.trial ?? true, durationDays }))
+  }
+  catch (err) {
+    return lifecycleError(c, err)
+  }
+})
+
+usersRouter.post('/:id/reject', async (c) => {
+  try {
+    return c.json(await rejectPendingUser(c.env.DB, c.req.param('id')))
+  }
+  catch (err) {
+    return lifecycleError(c, err)
+  }
+})
+
+/** 设置 / 延长 / 清空试用到期时间（二选一：trialExpiresAt 或 extendDays）。 */
+usersRouter.put('/:id/trial', async (c) => {
+  const body = await parseJsonObject<AdminUserTrialInput>(c)
+  if (!body)
+    return apiError(c, 400, 'invalid_body', 'Invalid JSON body')
+  const hasExpires = 'trialExpiresAt' in body
+  const hasExtend = body.extendDays !== undefined
+  if (hasExpires === hasExtend)
+    return apiError(c, 400, 'invalid_body', 'Provide exactly one of trialExpiresAt or extendDays')
+  if (hasExtend && typeof body.extendDays !== 'number')
+    return apiError(c, 400, 'invalid_body', 'extendDays must be a number')
+  try {
+    return c.json(await setUserTrial(c.env.DB, c.req.param('id'), body))
+  }
+  catch (err) {
+    return lifecycleError(c, err)
+  }
 })
 
 usersRouter.post('/', async (c) => {

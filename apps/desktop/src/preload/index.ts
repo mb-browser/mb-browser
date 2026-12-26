@@ -17,6 +17,8 @@ import type {
   BrowserMetadataPublic,
   BrowserTagSummary,
   BrowserGroupSummary,
+  OAuthProvider,
+  OAuthProvidersResponse,
   ProxyProfileSummary,
   SyncConflictInfo,
   TakeoverLatestResult,
@@ -25,6 +27,7 @@ import type {
   UpdateBrowserConfigInput,
   UpdateBrowserMetadataInput,
   UserInboxMessage,
+  CurrentUserResponse,
 } from '@mb-browser/shared'
 
 export interface AuthSession {
@@ -43,6 +46,8 @@ export interface IpcErrorInfo {
   traceId?: string
   /** 导出失败且刚签发的许可未能撤销；需到 Admin 手动吊销。 */
   orphanedLicenseId?: string
+  /** `quota_exceeded` 时超出的配额种类（ADR-023 试用账号）。 */
+  quota?: 'browsers' | 'storage'
 }
 
 export interface NetworkRetryNotice {
@@ -248,8 +253,22 @@ const api = {
     return () => ipcRenderer.removeListener('instances:changed', listener)
   },
   getAuthSession: (): Promise<AuthSession> => ipcRenderer.invoke('auth:session'),
+  /** 当前用户资料（含 `trialExpiresAt`）；仅登录后调用，失败按无资料处理。 */
+  getCurrentUser: (): Promise<IpcResult<CurrentUserResponse>> => ipcRenderer.invoke('auth:me'),
   login: (payload: { username: string, password: string }): Promise<IpcResult<AuthSession>> =>
     ipcRenderer.invoke('auth:login', payload),
+  /** ADR-023：本部署已启用的第三方登录提供方；空列表时隐藏按钮。 */
+  getOAuthProviders: (): Promise<IpcResult<OAuthProvidersResponse>> =>
+    ipcRenderer.invoke('auth:oauth-providers'),
+  /**
+   * 第三方登录：主进程在系统浏览器打开授权页并等待 127.0.0.1 回调，完成后与口令登录一样落盘会话。
+   * 失败码：account_pending / account_disabled / trial_expired / trial_closed / oauth_* / cancelled / timeout。
+   */
+  loginWithOAuth: (payload: { provider: OAuthProvider }): Promise<IpcResult<AuthSession>> =>
+    ipcRenderer.invoke('auth:oauth-login', payload),
+  /** 取消进行中的第三方登录（进行中的 loginWithOAuth 以 cancelled 结束）。 */
+  cancelOAuthLogin: (): Promise<{ ok: boolean }> =>
+    ipcRenderer.invoke('auth:oauth-cancel'),
   /**
    * 登出：
    * - 默认：有运行中实例 → `{ ok: false, code: 'instances_running' }`；

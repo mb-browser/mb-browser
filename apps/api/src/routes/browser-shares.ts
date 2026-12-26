@@ -16,6 +16,8 @@ import {
 import { requestLog } from '../lib/request-log.js'
 import { listBrowserAccessAudit } from '../lib/browser-audit.js'
 import { apiError } from '../lib/http.js'
+import { TrialLimitError } from '../lib/trial.js'
+import { assertTrialTransferQuota } from '../lib/trial-storage.js'
 import { consumeD1Bucket, SHARE_LOOKUP_MAX_ATTEMPTS, SHARE_LOOKUP_WINDOW_MS } from '../lib/rate-limit.js'
 
 type AppEnv = {
@@ -104,6 +106,16 @@ browserSharesRouter.post('/:id/transfer', async (c) => {
 
   if (await hasActiveBrowserLock(c.env.DB, browserId))
     return apiError(c, 409, 'browser_in_use', 'Browser is running; stop it first')
+
+  // ADR-023：转入试用账号时校验其 Browser 数量与存储配额
+  try {
+    await assertTrialTransferQuota(c.env.BROWSERS_BUCKET, c.env.DB, target.id, browserId)
+  }
+  catch (err) {
+    if (err instanceof TrialLimitError)
+      return apiError(c, 403, err.code, err.message, err.details)
+    throw err
+  }
 
   const fromUserId = browser.owner_user_id
   await c.env.DB.prepare(

@@ -14,6 +14,7 @@ import {
   logoutApi,
   refreshTokenApi
 } from "@/api/user";
+import { oauthExchangeApi } from "@/api/oauth";
 import { useMultiTagsStoreHook } from "./multiTags";
 import { type DataInfo, setToken, removeToken, userKey } from "@/utils/auth";
 import { resetSessionExpiry } from "@/utils/session-expiry";
@@ -80,6 +81,15 @@ export const useUserStore = defineStore("pure-user", {
             reject(error);
           });
       });
+    },
+    /** ADR-023：第三方登录回跳后用一次性登录码换会话，成功时与口令登录一样落 token */
+    async loginByOAuthCode(data: { code: string; codeVerifier: string }) {
+      const res = await oauthExchangeApi(data);
+      if (res?.success) {
+        setToken(res.data);
+        resetSessionExpiry();
+      }
+      return res;
     },
     /**
      * 用户主动登出——先撤销服务端会话，失败（离线、已过期）不阻塞本地清理。

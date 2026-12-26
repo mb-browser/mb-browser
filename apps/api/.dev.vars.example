@@ -11,3 +11,9 @@ CONFIG_ENCRYPTION_KEY=dev-config-encryption-key-change-me
 # Optional: ADR-020 extension trust policy (default open; production recommends allowlist)
 # EXTENSION_POLICY=allowlist
 # EXTENSION_ALLOWLIST=sha256-or-normalized-name,another-name
+# Optional: ADR-023 GitHub sign-in (both required to enable). OAuth App callback:
+#   http://127.0.0.1:8787/api/auth/oauth/github/callback
+# GITHUB_CLIENT_ID=
+# GITHUB_CLIENT_SECRET=
+# Optional: allowed Admin origins for the OAuth redirect (comma-separated); local dev also allows localhost
+# ADMIN_ORIGIN=http://localhost:8848

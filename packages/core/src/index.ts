@@ -224,11 +224,29 @@ export { startSyncAgent, type SyncAgentHandle } from './browser/sync-agent.js'
 export { syncPhaseLabel, startPhaseLabel, type SyncProgressCallback, type StartProgressCallback } from './browser/sync-progress.js'
 export {
   loginWithPassword,
+  postSessionRequest,
   SessionLoginError,
+  type PostSessionRequestOptions,
   type SessionClientType,
   type SessionLoginOptions,
   type SessionLoginResult,
 } from './auth/session-login.js'
+export {
+  createNodeLoopbackListener,
+  fetchOAuthProviders,
+  OAUTH_CALLBACK_PATH,
+  OAUTH_LOGIN_TIMEOUT_MS,
+  OAuthLoginError,
+  oauthStateMatches,
+  renderOAuthCallbackPage,
+  startOAuthLogin,
+  type OAuthLocalErrorCode,
+  type OAuthLoginResult,
+  type OAuthLoopbackListener,
+  type OAuthLoopbackResponse,
+  type StartOAuthLoginOptions,
+  type StartOAuthLoopbackListener,
+} from './auth/oauth-login.js'
 export {
   createSessionRefreshController,
   decodeAccessTokenExpMs,

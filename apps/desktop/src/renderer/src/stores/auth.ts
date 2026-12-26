@@ -1,5 +1,6 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
+import type { OAuthProvider, OAuthProvidersResponse } from '@mb-browser/shared'
 import type { IpcErrorInfo } from '../../../preload/index'
 import { getDesktopI18n } from '../plugins/i18n'
 import { useBrowserStore } from './browser'
@@ -53,6 +54,27 @@ function loginErrorMessage(info: IpcErrorInfo): string {
     return translate('auth.invalidCredentials')
   if (info.code === 'account_disabled')
     return translate('auth.accountDisabled')
+  if (info.code === 'account_pending')
+    return translate('auth.accountPending')
+  if (info.code === 'trial_expired')
+    return translate('auth.trialExpired')
+  if (info.code === 'trial_closed')
+    return translate('auth.trialClosed')
+  if (info.code === 'timeout')
+    return translate('auth.oauthTimeout')
+  if (info.code === 'oauth_in_progress')
+    return translate('auth.oauthInProgress')
+  if (info.code === 'oauth_access_denied')
+    return translate('auth.oauthAccessDenied')
+  if (info.code === 'oauth_account_too_new')
+    return translate('auth.oauthAccountTooNew')
+  if (info.code === 'oauth_disabled')
+    return translate('auth.oauthDisabled')
+  if (info.code === 'oauth_open_failed' || info.code === 'oauth_listener_failed')
+    return translate('auth.oauthLocalFailed')
+  // 其余 oauth_*（state 不符、登录码失效、提供方通信失败等）都只能重来一次
+  if (info.code.startsWith('oauth_'))
+    return translate('auth.oauthFailed')
   if (info.code === 'admin_only')
     return translate('auth.adminOnly')
   if (info.code === 'account_locked')
@@ -74,8 +96,15 @@ export const useAuthStore = defineStore('auth', () => {
   const apiBaseUrl = ref('http://127.0.0.1:8787')
   const username = ref<string | undefined>()
   const expiresAt = ref<number | undefined>()
+  /** 试用账号到期时间（ISO）；null = 正式账号或资料未取到。 */
+  const trialExpiresAt = ref<string | null>(null)
   const loading = ref(false)
   const error = ref<string | null>(null)
+  /** 非错误的提示（如第三方首次登录已提交试用申请）。 */
+  const notice = ref<string | null>(null)
+  const oauthProviders = ref<OAuthProvidersResponse['providers']>([])
+  /** 正在等待系统浏览器里的第三方授权。 */
+  const oauthPending = ref(false)
 
   const displayName = computed(() => username.value ?? translate('auth.signedIn'))
 
@@ -98,8 +127,28 @@ export const useAuthStore = defineStore('auth', () => {
     username.value = session.username
     expiresAt.value = session.expiresAt
     // 登出后列表刷新被停用，重新登录（或启动时已登录）才恢复
-    if (session.loggedIn)
+    if (session.loggedIn) {
       useBrowserStore().beginSession()
+      void loadCurrentUser()
+    }
+    else {
+      trialExpiresAt.value = null
+    }
+  }
+
+  /** 尽力拉取当前用户资料（试用到期）；任何失败都只当作没有资料，不影响登录。 */
+  async function loadCurrentUser() {
+    if (!window.mbBrowser?.getCurrentUser)
+      return
+    try {
+      const result = await window.mbBrowser.getCurrentUser()
+      // 请求期间已登出：丢弃结果
+      if (result.ok && loggedIn.value)
+        trialExpiresAt.value = result.data.trialExpiresAt ?? null
+    }
+    catch {
+      // 忽略：菜单里不显示试用行即可
+    }
   }
 
   async function login(form: { username: string, password: string }) {
@@ -107,6 +156,7 @@ export const useAuthStore = defineStore('auth', () => {
       return
     loading.value = true
     error.value = null
+    notice.value = null
     try {
       const result = await window.mbBrowser.login({
         username: form.username.trim(),
@@ -126,6 +176,58 @@ export const useAuthStore = defineStore('auth', () => {
     finally {
       loading.value = false
     }
+  }
+
+  /** 拉取已启用的第三方登录；失败（API 不可达、旧部署）时按未启用处理，只隐藏按钮。 */
+  async function loadOAuthProviders() {
+    if (!window.mbBrowser)
+      return
+    try {
+      const result = await window.mbBrowser.getOAuthProviders()
+      oauthProviders.value = result.ok ? result.data.providers : []
+    }
+    catch {
+      oauthProviders.value = []
+    }
+  }
+
+  /**
+   * 第三方登录：主进程打开系统浏览器并等待回调。成功后与口令登录同样 applySession。
+   * 用户取消不算错误；account_pending 以提示（notice）展示，不是失败。
+   */
+  async function loginWithOAuth(provider: OAuthProvider) {
+    if (!window.mbBrowser || oauthPending.value)
+      return
+    oauthPending.value = true
+    error.value = null
+    notice.value = null
+    try {
+      const result = await window.mbBrowser.loginWithOAuth({ provider })
+      if (!result.ok) {
+        if (result.error.code === 'cancelled')
+          throw new AuthIpcError(result.error)
+        if (result.error.code === 'account_pending')
+          notice.value = translate('auth.accountPending')
+        else
+          error.value = loginErrorMessage(result.error)
+        throw new AuthIpcError(result.error)
+      }
+      applySession(result.data)
+    }
+    catch (e) {
+      if (!(e instanceof AuthIpcError))
+        error.value = translate('auth.loginFailed', { message: normalizeIpcError(e instanceof Error ? e.message : String(e)) })
+      throw e
+    }
+    finally {
+      oauthPending.value = false
+    }
+  }
+
+  async function cancelOAuthLogin() {
+    if (!window.mbBrowser)
+      return
+    await window.mbBrowser.cancelOAuthLogin()
   }
 
   /**
@@ -191,11 +293,19 @@ export const useAuthStore = defineStore('auth', () => {
     apiBaseUrl,
     username,
     expiresAt,
+    trialExpiresAt,
     loading,
     error,
+    notice,
+    oauthProviders,
+    oauthPending,
     displayName,
     hydrate,
+    loadCurrentUser,
     login,
+    loadOAuthProviders,
+    loginWithOAuth,
+    cancelOAuthLogin,
     logout,
     handleSessionExpired,
     isSessionExpiredError,

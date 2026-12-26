@@ -11,16 +11,20 @@ import type {
   UpdateBrowserConfigInput,
   UpdateBrowserMetadataInput,
 } from '@mb-browser/shared'
-import { LOG_EVENTS, resolveNodePlatform } from '@mb-browser/shared'
+import { isOAuthProvider, LOG_EVENTS, resolveNodePlatform } from '@mb-browser/shared'
 import {
   exportBrowserPackage,
+  fetchOAuthProviders,
+  OAuthLoginError,
   pickRendererSettingsUpdate,
   resolveMachineId,
+  startOAuthLogin,
   stopInstancesForLogout,
   toRendererSettings,
   uploadBrowserExtensionPackage,
   type ExportBrowserPackageLicenseInput,
   type RunningInstance,
+  type SessionLoginResult,
 } from '@mb-browser/core'
 import type { IpcResult } from '../../preload/index.js'
 import { exportSupportPack, openAppLogsFolder } from '../app-log.js'
@@ -38,6 +42,7 @@ import { tMain } from '../locale.js'
 import { LocalizedIpcError } from '../localized-error.js'
 import { showSystemNotification } from '../system-notifications.js'
 import { showMainWindow } from '../window-manager.js'
+import { isAllowedOAuthStartUrl } from '../oauth-external.js'
 import { buildAuthSession, loginWithClientAudience } from './auth.js'
 import { isSessionExpired, withIpcLog, wrapIpc } from './wrap.js'
 import { secureHandle } from './secure-handle.js'
@@ -103,6 +108,39 @@ function sanitizeFolderName(value: string): string {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 80) || 'MB Browser Package'
+}
+
+/** 进行中的第三方登录；`auth:oauth-cancel` 用它取消。 */
+let activeOAuthLogin: AbortController | null = null
+
+/**
+ * 口令登录与第三方登录共用的落盘：同一份设置存储、同一套 runtime 重置与 inbox 启动，
+ * 刷新控制器由 runtime 按盘上 token 重建，两种登录方式行为一致。
+ */
+async function applyLoginSession(session: SessionLoginResult, username: string) {
+  const previous = getSettings()
+  // 会话过期后保留了运行中实例；换成另一个账号登录时先放弃它们——
+  // 不上传（不能用新账号的 token 写旧账号的数据），锁释放不掉就等 TTL 过期。
+  const leftover = browserManager.getRunningInstances()
+  if (leftover.length > 0 && previous.username && previous.username !== username) {
+    desktopLogger.warn(LOG_EVENTS.desktopAbandonPreviousInstances, 'abandoning instances of the previous account', { count: leftover.length })
+    await browserManager.stopAllInstances({ skipSync: true }).catch((err) => {
+      desktopLogger.warn(LOG_EVENTS.desktopAbandonPreviousInstances, 'failed to abandon previous instances', { err })
+    })
+  }
+
+  const settings = updateSettings({
+    accessToken: session.accessToken,
+    refreshToken: session.refreshToken,
+    accessTokenExpiresAt: session.expiresAt,
+    username,
+    // 切换到不同账号（含此前无用户名的旧设置）时，诊断上传同意不继承给新用户。
+    ...(previous.username !== username ? { diagnosticsUpload: false } : {}),
+  })
+  resetBrowserRuntime()
+  await refreshClientConfig()
+  startInboxWatcher()
+  return buildAuthSession(settings)
 }
 
 export function registerIpcHandlers(): void {
@@ -481,6 +519,10 @@ export function registerIpcHandlers(): void {
   secureHandle('auth:session', () =>
     withIpcLog('auth:session', () => buildAuthSession(getSettings())))
 
+  // 当前用户资料（试用到期等）；renderer 登录 / 启动后尽力拉取，失败不影响登录态
+  secureHandle('auth:me', () =>
+    wrapIpc('auth:me', () => runtimeHolder.get().api.getMe()))
+
   secureHandle('auth:login', (_event, payload: {
     username?: string
     password?: string
@@ -490,34 +532,62 @@ export function registerIpcHandlers(): void {
     if (!username || !password)
       throw new LocalizedIpcError('credentials_required', tMain('auth.credentialsRequired'))
 
-    const previous = getSettings()
-    const apiBaseUrl = previous.apiBaseUrl
+    const apiBaseUrl = getSettings().apiBaseUrl
     const machineId = resolveMachineId(desktopSettingsStore)
     const session = await loginWithClientAudience(apiBaseUrl, username, password, machineId)
-
-    // 会话过期后保留了运行中实例；换成另一个账号登录时先放弃它们——
-    // 不上传（不能用新账号的 token 写旧账号的数据），锁释放不掉就等 TTL 过期。
-    const leftover = browserManager.getRunningInstances()
-    if (leftover.length > 0 && previous.username && previous.username !== username) {
-      desktopLogger.warn(LOG_EVENTS.desktopAbandonPreviousInstances, 'abandoning instances of the previous account', { count: leftover.length })
-      await browserManager.stopAllInstances({ skipSync: true }).catch((err) => {
-        desktopLogger.warn(LOG_EVENTS.desktopAbandonPreviousInstances, 'failed to abandon previous instances', { err })
-      })
-    }
-
-    const settings = updateSettings({
-      accessToken: session.accessToken,
-      refreshToken: session.refreshToken,
-      accessTokenExpiresAt: session.expiresAt,
-      username,
-      // 切换到不同账号（含此前无用户名的旧设置）时，诊断上传同意不继承给新用户。
-      ...(previous.username !== username ? { diagnosticsUpload: false } : {}),
-    })
-    resetBrowserRuntime()
-    await refreshClientConfig()
-    startInboxWatcher()
-    return buildAuthSession(settings)
+    return applyLoginSession(session, username)
   }))
+
+  secureHandle('auth:oauth-providers', () =>
+    wrapIpc('auth:oauth-providers', () => fetchOAuthProviders(getSettings().apiBaseUrl)))
+
+  // ADR-023：系统浏览器 + 127.0.0.1 回环回调；同一时间只跑一个流程
+  secureHandle('auth:oauth-login', (_event, payload?: { provider?: string }) =>
+    wrapIpc('auth:oauth-login', async () => {
+      const provider = payload?.provider ?? 'github'
+      if (!isOAuthProvider(provider))
+        throw new OAuthLoginError(`Unknown provider: ${String(provider)}`, 'oauth_disabled')
+      if (activeOAuthLogin)
+        throw new OAuthLoginError('Another sign-in is already in progress', 'oauth_in_progress')
+      const controller = new AbortController()
+      activeOAuthLogin = controller
+      const apiBaseUrl = getSettings().apiBaseUrl
+      try {
+        const session = await startOAuthLogin({
+          apiBaseUrl,
+          provider,
+          machineId: resolveMachineId(desktopSettingsStore),
+          signal: controller.signal,
+          openExternal: async (url) => {
+            if (!isAllowedOAuthStartUrl(url, apiBaseUrl))
+              throw new Error('Refusing to open a URL outside the configured API origin')
+            await shell.openExternal(url)
+          },
+        })
+        // 登录期间用户改了 API 地址：这枚会话属于旧部署，不落盘
+        if (getSettings().apiBaseUrl !== apiBaseUrl)
+          throw new OAuthLoginError('API address changed during sign-in', 'cancelled')
+        const result = await applyLoginSession(session, session.username)
+        showMainWindow()
+        return result
+      }
+      catch (err) {
+        // 用户在浏览器里走完流程（成功之外的结局也算）时把窗口拉回前台；主动取消不打扰
+        if (!(err instanceof OAuthLoginError && err.code === 'cancelled'))
+          showMainWindow()
+        throw err
+      }
+      finally {
+        if (activeOAuthLogin === controller)
+          activeOAuthLogin = null
+      }
+    }))
+
+  secureHandle('auth:oauth-cancel', () =>
+    withIpcLog('auth:oauth-cancel', () => {
+      activeOAuthLogin?.abort()
+      return { ok: true }
+    }))
 
   secureHandle('auth:logout', (_event, options?: { stopInstances?: boolean, skipSync?: boolean, sessionExpired?: boolean }) =>
     wrapIpc('auth:logout', async () => {

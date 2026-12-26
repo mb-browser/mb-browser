@@ -14,8 +14,16 @@ import { formatToken } from "@/utils/auth";
 import { ensureAccessToken } from "@/utils/token-session";
 import { handleIfSessionExpired } from "@/utils/session-expiry";
 
-/** 这两个入口的 401 有自己的含义（口令错误 / refresh 被拒），由调用方处理。 */
-const AUTH_ENTRY_URLS = ["/refresh-token", "/login"];
+/**
+ * 公开的登录入口：不带 Bearer，401 有自己的含义（口令错误 / refresh 被拒），由调用方处理，
+ * 不走会话失效登出。OAuth 的 providers / exchange 同理（ADR-023）。
+ */
+const AUTH_ENTRY_URLS = [
+  "/refresh-token",
+  "/login",
+  "/api/auth/oauth/providers",
+  "/api/auth/oauth/exchange"
+];
 
 function isAuthEntryUrl(url: string | undefined): boolean {
   return AUTH_ENTRY_URLS.some(entry => url?.endsWith(entry));

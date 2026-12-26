@@ -1,5 +1,7 @@
 import type { BrowserSyncVersion } from '@mb-browser/shared'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { SessionRefreshController } from '../auth/session-refresh.js'
+import { SessionExpiredError } from '../auth/session-refresh.js'
 import { ApiHttpError, createApiClient } from './client.js'
 
 const version: BrowserSyncVersion = {
@@ -80,5 +82,48 @@ describe('ApiHttpError', () => {
     const error = await api.renewLock('b1', 'instance-1').catch(err => err)
     expect(error).toBeInstanceOf(ApiHttpError)
     expect((error as ApiHttpError).code).toBe('lock_lost')
+  })
+})
+
+describe('getMe', () => {
+  it('refreshes the access token first and returns trialExpiresAt', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(200, {
+      id: 'u1',
+      username: 'alice',
+      nickname: null,
+      avatar: null,
+      role: 'user',
+      status: 'active',
+      trialExpiresAt: '2026-12-31T00:00:00.000Z',
+      permissions: [],
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+    const sessionRefresh = {
+      ensureAccessToken: vi.fn(async () => 'fresh'),
+      clearLocalSession: vi.fn(),
+    } as unknown as SessionRefreshController
+
+    const api = createApiClient({ baseUrl: 'http://test.local', token: 'stale', sessionRefresh })
+    const me = await api.getMe()
+
+    expect(me.trialExpiresAt).toBe('2026-12-31T00:00:00.000Z')
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('http://test.local/api/auth/me')
+    expect(new Headers(init.headers).get('Authorization')).toBe('Bearer fresh')
+  })
+
+  it('clears the used session and throws SessionExpiredError on 401', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(401, { error: 'Unauthorized', code: 'unauthorized' })))
+    const clearLocalSession = vi.fn()
+    const sessionRefresh = {
+      ensureAccessToken: vi.fn(async () => undefined),
+      clearLocalSession,
+    } as unknown as SessionRefreshController
+
+    const api = createApiClient({ baseUrl: 'http://test.local', token: 't', sessionRefresh })
+    const error = await api.getMe().catch(err => err)
+
+    expect(error).toBeInstanceOf(SessionExpiredError)
+    expect(clearLocalSession).toHaveBeenCalledWith('t')
   })
 })

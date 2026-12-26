@@ -17,6 +17,7 @@ import {
 } from '../lib/proxy-profiles.js'
 import { getUserById } from '../lib/users.js'
 import { apiError } from '../lib/http.js'
+import { assertTrialFeature, TrialLimitError } from '../lib/trial.js'
 import { configEncryptionKey } from '../lib/env.js'
 
 type AppEnv = {
@@ -72,6 +73,15 @@ proxyProfilesRouter.put('/:id/grants/:userId', async (c) => {
   // 管理员本来就能看到并绑定全部档案；给他们留一条分配，降级为普通用户后会意外带着权限
   if (target.role === 'admin')
     return apiError(c, 400, 'invalid_target', 'Administrators already have access to every proxy profile')
+  // ADR-023：试用账号默认不能使用代理档案，分配给它也用不上，直接拒绝让 Admin 看到原因
+  try {
+    await assertTrialFeature(c.env.DB, target.id, 'proxy_profiles')
+  }
+  catch (err) {
+    if (err instanceof TrialLimitError)
+      return apiError(c, 403, err.code, err.message, err.details)
+    throw err
+  }
 
   const { grant, created } = await grantProxyProfile(c.env.DB, id, userId, actor.sub)
   requestLog(c).info(LOG_EVENTS.proxyProfileGrant, 'proxy profile granted', { profileId: id, targetUserId: userId, created })

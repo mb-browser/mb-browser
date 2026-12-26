@@ -1,13 +1,8 @@
 import { Hono } from 'hono'
-import { checkPasswordPolicy, LOG_EVENTS, passwordPolicyMessage, type ApiErrorCode } from '@mb-browser/shared'
-import {
-  formatExpiresDate,
-  issueAccessToken,
-  issueRefreshToken,
-  verifyRefreshToken,
-} from '../lib/jwt.js'
-import { getSessionMaxAgeSeconds, getTokenTtlSeconds, refreshTokenExpiresAt } from '../lib/app-settings.js'
-import { DUMMY_PASSWORD_HASH, hashToken, verifyPassword } from '../lib/password.js'
+import { checkPasswordPolicy, LOG_EVENTS, passwordPolicyMessage } from '@mb-browser/shared'
+import { verifyRefreshToken } from '../lib/jwt.js'
+import { getSessionMaxAgeSeconds, getTokenTtlSeconds } from '../lib/app-settings.js'
+import { DUMMY_PASSWORD_HASH, hashToken, isUsablePasswordHash, verifyPassword } from '../lib/password.js'
 import {
   ACCOUNT_ATTACK_MS,
   ACCOUNT_ATTACK_THRESHOLD,
@@ -41,9 +36,9 @@ import {
   getActiveSession,
   revokeSession,
   type ClientType,
-  type SessionRow,
 } from '../lib/session.js'
-import { changePassword, getUserById, isUserActive, likeEscape, PasswordChangeError, rolePermissions, type UserRow } from '../lib/users.js'
+import { changePassword, getUserById, isUserActive, likeEscape, PasswordChangeError, type UserRow } from '../lib/users.js'
+import { accountStateError, authFail, authOk, issueSessionTokens, parsePermissions } from '../lib/session-tokens.js'
 import { apiLogger } from '../lib/logger.js'
 import { apiError, parseJsonObject } from '../lib/http.js'
 
@@ -74,14 +69,8 @@ function resolveClientType(value: unknown, audience: 'admin' | 'client'): Client
   return audience === 'admin' ? 'admin' : 'api'
 }
 
-/** pure-admin-thin 期望 login / refresh-token 返回 `{ success, data }` */
-function ok<T>(data: T) {
-  return { success: true, data }
-}
-
-function fail(message: string, code: ApiErrorCode) {
-  return { success: false, message, code, data: null }
-}
+const ok = authOk
+const fail = authFail
 
 function rateLimitedResponse(c: { header: (name: string, value: string) => void, json: (body: unknown, status?: number) => Response }, decision: Extract<RateLimitDecision, { allowed: false }>) {
   c.header('Retry-After', String(decision.retryAfterSeconds))
@@ -108,54 +97,6 @@ async function alertLoginAttack(env: Env, usernameKey: string, usernameHash: str
     at: new Date(nowMs).toISOString(),
     ctx: { usernameHash, sourceIpCount, failCount },
   })
-}
-
-function parsePermissions(raw: string, role: string): string[] {
-  try {
-    const parsed = JSON.parse(raw) as unknown
-    if (Array.isArray(parsed) && parsed.length > 0)
-      return parsed.map(String)
-  }
-  catch {
-    // 继续向下匹配
-  }
-  return rolePermissions(role as 'admin' | 'user')
-}
-
-async function issueSessionTokens(user: UserRow, env: Env, session: SessionRow, ttlSeconds: number) {
-  const secret = getJwtSecret(env)
-  const refreshId = crypto.randomUUID()
-  const accessToken = await issueAccessToken(
-    { sub: user.id, username: user.username, role: user.role, sid: session.id },
-    secret,
-    ttlSeconds,
-  )
-  const refreshToken = await issueRefreshToken(user.id, refreshId, session.id, secret, ttlSeconds)
-  const tokenHash = await hashToken(refreshToken)
-
-  await env.DB.batch([
-    env.DB.prepare(
-      `INSERT INTO refresh_tokens (id, session_id, user_id, token_hash, expires_at)
-       VALUES (?, ?, ?, ?, ?)`,
-    ).bind(refreshId, session.id, user.id, tokenHash, refreshTokenExpiresAt(ttlSeconds)),
-    // 已轮换且过期的墓碑可以删（过期后 JWT 本身验签即失败，不再需要它判重放）
-    env.DB.prepare(
-      `DELETE FROM refresh_tokens
-       WHERE session_id = ? AND rotated_at IS NOT NULL AND expires_at <= datetime('now')`,
-    ).bind(session.id),
-  ])
-
-  return {
-    avatar: user.avatar ?? '',
-    username: user.username,
-    nickname: user.nickname ?? user.username,
-    roles: [user.role],
-    permissions: parsePermissions(user.permissions, user.role),
-    accessToken,
-    refreshToken,
-    expires: formatExpiresDate(ttlSeconds),
-    expiresAt: Date.now() + ttlSeconds * 1000,
-  }
 }
 
 export const authRouter = new Hono<AppEnv>()
@@ -248,8 +189,9 @@ authRouter.post('/login', async (c) => {
     .bind(username)
     .first<UserRow>()
 
-  // 用户不存在时也跑一次等价成本的 PBKDF2，消除用户名枚举的时序差
-  const passwordOk = await verifyPassword(password, row?.password_hash ?? DUMMY_PASSWORD_HASH)
+  // 用户不存在、或账号只能第三方登录（ADR-023 不可用口令）时也跑一次等价成本的 PBKDF2，消除时序差
+  const usableHash = row && isUsablePasswordHash(row.password_hash) ? row.password_hash : null
+  const passwordOk = (await verifyPassword(password, usableHash ?? DUMMY_PASSWORD_HASH)) && usableHash !== null
   if (!row || !passwordOk) {
     apiLogger.warn(LOG_EVENTS.authLoginFail, 'login failed', { phase: 'auth', usernameHash })
     const account = await bumpLoginCounter(c.env.DB, accountKey, nowMs, {
@@ -269,8 +211,9 @@ authRouter.post('/login', async (c) => {
   // 否则真实用户每次登录都会把正在进行的攻击「清零」。
   await c.env.DB.prepare('DELETE FROM login_lockouts WHERE username = ?').bind(lockoutKey).run()
 
-  if (!isUserActive(row))
-    return c.json(fail('Account is disabled', 'account_disabled'), 403)
+  const loginState = accountStateError(row, nowMs)
+  if (loginState)
+    return c.json(fail(loginState.message, loginState.code), 403)
 
   if (audience === 'admin' && row.role !== 'admin')
     return c.json(fail('Admin console is for administrators only. Use the desktop client to sign in.', 'admin_only'), 403)
@@ -340,8 +283,9 @@ authRouter.post('/refresh-token', async (c) => {
   if (!user)
     return c.json(fail('User not found', 'user_not_found'), 401)
 
-  if (!isUserActive(user))
-    return c.json(fail('Account is disabled', 'account_disabled'), 403)
+  const refreshState = accountStateError(user, nowMs)
+  if (refreshState)
+    return c.json(fail(refreshState.message, refreshState.code), 403)
 
   if (audience === 'admin' && user.role !== 'admin')
     return c.json(fail('Admin console is for administrators only. Use the desktop client to sign in.', 'admin_only'), 403)
@@ -484,6 +428,7 @@ authRouter.get('/me', async (c) => {
     avatar: row.avatar,
     role: row.role,
     status: row.status,
+    trialExpiresAt: row.trial_expires_at ?? null,
     permissions: parsePermissions(row.permissions, row.role),
   })
 })

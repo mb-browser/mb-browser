@@ -39,6 +39,28 @@
 
 **分享 / 转交的用户名查询**：`POST /api/browsers/:id/shares` 与 `…/transfer` 按用户名找目标。目标是管理员、已停用或不存在时返回同一个 `400 user_not_found`，不能用来识别谁是管理员；「有没有这个普通用户」无法从响应上隐藏（成功即存在），因此每个调用方每分钟最多 30 次查询，超出 `429 rate_limited`。
 
+### 第三方登录（ADR-023）
+
+- **client secret 只在 Worker**：GitHub OAuth App 只登记 Worker 自己的回调地址；客户端永远拿不到 `GITHUB_CLIENT_SECRET`。GitHub 返回的 access token 只用来读一次 `/user`，不落库、不进日志；申请的 scope 为空。
+- **回跳地址白名单**：desktop 只接受 `http://127.0.0.1:<端口>/…`（RFC 8252 回环，必须显式端口，`localhost` 也拒绝，避免被解析到别处）；admin 只接受 `ADMIN_ORIGIN` 中的来源。拒绝 userinfo 与 fragment。没有有效 state 的回调直接报错，**不做任何重定向**，所以不存在开放重定向。
+- **state 与 PKCE**：发给 GitHub 的 state 由服务端生成（与客户端 state 无关），D1 记录 10 分钟、单次消费（条件 `UPDATE … RETURNING`）；服务端与 GitHub 之间另有一层 PKCE。回给客户端的是一次性登录码：60 秒、单次、绑定客户端第 1 步的 `code_challenge`，库里只存它的 SHA-256。即使本机其他程序截获回环回调里的登录码，没有 `code_verifier` 也换不到会话；verifier 错误不会烧掉登录码。
+- **不自动合并账号**：按 GitHub 不可变的数字 id 识别；邮箱一律不用。已有账号只能在登录状态下主动绑定，绑定码必须由同一用户凭 Bearer 完成（防止把攻击者的 GitHub 身份塞进受害者账号，或反之）。账号没有可用口令时禁止解绑，避免把自己锁在外面。
+- **新账号默认不可用**：首次登录建的是 `pending` 账号，`isUserActive` 只认 `active`，所以在 Admin 放行前它在所有接口上都被拒绝。口令字段写入不可验证的占位值（不是 `salt:hash` 格式，`verifyPassword` 直接返回 false，登录时仍跑一次假 PBKDF2 消除时序差）。
+- **防刷**：start / callback / exchange / link 各自按 IP 每分钟 20 次；待审批账号总数上限 `trial.max_pending`（与插入在同一条条件 `INSERT` 里判断）；可选 `trial.min_github_account_age_days`。
+- **Admin 控制台**：OAuth 换取 admin 会话同样要求 `role='admin'`，试用用户不能用 GitHub 登录 Admin。
+
+### 试用配额
+
+- `users.trial_expires_at` 非空即试用账号。到期在 `authMiddleware`、refresh、登录与 exchange 里判断（`403 trial_expired`），不依赖定时任务改状态；到期时间无法解析时按已过期处理。
+- 配额按 Browser **owner** 计：共享给别人使用的试用 Browser，同步写入仍记在 owner 名下；共享池不受约束。
+- **存储量的统计口径**（`lib/trial-storage.ts`）：只用 R2 list 返回的对象大小，不信客户端 manifest 里声明的 size；统计「当前可用数据」——被当前 head（提交时为新版本）引用的 sync 对象、正式 bundle（full 提交时换成暂存 bundle）、storage-state、manifest、head 与版本记录。
+- **已知缺口**（配额偏宽，R2 实际占用可能高于 `trial.max_storage_bytes`）：
+  - 快照（`snapshots/`）不计入，它们由全局快照保留数（`snapshotMaxCount`，至少 5）约束，最坏情况约为配额 × (1 + 保留数)；
+  - 只被历史版本（最多保留 150 个版本记录）引用的 sync 对象不计入，GC 只回收不被保留版本引用的对象；
+  - 扩展包（`extensions/<sha256>.zip`）全局共享，不计入任何人；
+  - 字节在提交（push）时才被拦：客户端可以先经预签名 URL 或 worker_proxy 上传超额的对象与暂存 bundle，被拒的提交会删除本版本暂存 bundle，但已上传的 sync 对象要等 24 小时后的 GC（下一次成功提交触发）或孤儿清扫才回收；
+  - 每次试用账号提交都要 list 其名下全部 Browser 的对象，成本与对象数成正比，只适合试用规模（默认 2 个 Browser）。
+
 ### 口令规则
 
 设置口令的所有入口——用户改密、管理员建用户、管理员重置、首个管理员种子——共用 `@mb-browser/shared` 的 `PASSWORD_MIN_LENGTH`（**12**）与 `checkPasswordPolicy`：
@@ -48,7 +70,7 @@
 - 过短 `400 password_too_short`，缺失或不是字符串 `400 password_required`。
 - 不设字符种类要求。
 - Admin 的改密与用户管理表单在提交前用同一个函数校验。**登录页只校验非空**：强度规则只管「设置」，否则规则一收紧，按旧规则设下的口令连登录请求都发不出去。
-- 管理员建用户 / 改用户时 `role` 只接受 `admin` / `user`，`status` 只接受 `active` / `disabled`，其余 `400 invalid_body`（此前未知的 `status` 能绕过「最后一个管理员」保护把唯一的管理员锁在外面）。
+- 管理员建用户 / 改用户时 `role` 只接受 `admin` / `user`，`status` 只接受 `active` / `disabled`（`pending` 只由第三方首次登录产生，放行 / 拒绝走专门接口），其余 `400 invalid_body`（此前未知的 `status` 能绕过「最后一个管理员」保护把唯一的管理员锁在外面）。
 
 推荐额外 Cloudflare Rate Limiting / WAF：**5/min/IP** 作用于 `POST /login`（与应用层叠加）。
 
@@ -74,7 +96,7 @@
 Worker Cron（`0 3 * * *`）将 D1 白名单表导出为 JSON，写入同一 R2 桶前缀 `backups/d1/{timestamp}/`（保留 30 天）。恢复前须确认该前缀 `manifest.json` 的 `ok: true`。
 
 - **含** `users.password_hash`：恢复账号需要；**与浏览器 profile 数据共享桶 ACL**。勿将桶设为公开读。
-- **不含** `refresh_tokens`、`sync_locks`、短暂态表。
+- **不含** `refresh_tokens`、`sync_locks`、`oauth_flows`（ADR-023 OAuth 短期状态）等短暂态表；`user_identities` 会备份（漏掉的话恢复后 GitHub 登录会建出重复账号）。
 - Admin 可手动触发：`POST /api/admin/ops/d1-backup`（JWT admin）。
 
 ### 存储与同步越权防护

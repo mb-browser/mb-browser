@@ -31,6 +31,9 @@ export const SHARE_LOOKUP_WINDOW_MS = 60_000
 export const SHARE_LOOKUP_MAX_ATTEMPTS = 30
 export const REFRESH_WINDOW_MS = 60_000
 export const REFRESH_MAX_ATTEMPTS = 30
+/** ADR-023：OAuth start / callback / exchange / link 各自按 IP 的令牌桶。 */
+export const OAUTH_WINDOW_MS = 60_000
+export const OAUTH_MAX_ATTEMPTS = 20
 export const FAIL_DELAY_MS = 400
 
 export type RateLimitDecision

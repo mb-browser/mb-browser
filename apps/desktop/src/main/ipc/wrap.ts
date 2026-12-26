@@ -64,12 +64,13 @@ export function toIpcError(err: unknown, traceId?: string): IpcErrorInfo {
     }
   }
   if (err instanceof ApiHttpError) {
-    const body = err.body as { headVersion?: string, traceId?: string } | null
+    const body = err.body as { headVersion?: string, traceId?: string, quota?: unknown } | null
     return {
       code: err.code ?? `http_${err.status}`,
       message: err.message,
       status: err.status,
       traceId: err.traceId ?? body?.traceId ?? traceId,
+      ...(body?.quota === 'browsers' || body?.quota === 'storage' ? { quota: body.quota } : {}),
       ...(body?.headVersion ? { conflict: { headVersion: body.headVersion } as SyncConflictInfo } : {}),
     }
   }

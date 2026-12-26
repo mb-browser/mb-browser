@@ -27,6 +27,8 @@ export const D1_BACKUP_TABLES = [
   'package_licenses',
   'package_license_activations',
   'package_license_launches',
+  // ADR-023：第三方身份绑定；漏备份的话恢复后 GitHub 登录会建出重复的新账号
+  'user_identities',
 ] as const
 
 /**
@@ -41,6 +43,7 @@ export const D1_BACKUP_EXCLUDED: Readonly<Record<string, string>> = {
   sync_locks: '运行时同步锁，恢复旧锁会误挡启动',
   sync_lock_revocations: '运行时锁吊销记录，只对当次运行的实例有意义',
   app_logs: '高频日志，按月归档到 R2（app-logs-archive），不进 D1 备份',
+  oauth_flows: 'OAuth 短期状态（10 分钟 state / 60 秒登录码），恢复时必然过期',
 }
 
 /** 单页行数：避免单次 SELECT * 撞上 D1 结果大小 / 时长上限。 */
@@ -55,6 +58,7 @@ export const D1_BACKUP_PAGE_SIZE = 2000
  */
 export const D1_BACKUP_RESTORE_ORDER = [
   'users',
+  'user_identities',
   'browser_groups',
   'browser_tag_definitions',
   'geo_lookup_templates',

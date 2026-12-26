@@ -91,7 +91,24 @@ export default {
         tag_invalid: "标签配置不合法",
         group_not_found: "分组不存在",
         group_invalid: "分组配置不合法",
-        internal_error: "服务端错误，请稍后重试"
+        internal_error: "服务端错误，请稍后重试",
+        account_pending: "已提交试用申请，等待管理员审核",
+        trial_expired: "试用期已结束，请联系管理员",
+        trial_closed: "试用申请名额已满，请稍后再试",
+        trial_feature_disabled: "试用账号不能使用该功能",
+        quota_exceeded: "已超出试用账号的配额",
+        user_not_pending: "该账号不是待审批状态，请刷新后重试",
+        oauth_disabled: "本部署未启用该第三方登录",
+        oauth_invalid_redirect: "回跳地址不被允许，请检查 Worker 的 ADMIN_ORIGIN 是否等于 Admin 站点地址",
+        oauth_state_invalid: "登录请求已失效，请重新发起",
+        oauth_code_invalid: "登录码无效或已过期，请重新发起",
+        oauth_access_denied: "已在 GitHub 取消授权",
+        oauth_provider_error: "与 GitHub 通信失败，请稍后重试",
+        oauth_account_too_new: "GitHub 账号注册时间太短，暂不能申请试用",
+        oauth_identity_in_use: "该 GitHub 账号已绑定到其他用户",
+        oauth_identity_exists: "当前账号已绑定另一个 GitHub 账号，请先解绑",
+        oauth_identity_not_found: "未绑定该第三方账号",
+        oauth_unlink_forbidden: "这是账号唯一的登录方式，请先设置密码再解绑"
       },
       http: {
         "400": "请求参数不合法",
@@ -120,7 +137,8 @@ export default {
       cloudflare: "Cloudflare",
       geoTemplates: "地理模板",
       proxyProfiles: "代理档案",
-      packageLicenses: "导出许可"
+      packageLicenses: "导出许可",
+      account: "账号与登录方式"
     },
     account: {
       changePassword: "修改密码",
@@ -132,7 +150,27 @@ export default {
       newPasswordRequired: "请输入新密码",
       confirmPasswordRequired: "请确认新密码",
       passwordMismatch: "两次输入的密码不一致",
-      passwordChanged: "密码已更新，请重新登录"
+      passwordChanged: "密码已更新，请重新登录",
+      signInMethods: "登录方式",
+      title: "账号与登录方式",
+      description: "管理当前管理员账号绑定的第三方登录。绑定 GitHub 后，可以在登录页用 GitHub 登录 Admin。",
+      identities: "已绑定的第三方账号",
+      noIdentities: "尚未绑定第三方账号",
+      linkGithub: "绑定 GitHub",
+      unlink: "解绑",
+      unlinkConfirm: "解绑 {provider} 账号“{login}”？解绑后不能再用它登录。",
+      unlinked: "已解绑",
+      linked: "已绑定 GitHub 账号 {login}",
+      linking: "正在完成绑定…",
+      linkFailed: "绑定失败",
+      loadFailed: "加载登录方式失败",
+      providerDisabled: "本部署未启用 GitHub 登录（需在 Worker 配置 GITHUB_CLIENT_ID 与 GITHUB_CLIENT_SECRET）",
+      table: {
+        provider: "提供方",
+        login: "账号",
+        linkedAt: "绑定时间",
+        lastLoginAt: "最近登录"
+      }
     },
     passwordPolicy: {
       hint: "至少 {min} 个字符，首尾不能有空白字符",
@@ -811,6 +849,25 @@ export default {
         saved: "快照保留设置已保存",
         saveFailed: "保存快照保留设置失败"
       },
+      trial: {
+        title: "试用账号",
+        description: "GitHub 首次登录自动建出的试用账号的配额与防滥用设置；只影响试用账号。",
+        save: "保存",
+        saved: "试用设置已保存",
+        saveFailed: "保存试用设置失败",
+        loadFailed: "加载试用设置失败",
+        maxBrowsers: "每个账号的 Browser 上限",
+        maxStorageMiB: "每个账号的存储上限（MiB）",
+        durationDays: "试用天数",
+        durationDaysHint: "从管理员放行时起算",
+        allowPackageExport: "允许导出单独运行包",
+        allowProxyProfiles: "允许设置代理 / 代理档案",
+        maxPending: "待审批账号上限",
+        maxPendingHint: "达到后新的 GitHub 首次登录会被拒绝",
+        minGithubAccountAgeDays: "GitHub 账号最少注册天数",
+        minGithubAccountAgeDaysHint: "0 表示不限制",
+        invalid: "请填写 {min}–{max} 之间的整数：{field}"
+      },
       nextSteps: {
         title: "检查失败后的下一步",
         d1: "D1 / migrations: {cmd}",
@@ -992,14 +1049,49 @@ export default {
       },
       statuses: {
         active: "启用",
-        disabled: "禁用"
+        disabled: "禁用",
+        pending: "待审批"
+      },
+      filter: {
+        label: "状态",
+        all: "全部状态"
+      },
+      trialExpired: "已到期",
+      trialNone: "非试用账号",
+      approve: {
+        action: "放行",
+        title: "放行“{username}”",
+        startTrial: "开始试用期",
+        startTrialHint: "按「系统配置 → 试用账号」的天数开始试用；取消勾选则直接转为正式账号。",
+        confirm: "放行",
+        done: "已放行"
+      },
+      reject: {
+        action: "拒绝",
+        confirm: "拒绝“{username}”的试用申请？账号将被禁用，同一 GitHub 账号再次登录会提示账号已禁用。",
+        done: "已拒绝"
+      },
+      trial: {
+        action: "试用期",
+        title: "试用期 · {username}",
+        current: "当前到期",
+        extendDays: "延长天数",
+        extend: "延长",
+        setDate: "指定到期时间",
+        applyDate: "设置",
+        dateRequired: "请选择到期时间",
+        clear: "转为正式账号",
+        clearConfirm: "清空“{username}”的试用到期时间并转为正式账号？",
+        updated: "试用期已更新"
       },
       table: {
         username: "用户名",
         nickname: "昵称",
         role: "角色",
         status: "状态",
-        created: "创建时间"
+        created: "创建时间",
+        trial: "试用到期",
+        identities: "第三方账号"
       },
       dialog: {
         addTitle: "新增用户",

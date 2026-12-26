@@ -12,6 +12,7 @@ import {
   type BrowserConfigRow,
 } from '../lib/browser-config.js'
 import { apiError } from '../lib/http.js'
+import { assertTrialFeature, TrialLimitError } from '../lib/trial.js'
 import { readProxyProfileForBrowser } from '../lib/proxy-profiles.js'
 import { configEncryptionKey } from '../lib/env.js'
 
@@ -96,6 +97,30 @@ browserConfigRouter.put('/:id/browser-config', async (c) => {
   }
   catch {
     return c.json({ error: 'Invalid JSON body' }, 400)
+  }
+
+  // ADR-023：试用账号默认不能自配代理（内联 proxy 或绑定代理档案，trial.allow_proxy_profiles）
+  // 只拦「改成新的代理」：表单每次保存都带着当前值，已由 Admin 配好的代理不应挡住其它配置的保存
+  const wantsServer = body.proxy != null && typeof body.proxy === 'object' && typeof body.proxy.server === 'string' && body.proxy.server
+    ? body.proxy.server
+    : null
+  const wantsProfile = typeof body.proxyProfileId === 'string' && body.proxyProfileId ? body.proxyProfileId : null
+  const current = wantsServer || wantsProfile
+    ? await c.env.DB.prepare('SELECT proxy_server, proxy_profile_id FROM browsers WHERE id = ?')
+      .bind(browserId)
+      .first<{ proxy_server: string | null, proxy_profile_id: string | null }>()
+    : null
+  const setsProxy = (wantsServer !== null && wantsServer !== current?.proxy_server)
+    || (wantsProfile !== null && wantsProfile !== current?.proxy_profile_id)
+  if (setsProxy) {
+    try {
+      await assertTrialFeature(c.env.DB, actor.sub, 'proxy_profiles')
+    }
+    catch (err) {
+      if (err instanceof TrialLimitError)
+        return apiError(c, 403, err.code, err.message, err.details)
+      throw err
+    }
   }
 
   try {

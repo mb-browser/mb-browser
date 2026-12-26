@@ -4,6 +4,7 @@ import { requireBrowserAccess } from '../lib/browser-access.js'
 import { apiError, parseJsonObject } from '../lib/http.js'
 import { abandonUnusedPackageLicense, createPackageLicense, PackageLicenseError } from '../lib/package-license.js'
 import { requestLog } from '../lib/request-log.js'
+import { assertTrialFeature, TrialLimitError } from '../lib/trial.js'
 
 type AppEnv = {
   Bindings: Env
@@ -27,6 +28,16 @@ browserPackageLicensesRouter.post('/:id/package-licenses', async (c) => {
   const guard = await requireBrowserAccess(c.env.DB, actor, browserId, 'manage')
   if (!guard.ok)
     return c.json(guard.body, guard.status)
+
+  // ADR-023：试用账号默认不能导出单独运行包（trial.allow_package_export）
+  try {
+    await assertTrialFeature(c.env.DB, actor.sub, 'package_export')
+  }
+  catch (err) {
+    if (err instanceof TrialLimitError)
+      return apiError(c, 403, err.code, err.message, err.details)
+    throw err
+  }
 
   const body = await parseJsonObject<PackageLicenseCreateInput>(c)
   if (!body)

@@ -5,6 +5,7 @@ import { cloneBrowserFromSource } from '../lib/browser-clone.js'
 import { BrowserBusyError, BundleStaleError } from '../lib/browser-snapshots.js'
 import { requestLog } from '../lib/request-log.js'
 import { apiError } from '../lib/http.js'
+import { TrialLimitError } from '../lib/trial.js'
 
 type AppEnv = {
   Bindings: Env
@@ -51,6 +52,8 @@ browserCloneRouter.post('/:id/clone', async (c) => {
     return c.json(browser, 201)
   }
   catch (err) {
+    if (err instanceof TrialLimitError)
+      return apiError(c, 403, err.code, err.message, err.details)
     if (err instanceof BrowserBusyError)
       return apiError(c, 409, err.code, err.message)
     if (err instanceof BundleStaleError)

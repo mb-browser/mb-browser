@@ -4,6 +4,8 @@ export interface SessionLoginResult {
   accessToken: string
   refreshToken: string
   expiresAt: number
+  /** 服务端返回的账号用户名；OAuth 登录时客户端事先不知道用户名，靠它落盘。 */
+  username?: string
 }
 
 /**
@@ -36,22 +38,43 @@ export async function loginWithPassword(
   audience: 'admin' | 'client' = 'client',
   options: SessionLoginOptions = {},
 ): Promise<SessionLoginResult> {
-  const endpoint = `${baseUrl.replace(/\/$/, '')}/login`
+  return postSessionRequest(`${baseUrl.replace(/\/$/, '')}/login`, {
+    username,
+    password,
+    audience,
+    clientType: options.clientType,
+    machineId: options.machineId,
+  })
+}
+
+export interface PostSessionRequestOptions {
+  fetch?: typeof fetch
+  signal?: AbortSignal
+}
+
+/**
+ * 发起一次「换会话」请求并解析 `{ success, data }` 信封。
+ * `POST /login` 与 `POST /api/auth/oauth/exchange` 响应同构，共用这一份解析与错误映射。
+ */
+export async function postSessionRequest(
+  endpoint: string,
+  payload: Record<string, unknown>,
+  options: PostSessionRequestOptions = {},
+): Promise<SessionLoginResult> {
+  const fetchImpl = options.fetch ?? fetch
   let res: Response
   try {
-    res = await fetch(endpoint, {
+    res = await fetchImpl(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        username,
-        password,
-        audience,
-        clientType: options.clientType,
-        machineId: options.machineId,
-      }),
+      body: JSON.stringify(payload),
+      signal: options.signal,
     })
   }
   catch (err) {
+    // 主动取消交给调用方识别（signal.aborted），这里不改写成网络错误
+    if (options.signal?.aborted)
+      throw err
     const detail = err instanceof Error ? err.message : String(err)
     throw new SessionLoginError(`Cannot reach API at ${endpoint}: ${detail}`, 0, 'api_unavailable')
   }
@@ -65,6 +88,7 @@ export async function loginWithPassword(
       refreshToken: string
       expiresAt?: number | string
       expires?: string
+      username?: string
     }
   } | null
   try {
@@ -90,5 +114,6 @@ export async function loginWithPassword(
     accessToken: body.data.accessToken,
     refreshToken: body.data.refreshToken,
     expiresAt,
+    ...(typeof body.data.username === 'string' && body.data.username ? { username: body.data.username } : {}),
   }
 }

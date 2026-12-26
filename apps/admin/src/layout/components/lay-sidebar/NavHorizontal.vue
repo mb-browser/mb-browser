@@ -14,6 +14,7 @@ import LaySidebarFullScreen from "../lay-sidebar/components/SidebarFullScreen.vu
 
 import LogoutCircleRLine from "~icons/ri/logout-circle-r-line";
 import LockPasswordLine from "~icons/ri/lock-password-line";
+import UserSettingsLine from "~icons/ri/user-settings-line";
 import Setting from "~icons/ri/settings-3-line";
 
 const { t } = useI18n();
@@ -30,6 +31,7 @@ const {
   title,
   logout,
   openChangePassword,
+  openAccount,
   onPanel,
   getLogo,
   username,
@@ -93,6 +95,13 @@ onMounted(() => {
         </span>
         <template #dropdown>
           <el-dropdown-menu class="logout">
+            <el-dropdown-item data-testid="nav-account" @click="openAccount">
+              <IconifyIconOffline
+                :icon="UserSettingsLine"
+                style="margin: 5px"
+              />
+              {{ t("mbbrowser.account.signInMethods") }}
+            </el-dropdown-item>
             <el-dropdown-item @click="openChangePassword">
               <IconifyIconOffline
                 :icon="LockPasswordLine"

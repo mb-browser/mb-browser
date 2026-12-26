@@ -44,6 +44,16 @@ async function deriveKey(password: string, salt: Uint8Array): Promise<ArrayBuffe
  */
 export const DUMMY_PASSWORD_HASH = 'bWItYnJvd3Nlci1kdW1teQ==:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
 
+/**
+ * ADR-023：第三方登录自动建出的账号写入这个值。它不是 `salt:hash` 格式，
+ * verifyPassword 直接返回 false（不抛错），所以这类账号无法用口令登录，直到 Admin 为它设置口令。
+ */
+export const UNUSABLE_PASSWORD_HASH = '!oauth-only'
+
+export function isUsablePasswordHash(stored: string): boolean {
+  return stored !== UNUSABLE_PASSWORD_HASH && stored.includes(':')
+}
+
 export async function hashPassword(password: string): Promise<string> {
   const salt = crypto.getRandomValues(new Uint8Array(SALT_BYTES))
   const derived = new Uint8Array(await deriveKey(password, salt))
