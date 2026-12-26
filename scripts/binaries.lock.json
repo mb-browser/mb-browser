@@ -1,0 +1,55 @@
+{
+  "cloakbrowserPackage": "0.5.7",
+  "cloakbrowserBrowser": {
+    "win32-x64": {
+      "version": "146.0.7680.177.5",
+      "files": [
+        {
+          "path": "chrome.exe",
+          "size": 3902976,
+          "sha256": "03f53661a5c47e7b0a661bee2bce8a0d302b7a60834c328df417561fa0636d80"
+        },
+        {
+          "path": "chrome.dll",
+          "size": 295008256,
+          "sha256": "ed7009a70d76fa4da222a5b37c34012d77fcc04092ef8df5fb572062940fa4dd"
+        }
+      ]
+    },
+    "darwin-arm64": {
+      "version": "145.0.7632.109.2",
+      "files": [
+        {
+          "path": "Chromium.app/Contents/MacOS/Chromium",
+          "size": 70192,
+          "sha256": "79ddf7e7a7be8087319390ed79266387f6499b8a2e45ccfbaa724d7e7fff6b79"
+        },
+        {
+          "path": "Chromium.app/Contents/Frameworks/Chromium Framework.framework/Versions/145.0.7632.109/Chromium Framework",
+          "size": 237840144,
+          "sha256": "99bd238d0b3666016b5bde244829adaed372a636a8a8adbc18352d639ac438ad"
+        }
+      ]
+    },
+    "linux-x64": {
+      "version": "146.0.7680.177.5",
+      "files": [
+        {
+          "path": "chrome",
+          "size": 465371408,
+          "sha256": "715722e8605ae3ce81523c1218aba1ec89425786ab33ceaf99f8a6cb5e70e6e8"
+        }
+      ]
+    },
+    "linux-arm64": {
+      "version": "146.0.7680.177.3",
+      "files": [
+        {
+          "path": "chrome",
+          "size": 408066480,
+          "sha256": "3cf5231598c4fd44be1ed10c58cab4a1d59cd18b05a4800c73b946e0bfc4d34f"
+        }
+      ]
+    }
+  }
+}

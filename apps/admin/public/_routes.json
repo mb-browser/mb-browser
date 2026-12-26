@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "include": [
+    "/api/*",
+    "/login",
+    "/refresh-token",
+    "/health"
+  ],
+  "exclude": [
+    "/static/*",
+    "/favicon.ico",
+    "/index.html"
+  ]
+}

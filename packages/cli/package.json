@@ -1,0 +1,26 @@
+{
+  "name": "@mb-browser/cli",
+  "version": "0.1.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "mb-browser": "./dist/bin.js"
+  },
+  "scripts": {
+    "build": "pnpm --filter @mb-browser/shared build && pnpm --filter @mb-browser/core build && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "types": "tsc --noEmit",
+    "test": "vitest run",
+    "start": "node dist/bin.js"
+  },
+  "dependencies": {
+    "@mb-browser/core": "workspace:*",
+    "@mb-browser/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

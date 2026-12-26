@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!--
+      CSP。renderer 不直接访问网络（全部经 IPC），connect-src 只留 'self'（开发时含 HMR websocket）。
+      style-src 需要 'unsafe-inline'：Vite 开发模式注入 <style>，Vue/UnoCSS 也会写行内样式。
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>MB Browser</title>
+    <script src="./theme-init.js"></script>
+  </head>
+  <body class="bg-panel-bg text-panel-text">
+    <div id="app"></div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

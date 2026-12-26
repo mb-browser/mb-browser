@@ -1,0 +1,115 @@
+appId: com.mbbrowser.desktop
+productName: MB Browser
+copyright: Copyright © MB Browser
+
+directories:
+  output: release
+  buildResources: resources
+
+files:
+  - out/**/*
+  - package.json
+  # 托盘图标由 tray.ts 从 <app>/resources/ 读取；buildResources 目录本身不进包，需显式列出
+  # 彩色 tray-win*.png 给 Windows/Linux（模板黑图在深色任务栏上看不见），trayTemplate*.png 给 macOS
+  - resources/tray*.png
+  # 窗口图标（开发态 / 未装 exe 时 BrowserWindow 用）；exe 图标由 win.icon 嵌入
+  - resources/app-icon.png
+  - '!src/**'
+  - '!e2e/**'
+  - '!**/*.map'
+  - '!electron.vite.config.*'
+  - '!playwright.config.*'
+  - '!tsconfig*.json'
+  - '!uno.config.ts'
+
+asar: true
+# ADR-021：mihomo 内核放在 asar 外（resources/proxy-core/），由 proxy-core-bin.ts 解析
+extraResources:
+  - from: vendor/proxy-core
+    to: proxy-core
+    # 只带根目录的「激活」目标（fetch-proxy-core.mjs 单目标模式写入）；<platform>-<arch>/ 子目录不入包
+    filter:
+      - mihomo
+      - mihomo.exe
+      - proxy-core.lock.json
+      - '!*-*/**'
+  # 供应链：CloakBrowser 运行时 hash 的 lock，必须随包（resources/binaries.lock.json）
+  - from: ../../scripts/binaries.lock.json
+    to: binaries.lock.json
+asarUnpack:
+  - '**/*.node'
+  - '**/node_modules/cloakbrowser/**'
+  - '**/node_modules/playwright-core/**'
+
+npmRebuild: false
+nodeGypRebuild: false
+
+# 关闭把打包后的应用当通用 Node 运行时 / 调试目标使用的入口
+# （ELECTRON_RUN_AS_NODE、NODE_OPTIONS、--inspect）。主进程不使用 process.fork。
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+
+# 支持平台矩阵（docs/product.md「支持平台」）：darwin-arm64 / win-x64 / linux-x64 / linux-arm64
+# Linux 不固定 arch，按宿主架构原生产出（arm64 产物需在 arm64 主机构建）
+mac:
+  category: public.app-category.productivity
+  # 应用图标（Finder / Dock / 通知左上角）。electron-builder 由 1024 png 生成 .icns；
+  # 不给就用 Electron 默认图标（app-icon.png 只有 256，低于 mac 要求的 512）。
+  icon: resources/app-icon-1024.png
+  target:
+    - target: dmg
+      arch:
+        - arm64
+    - target: zip
+      arch:
+        - arm64
+  artifactName: ${productName}-${version}-${arch}.${ext}
+  # Ad-hoc sign for local install without Apple Developer ID. Set CSC_LINK for release signing.
+  identity: '-'
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: resources/entitlements.mac.plist
+  entitlementsInherit: resources/entitlements.mac.plist
+  extendInfo:
+    CFBundleDisplayName: MB Browser
+    NSHumanReadableCopyright: MB Browser
+
+dmg:
+  title: ${productName} ${version}
+  artifactName: ${productName}-${version}-${arch}.${ext}
+
+win:
+  # exe / 安装包图标（多尺寸 ico，scripts/gen-app-icons.ps1 生成）
+  icon: resources/app-icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+
+linux:
+  category: Network
+  # 包名 @mb-browser/desktop 会被推导成非法 executableName（@mb-browserdesktop），Linux target 校验不过
+  executableName: mb-browser
+  target:
+    - target: AppImage
+    - target: deb
+  artifactName: ${productName}-${version}-${arch}.${ext}
+  maintainer: mb-browser@example.com
+  synopsis: Multi-browser instance persistent control panel
+  description: >
+    MB Browser is a Cloudflare-based multi-browser instance
+    persistent control platform, with Electron control panel
+    and CloakBrowser in independent OS windows.
+
+nsis:
+  # 安装期平台拦截：ARM64 / 32 位 Windows 提示后中止（resources/installer.nsh 为默认 include）
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
+  artifactName: ${productName}-${version}-${arch}-setup.${ext}
+
+extraMetadata:
+  main: out/main/index.js

@@ -1,0 +1,36 @@
+{
+  "name": "@mb-browser/wrangler-kit",
+  "version": "0.1.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    }
+  },
+  "bin": {
+    "mb-wrangler": "./src/cli.ts"
+  },
+  "scripts": {
+    "bootstrap": "tsx src/cli.ts bootstrap",
+    "deploy-check": "tsx src/cli.ts deploy-check",
+    "put-secrets": "tsx src/cli.ts put-secrets",
+    "put-license-secrets": "tsx src/cli.ts put-license-secrets",
+    "deploy-admin": "tsx src/cli.ts deploy-admin",
+    "typecheck": "tsc --noEmit",
+    "types": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@mb-browser/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "tsx": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "wrangler": "catalog:"
+  }
+}

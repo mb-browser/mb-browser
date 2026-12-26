@@ -1,0 +1,30 @@
+{
+  "_hint": "复制为 e2e.config.local.json 并填入自己的地址/用户/密钥。端口默认动态分配；调试需固定时再填 cdpPort/localCdpPort。E2E_NODE 选择双端节点；三端矩阵用 pnpm test:e2e:matrix（本机为 local，Linux 可设 local.noSandbox）。",
+  "defaultNode": "ubuntu",
+  "local": {
+    "noSandbox": false
+  },
+  "nodes": {
+    "ubuntu": {
+      "ssh": "user@192.0.2.10",
+      "repoPath": "/path/to/mb-browser",
+      "os": "linux",
+      "sshKey": "~/.ssh/id_ed25519",
+      "display": "wayland",
+      "xdgRuntimeDir": "/run/user/1000",
+      "waylandDisplay": "wayland-0",
+      "noSandbox": true,
+      "pathPrepend": "/path/to/node/bin",
+      "apiPort": 8787
+    },
+    "macos": {
+      "ssh": "user@192.0.2.11",
+      "repoPath": "/path/to/mb-browser",
+      "os": "darwin",
+      "sshKey": "~/.ssh/id_ed25519",
+      "display": "none",
+      "pathPrepend": "/path/to/node/bin",
+      "apiPort": 8787
+    }
+  }
+}

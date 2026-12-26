@@ -1,0 +1,338 @@
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { createServer, createConnection } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import {
+  buildMihomoConfig,
+  DEFAULT_PROXY_CORE_DNS_SERVERS,
+  MIHOMO_PROXY_NAME,
+  parseVlessLink,
+  ProxyCoreError,
+  resolveProxyCoreDns,
+  startProxyCore,
+} from './proxy-core.js'
+
+const VLESS_TLS = 'vless://11111111-2222-3333-4444-555555555555@node.example.com:443?security=tls&sni=cdn.example.com&type=ws&path=%2Fws&host=cdn.example.com&fp=chrome#HK'
+const VLESS_REALITY = 'vless://11111111-2222-3333-4444-555555555555@node.example.com:8443?security=reality&pbk=PUBKEY&sid=ab12&flow=xtls-rprx-vision'
+const VLESS_PLAIN = 'vless://11111111-2222-3333-4444-555555555555@node.example.com:80?type=grpc&serviceName=svc'
+
+describe('parseVlessLink', () => {
+  it('parses tls + ws params', () => {
+    const vless = parseVlessLink(VLESS_TLS)
+    expect(vless).toMatchObject({
+      uuid: '11111111-2222-3333-4444-555555555555',
+      server: 'node.example.com',
+      port: 443,
+      tls: true,
+      servername: 'cdn.example.com',
+      network: 'ws',
+      wsPath: '/ws',
+      wsHost: 'cdn.example.com',
+      clientFingerprint: 'chrome',
+    })
+  })
+
+  it('parses reality + flow', () => {
+    const vless = parseVlessLink(VLESS_REALITY)
+    expect(vless.reality).toEqual({ publicKey: 'PUBKEY', shortId: 'ab12' })
+    expect(vless.flow).toBe('xtls-rprx-vision')
+    expect(vless.clientFingerprint).toBe('chrome')
+  })
+
+  it('parses grpc service name', () => {
+    const vless = parseVlessLink(VLESS_PLAIN)
+    expect(vless.network).toBe('grpc')
+    expect(vless.grpcServiceName).toBe('svc')
+    expect(vless.tls).toBe(false)
+  })
+
+  it('rejects non-vless and incomplete links', () => {
+    expect(() => parseVlessLink('trojan://x@h:443')).toThrow(ProxyCoreError)
+    expect(() => parseVlessLink('vless://@h:443')).toThrow(/missing uuid/)
+    expect(() => parseVlessLink('vless://uuid@h:0')).toThrow(/missing uuid/)
+    expect(() => parseVlessLink('not a url')).toThrow(/invalid vless link/)
+  })
+
+  it('requires pbk for reality', () => {
+    expect(() => parseVlessLink('vless://uuid@h:443?security=reality')).toThrow(/requires pbk/)
+  })
+})
+
+describe('buildMihomoConfig', () => {
+  it('renders a loopback-only single-outbound config', () => {
+    const config = buildMihomoConfig({ protocol: 'vless', link: VLESS_TLS }, 45678) as any
+    expect(config['mixed-port']).toBe(45678)
+    expect(config['allow-lan']).toBe(false)
+    expect(config['bind-address']).toBe('127.0.0.1')
+    expect(config.proxies[0]).toMatchObject({ type: 'vless', server: 'node.example.com', port: 443 })
+    expect(config.rules).toEqual([`MATCH,${config.proxies[0].name}`])
+    expect(config.dns['proxy-server-nameserver']).toEqual([...DEFAULT_PROXY_CORE_DNS_SERVERS])
+  })
+
+  it('honors explicit DNS overrides', () => {
+    const config = buildMihomoConfig({ protocol: 'vless', link: VLESS_TLS }, 45679, {
+      nameservers: ['https://doh.pub/dns-query'],
+      proxyServerNameservers: ['https://dns.alidns.com/dns-query'],
+    }) as any
+    expect(config.dns.nameserver).toEqual(['https://doh.pub/dns-query'])
+    expect(config.dns['proxy-server-nameserver']).toEqual(['https://dns.alidns.com/dns-query'])
+  })
+
+  it('rejects protocols that are not enabled yet', () => {
+    expect(() => buildMihomoConfig({ protocol: 'vmess', link: 'vmess://x' } as any, 1234))
+      .toThrow(/not enabled yet/)
+  })
+})
+
+describe('startProxyCore lifecycle', () => {
+  let root: string
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'mb-proxy-core-'))
+  })
+
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  async function writeStub(name: string, body: string): Promise<string> {
+    const file = join(root, `${name}.mjs`)
+    await writeFile(file, body, 'utf8')
+    return file
+  }
+
+  function portOpen(port: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      const socket = createConnection({ host: '127.0.0.1', port })
+      socket.setTimeout(300)
+      socket.once('connect', () => {
+        socket.destroy()
+        resolve(true)
+      })
+      socket.once('timeout', () => {
+        socket.destroy()
+        resolve(false)
+      })
+      socket.once('error', () => resolve(false))
+    })
+  }
+
+  const goodStub = `
+import { readFileSync } from 'node:fs'
+import { createServer } from 'node:net'
+const args = process.argv.slice(2)
+const configPath = args[args.indexOf('-f') + 1]
+const config = JSON.parse(readFileSync(configPath, 'utf8'))
+createServer(() => {}).listen(config['mixed-port'], '127.0.0.1')
+setInterval(() => {}, 1000)
+`
+
+  const badStub = 'process.exit(3)\n'
+
+  const dnsStub = {
+    fetchImpl: async () => new Response(JSON.stringify({
+      Status: 0,
+      Answer: [{ type: 1, data: '127.0.0.1' }],
+    }), { headers: { 'content-type': 'application/dns-json' } }),
+  }
+
+  it('starts, serves the port, and stops cleanly (config dir removed)', async () => {
+    const stub = await writeStub('good', goodStub)
+    const dir = join(root, 'instance-1', '.proxy-core')
+    const handle = await startProxyCore({
+      bin: process.execPath,
+      binArgs: [stub],
+      dir,
+      profile: { protocol: 'vless', link: VLESS_TLS },
+      dns: dnsStub,
+    })
+    expect(await portOpen(handle.port)).toBe(true)
+    // 就绪后含凭据的配置文件已删除（stub 在监听前已按配置里的 mixed-port 启动）
+    await expect(readFile(join(dir, 'config.json'), 'utf8')).rejects.toThrow()
+
+    await handle.stop()
+    expect(await portOpen(handle.port)).toBe(false)
+    await expect(readFile(join(dir, 'config.json'), 'utf8')).rejects.toThrow()
+  })
+
+  it('starts and stops multiple instances without leaking ports or dirs', async () => {
+    const stub = await writeStub('multi', goodStub)
+    const handles = await Promise.all(Array.from({ length: 4 }, (_, index) => startProxyCore({
+      bin: process.execPath,
+      binArgs: [stub],
+      dir: join(root, `instance-multi-${index}`, '.proxy-core'),
+      profile: { protocol: 'vless', link: VLESS_TLS },
+      dns: dnsStub,
+    })))
+
+    expect(new Set(handles.map(handle => handle.port)).size).toBe(handles.length)
+    for (const handle of handles)
+      expect(await portOpen(handle.port)).toBe(true)
+
+    await Promise.all(handles.map(handle => handle.stop()))
+    for (const [index, handle] of handles.entries()) {
+      expect(await portOpen(handle.port)).toBe(false)
+      await expect(readFile(join(root, `instance-multi-${index}`, '.proxy-core', 'config.json'), 'utf8'))
+        .rejects.toThrow()
+    }
+  })
+
+  it('treats repeated and concurrent stop calls as one idempotent teardown', async () => {
+    const stub = await writeStub('idempotent', goodStub)
+    const dir = join(root, 'instance-idempotent', '.proxy-core')
+    const handle = await startProxyCore({
+      bin: process.execPath,
+      binArgs: [stub],
+      dir,
+      profile: { protocol: 'vless', link: VLESS_TLS },
+      dns: dnsStub,
+    })
+
+    await Promise.all([handle.stop(), handle.stop(), handle.stop()])
+    expect(await portOpen(handle.port)).toBe(false)
+    await expect(readFile(join(dir, 'config.json'), 'utf8')).rejects.toThrow()
+    // 回收完成后再次 stop 仍应是幂等的 no-op
+    await expect(handle.stop()).resolves.toBeUndefined()
+  })
+
+  it('missing binary → ProxyCoreError with a code, not an uncaught error event', async () => {
+    const dir = join(root, 'instance-missing', '.proxy-core')
+    const err = await startProxyCore({
+      bin: join(root, 'does-not-exist', 'mihomo'),
+      dir,
+      profile: { protocol: 'vless', link: VLESS_TLS },
+      dns: dnsStub,
+    }).catch(e => e)
+    expect(err).toBeInstanceOf(ProxyCoreError)
+    expect(err.code).toBe('proxy_core_spawn_failed')
+    expect(String(err.message)).toMatch(/ENOENT/)
+    await expect(readFile(join(dir, 'config.json'), 'utf8')).rejects.toThrow()
+  })
+
+  it('fails fast when the core exits before becoming ready', async () => {
+    const stub = await writeStub('bad', badStub)
+    await expect(startProxyCore({
+      bin: process.execPath,
+      binArgs: [stub],
+      dir: join(root, 'instance-2', '.proxy-core'),
+      profile: { protocol: 'vless', link: VLESS_TLS },
+      dns: dnsStub,
+    })).rejects.toThrow(/exited before ready/)
+  })
+
+  it('fails fast when a domain node cannot be resolved', async () => {
+    const stub = await writeStub('preflight-good', goodStub)
+    await expect(startProxyCore({
+      bin: process.execPath,
+      binArgs: [stub],
+      dir: join(root, 'instance-3', '.proxy-core'),
+      profile: { protocol: 'vless', link: VLESS_TLS },
+      dns: {
+        fetchImpl: async () => new Response(JSON.stringify({ Status: 3 }), {
+          headers: { 'content-type': 'application/dns-json' },
+        }),
+      },
+    })).rejects.toThrow(/did not resolve/)
+  })
+})
+
+describe('resolveProxyCoreDns', () => {
+  it('uses built-in defaults and env overrides', () => {
+    const defaults = resolveProxyCoreDns({}, {})
+    expect(defaults.nameservers).toEqual([...DEFAULT_PROXY_CORE_DNS_SERVERS])
+    expect(defaults.proxyServerNameservers).toEqual([...DEFAULT_PROXY_CORE_DNS_SERVERS])
+
+    const fromEnv = resolveProxyCoreDns({}, {
+      MB_PROXY_DNS_SERVERS: 'https://doh.pub/dns-query',
+      MB_PROXY_SERVER_DNS_SERVERS: 'https://dns.alidns.com/dns-query',
+    })
+    expect(fromEnv.nameservers).toEqual(['https://doh.pub/dns-query'])
+    expect(fromEnv.proxyServerNameservers).toEqual(['https://dns.alidns.com/dns-query'])
+  })
+
+  it('lets explicit options win and rejects non-TLS schemes', () => {
+    const explicit = resolveProxyCoreDns(
+      { nameservers: ['tls://1.1.1.1'] },
+      { MB_PROXY_DNS_SERVERS: 'https://doh.pub/dns-query' },
+    )
+    expect(explicit.nameservers).toEqual(['tls://1.1.1.1'])
+    expect(explicit.proxyServerNameservers).toEqual(['tls://1.1.1.1'])
+
+    expect(() => resolveProxyCoreDns({}, { MB_PROXY_DNS_SERVERS: 'http://example.com/dns-query' }))
+      .toThrow(/must use https/)
+  })
+})
+describe('buildMihomoConfig — 明文节点字段（ADR-021）', () => {
+  it('renders a tls + ws node from structured fields', () => {
+    const config = buildMihomoConfig({
+      protocol: 'vless',
+      node: {
+        name: 'yaml-node',
+        server: 'node.example.com',
+        port: 443,
+        uuid: '11111111-2222-3333-4444-555555555555',
+        tls: true,
+        servername: 'cdn.example.com',
+        network: 'ws',
+        wsPath: '/ws',
+        wsHost: 'cdn.example.com',
+        clientFingerprint: 'chrome',
+        skipCertVerify: true,
+      },
+    }, 12345) as any
+
+    expect(config.proxies[0]).toMatchObject({
+      // 配置里用固定名，节点名不进配置
+      name: MIHOMO_PROXY_NAME,
+      type: 'vless',
+      server: 'node.example.com',
+      port: 443,
+      tls: true,
+      servername: 'cdn.example.com',
+      'client-fingerprint': 'chrome',
+      'skip-cert-verify': true,
+      'ws-opts': { path: '/ws', headers: { Host: 'cdn.example.com' } },
+    })
+  })
+
+  it('rejects an empty core config and reality without tls', () => {
+    expect(() => buildMihomoConfig({ protocol: 'vless' } as never, 1234))
+      .toThrow(/requires link or node/)
+    expect(() => buildMihomoConfig({
+      protocol: 'vless',
+      node: {
+        server: 'h',
+        port: 443,
+        uuid: 'u',
+        tls: false,
+        realityPublicKey: 'PUB',
+      },
+    }, 1234)).toThrow(/reality requires tls/)
+  })
+})
+
+// 节点名来自用户输入，不能进规则字符串
+describe('buildMihomoConfig proxy name', () => {
+  it('uses a fixed proxy name so a comma in the node name cannot break the rule', () => {
+    const config = buildMihomoConfig({
+      protocol: 'vless',
+      node: { name: 'HK, 01 #premium', server: 'node.example.com', port: 443, uuid: '11111111-1111-4111-8111-111111111111', tls: true },
+    } as never, 7890) as { proxies: Array<{ name: string }>, rules: string[] }
+    expect(config.proxies).toHaveLength(1)
+    expect(config.proxies[0]!.name).toBe(MIHOMO_PROXY_NAME)
+    expect(config.rules).toEqual([`MATCH,${MIHOMO_PROXY_NAME}`])
+    expect(MIHOMO_PROXY_NAME).toMatch(/^[a-z0-9-]+$/)
+  })
+
+  it('proxy core errors carry a stable code', () => {
+    try {
+      buildMihomoConfig({ protocol: 'vless' } as never, 7890)
+      expect.unreachable()
+    }
+    catch (err) {
+      expect(err).toBeInstanceOf(ProxyCoreError)
+      expect((err as ProxyCoreError).code).toBe('proxy_core_config_invalid')
+    }
+  })
+})

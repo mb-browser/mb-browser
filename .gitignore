@@ -1,0 +1,64 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+dist-electron/
+out/
+build/
+!apps/admin/build/
+*.tsbuildinfo
+
+# Wrangler / Cloudflare
+.wrangler/
+.dev.vars
+.mf/
+# 含真实账户 / 资源标识，只跟踪 *.example
+apps/api/wrangler.jsonc
+apps/admin/wrangler.toml
+
+# Environment
+.env
+.env.*
+!.env.example
+!.env.production.example
+.local/
+
+# IDE
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Test / coverage
+coverage/
+.nyc_output/
+apps/desktop/e2e/.runtime.json
+apps/desktop/e2e/e2e.config.local.json
+test-results/
+playwright-report/
+
+# Electron
+release/
+
+# Local D1/R2 dev state
+apps/api/.wrangler/
+
+# Staging deployment config (contains account/database IDs)
+apps/api/wrangler.staging.jsonc
+
+# Accidental empty CLI artifacts at repo root
+/mb-browser@*
+/pnpm
+/tsx

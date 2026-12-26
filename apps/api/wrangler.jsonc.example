@@ -1,0 +1,37 @@
+// 仓库只跟踪本模板；实际使用的 wrangler.jsonc 被 git 忽略。
+// - `pnpm install` 时若缺少 wrangler.jsonc，会从本文件复制一份（占位 database_id 足够本地开发）；
+// - 远端部署前运行 `pnpm cf:bootstrap`，它会把真实的 D1 database_id 写入本地 wrangler.jsonc；
+// - 账户 ID 不写进配置，由环境变量 CLOUDFLARE_ACCOUNT_ID 提供。
+// 修改绑定 / cron / vars 时请同时改本模板与本地 wrangler.jsonc（`pnpm deploy:check` 会报告差异）。
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "mb-browser-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-05-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "mb-browser-db",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "BROWSERS_BUCKET",
+      "bucket_name": "mb-browsers"
+    }
+  ],
+  // 未设置按生产处理；本地 `pnpm dev:api` 通过 --var ENVIRONMENT:local 覆盖
+  "vars": {
+    "ENVIRONMENT": "production"
+  },
+  "triggers": {
+    "crons": ["0 3 * * *", "*/15 * * * *"]
+  }
+}

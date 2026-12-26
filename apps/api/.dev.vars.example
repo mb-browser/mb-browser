@@ -1,0 +1,13 @@
+# Copy to .dev.vars for local `wrangler dev` (gitignored).
+# Do NOT put production values here — use `pnpm cf:put-secrets` for remote secrets.
+# 只有 ENVIRONMENT=local 才允许缺密钥时回退开发默认值（pnpm dev:api 已经通过 --var 注入）
+ENVIRONMENT=local
+JWT_SECRET=dev-jwt-secret-change-me
+CONFIG_ENCRYPTION_KEY=dev-config-encryption-key-change-me
+# Optional: first admin password on an empty DB; local falls back to the dev default
+# INITIAL_ADMIN_PASSWORD=change-me-strong
+# Optional: webhook for backup / stale-heartbeat alerts
+# ALERT_WEBHOOK_URL=https://hooks.example/alert
+# Optional: ADR-020 extension trust policy (default open; production recommends allowlist)
+# EXTENSION_POLICY=allowlist
+# EXTENSION_ALLOWLIST=sha256-or-normalized-name,another-name

@@ -1,0 +1,272 @@
+import { contextBridge, ipcRenderer } from 'electron'
+import type { ExportBrowserPackageLicenseInput, RendererSettings, RendererSettingsUpdate, RunningInstance } from '@mb-browser/core'
+import type {
+  AdminMessage,
+  AdminMessageInput,
+  Browser,
+  BrowserExtensionSummary,
+  BrowserPackageManifestV1,
+  PackageLicenseSummary,
+  BrowserShareResult,
+  BrowserShareSummary,
+  BrowserSyncVersion,
+  BrowserTransferResult,
+  BrowserConfigAuditEntry,
+  BrowserConfigPublic,
+  BrowserMetadataAuditEntry,
+  BrowserMetadataPublic,
+  BrowserTagSummary,
+  BrowserGroupSummary,
+  ProxyProfileSummary,
+  SyncConflictInfo,
+  TakeoverLatestResult,
+  TakeoverRequest,
+  RendererLogPayload,
+  UpdateBrowserConfigInput,
+  UpdateBrowserMetadataInput,
+  UserInboxMessage,
+} from '@mb-browser/shared'
+
+export interface AuthSession {
+  loggedIn: boolean
+  apiBaseUrl: string
+  username?: string
+  expiresAt?: number
+}
+
+/** 结构化的 IPC 错误（Electron 直接 throw 会丢失 status/code/conflict）。 */
+export interface IpcErrorInfo {
+  code: string
+  message: string
+  status?: number
+  conflict?: SyncConflictInfo
+  traceId?: string
+  /** 导出失败且刚签发的许可未能撤销；需到 Admin 手动吊销。 */
+  orphanedLicenseId?: string
+}
+
+export interface NetworkRetryNotice {
+  phase: 'retrying' | 'recovered' | 'gave_up'
+  attempt: number
+  maxAttempts: number
+  delayMs?: number
+}
+
+export type IpcResult<T> =
+  | { ok: true, data: T, traceId?: string }
+  | { ok: false, error: IpcErrorInfo, traceId?: string }
+
+export type ExportPackageResult =
+  | { canceled: true }
+  | {
+    canceled: false
+    packageRoot: string
+    manifest: BrowserPackageManifestV1
+    license: PackageLicenseSummary
+    warnings: string[]
+  }
+
+const api = {
+  listBrowsers: () => ipcRenderer.invoke('browsers:list'),
+  createBrowser: (name: string) => ipcRenderer.invoke('browsers:create', name),
+  deleteBrowser: (browserId: string): Promise<IpcResult<{ ok: boolean }>> =>
+    ipcRenderer.invoke('browsers:delete', browserId),
+  // ADR-022：导出单个 Browser 为加密包
+  exportPackage: (
+    browserId: string,
+    license: ExportBrowserPackageLicenseInput,
+  ): Promise<IpcResult<ExportPackageResult>> =>
+    ipcRenderer.invoke('browsers:export-package', { browserId, license }),
+  cloneBrowser: (
+    sourceId: string,
+    name?: string,
+    targetPlatform?: 'darwin' | 'win32' | 'linux',
+  ): Promise<IpcResult<Browser>> =>
+    ipcRenderer.invoke('browsers:clone', { sourceId, name, targetPlatform }),
+  transferBrowser: (
+    browserId: string,
+    username: string,
+  ): Promise<IpcResult<BrowserTransferResult>> =>
+    ipcRenderer.invoke('browsers:transfer', { browserId, username }),
+  listBrowserShares: (browserId: string): Promise<IpcResult<BrowserShareSummary[]>> =>
+    ipcRenderer.invoke('browsers:shares', browserId),
+  shareBrowser: (
+    browserId: string,
+    username: string,
+  ): Promise<IpcResult<BrowserShareResult>> =>
+    ipcRenderer.invoke('browsers:share', { browserId, username }),
+  unshareBrowser: (
+    browserId: string,
+    userId: string,
+  ): Promise<IpcResult<{ ok: boolean, removed: boolean }>> =>
+    ipcRenderer.invoke('browsers:unshare', { browserId, userId }),
+  messageAdmin: (
+    browserId: string,
+    input: AdminMessageInput,
+  ): Promise<IpcResult<AdminMessage>> =>
+    ipcRenderer.invoke('browsers:message-admin', { browserId, input }),
+  // ADR-020：Browser 扩展
+  listBrowserExtensions: (browserId: string): Promise<IpcResult<BrowserExtensionSummary[]>> =>
+    ipcRenderer.invoke('browsers:extensions-list', browserId),
+  uploadBrowserExtension: (
+    browserId: string,
+    bytes: ArrayBuffer,
+  ): Promise<IpcResult<BrowserExtensionSummary>> =>
+    ipcRenderer.invoke('browsers:extensions-upload', { browserId, bytes }),
+  deleteBrowserExtension: (
+    browserId: string,
+    extensionId: string,
+  ): Promise<IpcResult<{ ok: boolean }>> =>
+    ipcRenderer.invoke('browsers:extensions-delete', { browserId, extensionId }),
+  // ADR-021：代理档案（仅列表；增删改在 Admin）
+  listProxyProfiles: (): Promise<IpcResult<ProxyProfileSummary[]>> =>
+    ipcRenderer.invoke('browsers:proxy-profiles-list'),
+  getMyInbox: (limit?: number): Promise<UserInboxMessage[]> =>
+    ipcRenderer.invoke('inbox:list', limit),
+  getMyInboxUnreadCount: (): Promise<number> =>
+    ipcRenderer.invoke('inbox:unread-count'),
+  markMyInboxRead: (): Promise<{ ok: boolean, updated: number }> =>
+    ipcRenderer.invoke('inbox:read-all'),
+  launchBrowser: (browserId: string, options?: {
+    skipUploadOnStop?: boolean
+    conflictPolicy?: 'abort' | 'use_cloud' | 'use_local'
+  }): Promise<IpcResult<RunningInstance>> =>
+    ipcRenderer.invoke('browsers:launch', browserId, options),
+  precheckBrowserSession: (browserId: string) => ipcRenderer.invoke('browsers:precheck', browserId),
+  forceUploadBrowser: (browserId: string): Promise<IpcResult<BrowserSyncVersion>> =>
+    ipcRenderer.invoke('browsers:force-upload', browserId),
+  getForceUploadHint: (browserId: string) => ipcRenderer.invoke('browsers:force-upload-hint', browserId),
+  stopInstance: (instanceId: string, options?: { skipSync?: boolean }): Promise<IpcResult<void>> =>
+    ipcRenderer.invoke('browsers:stop', instanceId, options),
+  resolveSyncConflict: (payload: {
+    browserId: string
+    choice: 'cloud' | 'local' | 'fork'
+    forkName?: string
+  }): Promise<IpcResult<Browser | null>> =>
+    ipcRenderer.invoke('browsers:resolve-sync-conflict', payload),
+  forkLaunchBrowser: (payload: { browserId: string, name?: string }): Promise<IpcResult<Browser>> =>
+    ipcRenderer.invoke('browsers:fork-launch', payload),
+  getRunningInstances: () => ipcRenderer.invoke('instances:running'),
+  getBrowserSyncStatus: (browserId: string) =>
+    ipcRenderer.invoke('browsers:sync-status', browserId),
+  getLockStatus: (browserId: string): Promise<{ locked: boolean, lock?: { holderInstanceId: string, acquiredAt: string, expiresAt: string } }> =>
+    ipcRenderer.invoke('browsers:lock-status', browserId),
+  requestTakeover: (browserId: string): Promise<IpcResult<TakeoverRequest>> =>
+    ipcRenderer.invoke('takeover:request', browserId),
+  getLatestTakeover: (browserId: string): Promise<IpcResult<TakeoverLatestResult>> =>
+    ipcRenderer.invoke('takeover:latest', browserId),
+  decideTakeover: (payload: { instanceId: string, requestId: string, decision: 'approved' | 'declined' }): Promise<IpcResult<void>> =>
+    ipcRenderer.invoke('takeover:decide', payload),
+  forceTakeover: (payload: { browserId: string, requestId: string }): Promise<IpcResult<TakeoverRequest>> =>
+    ipcRenderer.invoke('takeover:force', payload),
+  notifyTakeoverResult: (payload: {
+    outcome: 'approved' | 'declined' | 'expired'
+    browserName?: string
+  }): Promise<void> => ipcRenderer.invoke('takeover:notify-result', payload),
+  onTakeoverIncoming: (
+    callback: (payload: { instanceId: string, request: TakeoverRequest }) => void,
+  ) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: { instanceId: string, request: TakeoverRequest }) =>
+      callback(payload)
+    ipcRenderer.on('takeover:incoming', listener)
+    return () => ipcRenderer.removeListener('takeover:incoming', listener)
+  },
+  onInboxOpen: (callback: () => void) => {
+    const listener = () => callback()
+    ipcRenderer.on('inbox:open', listener)
+    return () => ipcRenderer.removeListener('inbox:open', listener)
+  },
+  /** 网络临时故障的重试进度（phase: retrying / recovered / gave_up）。 */
+  onNetworkRetry: (callback: (notice: NetworkRetryNotice) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, notice: NetworkRetryNotice) => callback(notice)
+    ipcRenderer.on('network:retry', listener)
+    return () => ipcRenderer.removeListener('network:retry', listener)
+  },
+  onInboxUnread: (callback: (count: number) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, count: number) => callback(count)
+    ipcRenderer.on('inbox:unread', listener)
+    return () => ipcRenderer.removeListener('inbox:unread', listener)
+  },
+  getBrowserConfig: (browserId: string): Promise<BrowserConfigPublic> =>
+    ipcRenderer.invoke('browsers:browser-config-get', browserId),
+  updateBrowserConfig: (
+    browserId: string,
+    input: UpdateBrowserConfigInput,
+  ): Promise<BrowserConfigPublic> =>
+    ipcRenderer.invoke('browsers:browser-config-update', { browserId, input }),
+  listBrowserConfigAudit: (
+    browserId: string,
+    limit?: number,
+  ): Promise<BrowserConfigAuditEntry[]> =>
+    ipcRenderer.invoke('browsers:config-audit', { browserId, limit }),
+  getBrowserMetadata: (browserId: string): Promise<BrowserMetadataPublic> =>
+    ipcRenderer.invoke('browsers:metadata-get', browserId),
+  updateBrowserMetadata: (
+    browserId: string,
+    input: UpdateBrowserMetadataInput,
+  ): Promise<BrowserMetadataPublic> =>
+    ipcRenderer.invoke('browsers:metadata-update', { browserId, input }),
+  listBrowserMetadataAudit: (
+    browserId: string,
+    limit?: number,
+  ): Promise<BrowserMetadataAuditEntry[]> =>
+    ipcRenderer.invoke('browsers:metadata-audit', { browserId, limit }),
+  listBrowserTags: (): Promise<BrowserTagSummary[]> =>
+    ipcRenderer.invoke('browser-tags:list'),
+  listBrowserGroups: (): Promise<BrowserGroupSummary[]> =>
+    ipcRenderer.invoke('browser-groups:list'),
+  /** 不含令牌；`loggedIn` 表示是否已登录。 */
+  getSettings: () => ipcRenderer.invoke('settings:get') as Promise<RendererSettings>,
+  /** 只接受白名单字段（主进程会再过滤一次）。 */
+  updateSettings: (partial: RendererSettingsUpdate) =>
+    ipcRenderer.invoke('settings:update', partial) as Promise<RendererSettings>,
+  testApiConnection: () => ipcRenderer.invoke('settings:test'),
+  getClientConfig: () => ipcRenderer.invoke('clientConfig:get'),
+  refreshClientConfig: () => ipcRenderer.invoke('clientConfig:refresh'),
+  openLogsFolder: () => ipcRenderer.invoke('logs:open-folder') as Promise<{ ok: true, path: string }>,
+  showItemInFolder: (targetPath: string): Promise<void> =>
+    ipcRenderer.invoke('shell:show-item-in-folder', targetPath),
+  exportSupportPack: () => ipcRenderer.invoke('logs:export-support-pack') as Promise<
+    { ok: true, path: string } | { ok: false, canceled: true }
+  >,
+  logRenderer: (payload: RendererLogPayload): Promise<void> =>
+    ipcRenderer.invoke('logs:renderer', payload),
+  onAppShuttingDown: (callback: () => void) => {
+    const listener = () => callback()
+    ipcRenderer.on('app:shutting-down', listener)
+    return () => ipcRenderer.removeListener('app:shutting-down', listener)
+  },
+  /** 退出被拒绝（仍有实例运行），恢复轮询。 */
+  onAppShutdownCancelled: (callback: () => void) => {
+    const listener = () => callback()
+    ipcRenderer.on('app:shutdown-cancelled', listener)
+    return () => ipcRenderer.removeListener('app:shutdown-cancelled', listener)
+  },
+  onInstancesChanged: (callback: () => void) => {
+    const listener = () => callback()
+    ipcRenderer.on('instances:changed', listener)
+    return () => ipcRenderer.removeListener('instances:changed', listener)
+  },
+  getAuthSession: (): Promise<AuthSession> => ipcRenderer.invoke('auth:session'),
+  login: (payload: { username: string, password: string }): Promise<IpcResult<AuthSession>> =>
+    ipcRenderer.invoke('auth:login', payload),
+  /**
+   * 登出：
+   * - 默认：有运行中实例 → `{ ok: false, code: 'instances_running' }`；
+   * - `stopInstances: true`：先停止并同步全部实例再登出；同步失败 → `{ ok: false, code: 'logout_sync_failed' }`，实例保留；
+   * - `stopInstances: true, skipSync: true`：放弃未同步的改动，停止全部实例后登出（需用户确认）；
+   * - `sessionExpired: true`：会话已失效，只清本地 token，不动运行中实例。
+   */
+  logout: (options?: { stopInstances?: boolean, skipSync?: boolean, sessionExpired?: boolean }): Promise<IpcResult<AuthSession>> =>
+    ipcRenderer.invoke('auth:logout', options),
+  getUserPreferences: (): Promise<{ preferences: import('@mb-browser/shared').UserPreferences }> =>
+    ipcRenderer.invoke('preferences:get'),
+  patchUserPreferences: (
+    patch: import('@mb-browser/shared').UserPreferences,
+  ): Promise<{ preferences: import('@mb-browser/shared').UserPreferences }> =>
+    ipcRenderer.invoke('preferences:patch', patch),
+}
+
+contextBridge.exposeInMainWorld('mbBrowser', api)
+
+export type MbBrowserApi = typeof api

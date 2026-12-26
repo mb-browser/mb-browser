@@ -1,0 +1,98 @@
+/**
+ * Vben Admin 设计令牌 - 亮色（仅 default 主题）
+ * 来源: slslog web/src/styles/design-tokens（对齐 vue-vben-admin）
+ */
+:root {
+  --popup-z-index: 2000;
+  --font-family:
+    -apple-system, blinkmacsystemfont, 'Segoe UI', roboto, 'Helvetica Neue', arial, 'Noto Sans', sans-serif,
+    'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
+
+  --background: 0 0% 100%;
+  --background-deep: 216 20.11% 95.47%;
+  --foreground: 210 6% 21%;
+
+  --card: 0 0% 100%;
+  --card-foreground: 222.2 84% 4.9%;
+
+  --popover: 0 0% 100%;
+  --popover-foreground: 222.2 84% 4.9%;
+
+  --muted: 240 4.8% 95.9%;
+  --muted-foreground: 240 3.8% 46.1%;
+
+  --primary: 212 100% 45%;
+  /*
+   * 以下三个派生令牌由 utils/color.ts 内联写入（此处仅为 JS 就绪前的兜底）：
+   * --primary-text：主色作文字/图标强调时的颜色（亮色暗化、暗色提亮到 AA）
+   * --primary-solid / --primary-solid-foreground：实心主按钮底色与前景（自动选白字或深色字）
+   */
+  --primary-text: var(--primary);
+  --primary-solid: var(--primary);
+  --primary-solid-foreground: var(--primary-foreground);
+  --primary-foreground: 0 0% 98%;
+
+  --destructive: 359.33 100% 65.1%;
+  /* 实心危险按钮底色：亮色压深到白字达 AA（原 65.1% 白字仅 3.1:1）；暗色在 dark.css 用提亮色 + 深色前景 */
+  --destructive-solid: 359.33 100% 46%;
+  --destructive-foreground: 0 0% 100%;
+  /* 危险色用作文字（危险按钮文字 / 报错提示 / 删除区标题）：亮色需暗化才能对白底与 8%~12% 着色底达 AA */
+  --destructive-text: 359.33 100% 42%;
+
+  --info: 240 5% 96%;
+  --info-foreground: 220 4% 58%;
+
+  --success: 144 57% 58%;
+  --success-foreground: 0 0% 98%;
+  --success-text: 144 57% 31%;
+
+  --warning: 42 84% 61%;
+  --warning-foreground: 0 0% 98%;
+  --warning-text: 42 84% 30%;
+
+  --secondary: 240 5% 96%;
+  --secondary-foreground: 240 6% 10%;
+
+  --accent: 240 5% 96%;
+  --accent-dark: 216 14% 93%;
+  --accent-darker: 216 11% 91%;
+  --accent-lighter: 240 0% 98%;
+  --accent-hover: 200 10% 90%;
+  --accent-foreground: 240 6% 10%;
+
+  --heavy: 192 9.43% 89.61%;
+  --heavy-foreground: var(--accent-foreground);
+
+  --border: 240 5.9% 90%;
+  --input: 240 5.88% 90%;
+  --input-placeholder: 217 10.6% 65%;
+  --input-background: 0 0% 100%;
+
+  --radius: 0.5rem;
+
+  /* 遮罩：与 vben 一致（相对黑 45%） */
+  --overlay: 0 0% 0% / 45%;
+  --overlay-content: 0 0% 95% / 45%;
+  --overlay-blur: 2px;
+
+  /* 分层投影（弹层 / 下拉） */
+  --shadow-sm: 0 1px 2px 0 hsl(0 0% 0% / 0.05);
+  --shadow-md: 0 4px 12px -2px hsl(0 0% 0% / 0.1), 0 2px 6px -2px hsl(0 0% 0% / 0.08);
+  --shadow-lg: 0 16px 40px -8px hsl(0 0% 0% / 0.18), 0 6px 16px -4px hsl(0 0% 0% / 0.1);
+
+  --font-size-base: 16px;
+  --menu-font-size: calc(var(--font-size-base) * 0.875);
+
+  --sidebar: 0 0% 100%;
+  --sidebar-deep: 0 0% 100%;
+  --menu: var(--sidebar);
+  --header: 0 0% 100%;
+
+  accent-color: hsl(var(--primary));
+  color-scheme: light;
+
+  /* 兼容现有 theme-admin 的 --next-* 引用（供 hsl() 使用） */
+  --next-bg-main-color: var(--background);
+  --next-bg-color: var(--background-deep);
+  --next-border-color-light: var(--border);
+}

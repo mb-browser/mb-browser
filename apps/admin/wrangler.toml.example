@@ -1,0 +1,9 @@
+# deploy-admin 会生成被 git 忽略的 wrangler.toml（含真实 Worker 地址）；仓库只留本模板。
+# name 为你的 Pages 项目名（pages.dev 子域全局唯一，须自行选定）；deploy-admin 未收到命令行参数或
+# MB_ADMIN_PAGES_PROJECT 时从这里读取。
+name = "<your-pages-project>"
+compatibility_date = "2025-05-01"
+pages_build_output_dir = "dist"
+
+[vars]
+API_ORIGIN = "https://<your-worker>.<your-subdomain>.workers.dev"

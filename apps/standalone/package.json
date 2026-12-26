@@ -1,0 +1,29 @@
+{
+  "name": "@mb-browser/standalone",
+  "version": "0.1.0",
+  "license": "MIT",
+  "private": true,
+  "description": "Standalone packaged browser shell (ADR-022)",
+  "author": "MB Browser",
+  "type": "module",
+  "main": "./out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "pnpm --filter @mb-browser/shared build && pnpm --filter @mb-browser/core build && electron-vite build",
+    "pack:win": "pnpm run build && electron-builder --win --config electron-builder.yml",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@mb-browser/core": "workspace:*",
+    "@mb-browser/shared": "workspace:*",
+    "cloakbrowser": "catalog:",
+    "playwright-core": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "electron": "catalog:",
+    "electron-builder": "catalog:",
+    "electron-vite": "catalog:",
+    "typescript": "catalog:"
+  }
+}

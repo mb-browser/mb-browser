@@ -1,0 +1,92 @@
+/**
+ * Vben Admin 设计令牌 - 暗色（仅 default 主题）
+ * 来源: slslog web/src/styles/design-tokens（对齐 vue-vben-admin）
+ *
+ * 暗色调校原则：
+ * - 中性色统一到 222 低饱和蓝灰（原 popover/muted/border 是 0/240 纯灰，偏冷发脏）
+ * - 文字 / 危险色 / 主色强调在深底上都要过 AA 4.5:1，实心填充与文字分离取值
+ * - 暗色投影几乎不可见，浮层层级靠 --popover 明度差 + ui.css 的 1px 顶部内高光
+ */
+.dark,
+.dark[data-theme='default'] {
+  --background: 222.34 10.43% 12.27%;
+  --background-deep: 220 13.06% 9%;
+  --foreground: 0 0% 95%;
+
+  --card: 222.34 10.43% 12.27%;
+  --card-foreground: 0 0% 95%;
+
+  /* 弹出层略亮于 card/background（对 card 约 1.14:1），避免与底色糊成一层 */
+  --popover: 222 10% 16.5%;
+  --popover-foreground: 0 0% 95%;
+
+  --muted: 222 8% 16%;
+  --muted-foreground: 222 8% 65%;
+
+  /*
+   * 主色 --primary 及其派生（--primary-text / --primary-solid / --primary-solid-foreground）由 utils/color.ts 内联写入。
+   * 暗色下实心主按钮用提亮后的亮底 + 深色前景（--primary-solid-foreground 由 JS 写入 0 0% 8%）。
+   */
+  --primary-foreground: 0 0% 98%;
+
+  /* 危险色：暗底上原 56.47% 红仅 3.9:1，提亮到 68%（对底 5.6:1，对 12% 着色底 4.7:1）；实心按钮前景改深色（6.3:1） */
+  --destructive: 0 84% 68%;
+  --destructive-solid: var(--destructive);
+  --destructive-foreground: 0 60% 8%;
+  --destructive-text: 0 84% 70%;
+
+  --info: 180 1.54% 12.75%;
+  --info-foreground: 220 4% 58%;
+
+  --success: 144 57% 58%;
+  --success-foreground: 0 0% 98%;
+  --success-text: var(--success);
+
+  --warning: 42 84% 61%;
+  --warning-foreground: 0 0% 98%;
+  --warning-text: var(--warning);
+
+  --secondary: 222 8% 17%;
+  --secondary-foreground: 0 0% 95%;
+
+  --accent: 222 8% 20%;
+  --accent-dark: 222 6% 22%;
+  --accent-darker: 222 6% 26%;
+  --accent-lighter: 222 8% 12%;
+  --accent-hover: 222 8% 24%;
+  --accent-foreground: 0 0% 95%;
+
+  --heavy: 222 8% 24%;
+  --heavy-foreground: var(--accent-foreground);
+
+  /* 边框：暗底上 22% 几乎不可见（1.39:1），提到 25%（1.55:1） */
+  --border: 222 8% 25%;
+  --input: 0 0% 100% / 0.1;
+  --input-placeholder: 218 11% 65%;
+  --input-background: 0 0% 100% / 0.05;
+
+  --radius: 0.5rem;
+
+  /* 遮罩比亮色更深一档，暗色界面叠加 45% 黑几乎拉不开弹窗与页面 */
+  --overlay: 0 0% 0% / 60%;
+  --overlay-content: 0 0% 0% / 60%;
+  --overlay-blur: 4px;
+
+  --shadow-sm: 0 1px 2px 0 hsl(0 0% 0% / 0.35);
+  --shadow-md: 0 8px 24px -4px hsl(0 0% 0% / 0.45), 0 2px 8px -2px hsl(0 0% 0% / 0.35);
+  --shadow-lg: 0 20px 48px -8px hsl(0 0% 0% / 0.55), 0 8px 20px -6px hsl(0 0% 0% / 0.4);
+
+  --font-size-base: 16px;
+
+  --sidebar: 222.34 10.43% 12.27%;
+  --sidebar-deep: 220 13.06% 9%;
+  --menu: var(--sidebar);
+  --header: 222.34 10.43% 12.27%;
+
+  color-scheme: dark;
+
+  /* 兼容现有 theme-admin 的 --next-* 引用 */
+  --next-bg-main-color: var(--background);
+  --next-bg-color: var(--background-deep);
+  --next-border-color-light: var(--border);
+}

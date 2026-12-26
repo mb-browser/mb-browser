@@ -1,0 +1,6 @@
+# ADR-021：mihomo 内核由 `pnpm proxy:core:fetch` 下载（~22MB/平台），不入库。
+mihomo
+mihomo.exe
+proxy-core.lock.json
+# 按平台 / 架构的下载目录
+*-*/

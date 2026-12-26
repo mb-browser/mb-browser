@@ -1,0 +1,80 @@
+name: Desktop E2E
+
+# 手动触发：Desktop E2E 需要真实 CloakBrowser 二进制，首次运行会从网络下载到
+# ~/.cloakbrowser。内网环境请先预置 CLOAKBROWSER_BINARY_PATH，或在 runner 上配置
+# 允许访问下载源的代理（HTTPS_PROXY）。
+on:
+  workflow_dispatch:
+    inputs:
+      os:
+        description: Runner OS
+        type: choice
+        options:
+          - macos-latest
+          - windows-latest
+          - ubuntu-latest
+        default: macos-latest
+
+# 最小权限——只读仓库内容（upload-artifact 不需要额外权限）
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop-e2e:
+    name: desktop e2e (${{ inputs.os }})
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        with:
+          version: 9.15.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          # 与 ci.yml 及根 package.json engines（>=22.13）对齐
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Apply local D1 migrations
+        run: pnpm migrate:local
+
+      - name: Cache CloakBrowser binary
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cloakbrowser
+          key: cloakbrowser-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+
+      # renderer sandbox 开启后，Linux 上 Electron 需要 SUID 的 chrome-sandbox（runner 禁用了非特权 userns 时）
+      - name: Configure Electron chrome-sandbox (Linux)
+        if: runner.os == 'Linux'
+        working-directory: apps/desktop
+        run: |
+          S=$(node -p "require('path').join(require('path').dirname(require('electron')), 'chrome-sandbox')")
+          sudo chown root:root "$S"
+          sudo chmod 4755 "$S"
+
+      - name: Run desktop E2E (Linux, Xvfb)
+        if: runner.os == 'Linux'
+        run: xvfb-run --auto-servernum pnpm test:e2e:desktop
+
+      - name: Run desktop E2E
+        if: runner.os != 'Linux'
+        run: pnpm test:e2e:desktop
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: playwright-report
+          path: apps/desktop/test-results/**
+          if-no-files-found: ignore
+          retention-days: 7

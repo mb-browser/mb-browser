@@ -1,0 +1,123 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { useRoute, useRouter } from 'vue-router'
+import { useAuthStore } from '../stores/auth'
+import { useSettingsStore } from '../stores/settings'
+import { syncPreferencesAfterLogin } from '../composables/useUserPreferences'
+
+const auth = useAuthStore()
+const settings = useSettingsStore()
+const router = useRouter()
+const route = useRoute()
+const { t } = useI18n()
+
+const username = ref('')
+const password = ref('')
+
+function handleLocaleChange(event: Event): void {
+  const next = (event.target as HTMLSelectElement).value
+  if (next !== 'zh' && next !== 'en')
+    return
+  void settings.setLocale(next)
+}
+
+onMounted(async () => {
+  if (!auth.hydrated)
+    await auth.hydrate()
+  if (auth.username)
+    username.value = auth.username
+})
+
+async function handleSubmit() {
+  try {
+    await auth.login({
+      username: username.value,
+      password: password.value,
+    })
+    await syncPreferencesAfterLogin()
+    const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/'
+    await router.replace(redirect)
+  }
+  catch {
+    // 错误通过 auth.error 展示
+  }
+}
+</script>
+
+<template>
+  <div class="mb-login-shell flex-1">
+    <div class="mb-login-card">
+      <div class="mb-login-head">
+        <h2 class="mb-login-title">
+          {{ t('auth.signIn') }}
+        </h2>
+        <p class="mb-login-sub">
+          {{ t('app.subtitle') }}
+        </p>
+      </div>
+
+      <form class="mb-login-form" @submit.prevent="handleSubmit">
+        <div class="mb-field">
+          <label class="mb-label" for="login-username">{{ t('auth.username') }}</label>
+          <input
+            id="login-username"
+            v-model="username"
+            type="text"
+            required
+            autocomplete="username"
+            class="mb-input"
+          >
+        </div>
+
+        <div class="mb-field">
+          <label class="mb-label" for="login-password">{{ t('auth.password') }}</label>
+          <input
+            id="login-password"
+            v-model="password"
+            type="password"
+            required
+            autocomplete="current-password"
+            class="mb-input"
+          >
+        </div>
+
+        <p
+          v-if="auth.error"
+          class="mb-alert mb-alert--danger mb-login-error"
+          data-testid="login-error"
+          role="alert"
+          aria-live="polite"
+        >
+          {{ auth.error }}
+        </p>
+
+        <button
+          type="submit"
+          class="mb-btn mb-btn--primary mb-btn--block mb-login-submit"
+          :disabled="auth.loading"
+        >
+          {{ auth.loading ? t('auth.signingIn') : t('auth.signIn') }}
+        </button>
+      </form>
+
+      <div class="mb-login-foot">
+        <span class="text-xs text-panel-muted">{{ t('settings.language') }}</span>
+        <select
+          :value="settings.locale"
+          class="mb-select mb-select--sm mb-login-locale-select"
+          data-testid="login-locale"
+          :aria-label="t('settings.language')"
+          @change="handleLocaleChange"
+        >
+          <option value="zh">
+            {{ t('settings.languageZh') }}
+          </option>
+          <option value="en">
+            {{ t('settings.languageEn') }}
+          </option>
+        </select>
+      </div>
+    </div>
+  </div>
+</template>

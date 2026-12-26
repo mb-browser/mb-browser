@@ -1,0 +1,28 @@
+{
+  "name": "@mb-browser/api",
+  "version": "0.1.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler d1 migrations apply mb-browser-db --local && wrangler dev --var ENVIRONMENT:local",
+    "deploy": "node ../../scripts/ensure-wrangler-config.mjs --require-remote && pnpm --filter @mb-browser/shared build && wrangler deploy",
+    "types": "wrangler types",
+    "prepare": "node ../../scripts/ensure-wrangler-config.mjs",
+    "typecheck": "tsc --noEmit",
+    "build": "wrangler deploy --dry-run --outdir=dist",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@mb-browser/shared": "workspace:*",
+    "aws4fetch": "catalog:",
+    "hono": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "tar": "^7.5.16",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "wrangler": "catalog:"
+  }
+}

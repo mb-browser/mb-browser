@@ -1,0 +1,40 @@
+appId: com.mbbrowser.standalone
+productName: MB Browser
+copyright: Copyright © 2026 MB Browser
+
+directories:
+  output: dist
+  buildResources: resources
+
+files:
+  - out/**
+  - package.json
+
+extraResources:
+  # 托盘图标：tray.png(16) / tray@2x.png(32) 给 Windows/Linux，trayTemplate*.png 给 macOS。
+  # 必须整组一起带，缺了 @2x 高清屏会糊，缺了全部则回退到 main 内嵌的 base64 兜底图。
+  # app-icon.png 给启动状态窗当窗口图标（exe 图标由 win.icon 嵌入）。
+  - from: resources
+    to: .
+    filter:
+      - tray*.png
+      - app-icon.png
+
+npmRebuild: false
+
+# 关闭把打包后的应用当通用 Node 运行时 / 调试目标使用的入口
+# （ELECTRON_RUN_AS_NODE、NODE_OPTIONS、--inspect）。主进程不使用 process.fork。
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+
+win:
+  executableName: mb-browser-standalone
+  # exe / 快捷方式图标（多尺寸 ico，scripts/gen-app-icons.ps1 生成）
+  icon: resources/app-icon.ico
+  target:
+    - target: dir
+      arch:
+        - x64
+  artifactName: ${productName}-${version}-${arch}.${ext}

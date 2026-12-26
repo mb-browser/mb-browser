@@ -1,0 +1,152 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+# 最小权限——只读仓库内容（upload-artifact 不需要额外权限）
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: verify (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        with:
+          version: 9.15.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          # core 测试用 node:sqlite,需要 Node 22.5+
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # engines.node 只是软提示；node:sqlite 在 22.14 上是坏的，
+      # 早一步给出「版本太低」比让 API 测试在 column index out of range 上假红好
+      - name: Check Node runtime
+        run: pnpm check:runtime
+
+      # workspace 依赖先构建:core/api 的测试经 vite 解析 @mb-browser/shared 的 dist 入口
+      - name: Build shared
+        run: pnpm --filter @mb-browser/shared build
+
+      # cli 与 desktop main 的测试在运行时解析 @mb-browser/core 的 dist 入口
+      - name: Build core
+        run: pnpm --filter @mb-browser/core build
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Check i18n catalogs
+        run: pnpm check:i18n
+
+      # 账户 ID / 真实 workers.dev、pages.dev 子域不得入库
+      - name: Check account identifiers
+        run: pnpm check:identifiers
+
+      # 图标名必须存在于已安装的 @iconify-json 集合（presetIcons 只打 warning）
+      - name: Check icon names
+        run: pnpm check:icons
+
+      # E2E 引用的 data-testid 必须仍存在于 renderer（重构删钩子不会静默进 main）
+      - name: Check e2e selectors
+        run: pnpm check:e2e-selectors
+
+      # 根 test 脚本依次跑 shared、core、api、wrangler-kit、cli、admin、desktop
+      - name: Test
+        run: pnpm test
+
+      - name: Build CLI
+        run: pnpm build:cli
+
+      - name: Build API
+        run: pnpm --filter @mb-browser/api build
+
+      - name: Build Admin
+        run: pnpm --filter @mb-browser/admin build
+
+      - name: Build Desktop
+        run: pnpm --filter @mb-browser/desktop build
+
+  pack:
+    name: pack (${{ matrix.os }})
+    # 矩阵与支持平台矩阵（docs/product.md「支持平台」）对齐：
+    # macos-latest(arm64)→darwin-arm64、windows-latest→win-x64、ubuntu-latest→linux-x64；
+    # Linux 打包按 runner 宿主架构产出，arm64 runner 未接入前不在此追加 --arm64 / --x64
+    # 打包只在不影响 PR 的时机跑：main/master 推送或手动触发
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
+    needs: verify
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            script: pack:mac
+            artifact: desktop-macos
+          - os: windows-latest
+            script: pack:win
+            artifact: desktop-windows
+          - os: ubuntu-latest
+            script: pack:linux
+            artifact: desktop-linux
+    env:
+      # 本地/ad-hoc 打包，不查找 Apple 开发者证书
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      # 生产 API 地址来自仓库变量（Settings → Variables → VITE_API_BASE_URL）；
+      # 缺失时 electron-vite 构建直接失败，不回落到 127.0.0.1:8787
+      VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+      MB_BROWSER_REQUIRE_API_BASE_URL: '1'
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        with:
+          version: 9.15.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Require VITE_API_BASE_URL
+        shell: bash
+        run: |
+          if [ -z "${VITE_API_BASE_URL// }" ]; then
+            echo "::error::Repository variable VITE_API_BASE_URL is not set; refusing to package a desktop build pointing at 127.0.0.1"
+            exit 1
+          fi
+
+      - name: Package desktop
+        run: pnpm run ${{ matrix.script }}
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ matrix.artifact }}
+          path: apps/desktop/release/**
+          if-no-files-found: error
+          retention-days: 7
