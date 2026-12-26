@@ -5,7 +5,8 @@ import {
   type Logger,
   type LogSink,
 } from '@mb-browser/shared'
-import { getTraceId } from './trace.js'
+// 只依赖浏览器安全的 trace-store：logger 会经 net/retry 进入 Admin 浏览器 bundle
+import { getTraceId } from './trace-store.js'
 
 let configuredSink: LogSink | undefined
 
