@@ -20,6 +20,7 @@
 | [runbooks/log-aggregation.md](./runbooks/log-aggregation.md) | **Runbook — 外部日志聚合** — Tail Worker、Logpush → Axiom/Datadog、字段白名单、接入验证与密钥红线 |
 | [runbooks/proxy-core-sync-cleanup.md](./runbooks/proxy-core-sync-cleanup.md) | **Runbook — 同步历史中的代理凭据** — 旧客户端 `.proxy-core/config.json` 进入 R2 的清单（dry-run）、凭据轮换与清理 |
 | [runbooks/standalone-package.md](./runbooks/standalone-package.md) | **Runbook — 导出包许可与 Windows 单应用** — 许可密钥、Desktop/CLI 导出、壳与运行时组装、吊销与边界（ADR-022） |
+| [runbooks/cloakbrowser-upgrade.md](./runbooks/cloakbrowser-upgrade.md) | **Runbook — CloakBrowser 升级** — 各平台同一主版本（ADR-024）、上游版本核对、lock 更新、验证与发布、禁止降级 |
 | [runbooks/desktop-release-hardening.md](./runbooks/desktop-release-hardening.md) | **Runbook — Desktop 发布硬化** — mihomo/CloakBrowser 运行时 hash、`check:binaries`、平台 pin、macOS/Windows 签名/公证与更新清单 |
 | [runbooks/linux-packaging.md](./runbooks/linux-packaging.md) | **Runbook — Linux deb 打包** — 无 root 获取 `ar`、electron-builder deb target、包内容验证 |
 | [runbooks/data-recovery-drill.md](./runbooks/data-recovery-drill.md) | **Runbook — 数据保护与恢复** — 白名单表 D1 备份/恢复、`restoreOrder`、密钥轮换、删除边界与 R2 剩余风险 |

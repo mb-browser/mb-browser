@@ -1,4 +1,4 @@
-import { launchPersistentContext, binaryInfo } from 'cloakbrowser'
+import { binaryInfo, ensureBinary, launchPersistentContext } from 'cloakbrowser'
 import type { BrowserContextOptions } from 'playwright-core'
 import {
   bootBrowserSession,
@@ -130,9 +130,16 @@ export const cloakBrowserLauncher: BrowserLauncher = {
     // 带下载失败回退的启动尝试。
     // 如果 cloakbrowser 下载二进制失败且已达到阈值，
     // 则提示用户改用本地系统浏览器。
+    // 首次使用时先下载锁定版本，下载完立刻按 binaries.lock.json 校验再启动；
+    // 不让未校验的二进制进入启动链（上游未签名的版本也靠这一步兜底）
+    const launchVerified = async () => {
+      await ensureBinary()
+      await verifyCloakBrowserBinary()
+      return launchPersistentContext(launchOptions)
+    }
     let context: Awaited<ReturnType<typeof launchPersistentContext>>
     try {
-      context = await launchPersistentContext(launchOptions)
+      context = await launchVerified()
     }
     catch (err) {
       if (!isDownloadError(err))
@@ -146,7 +153,7 @@ export const cloakBrowserLauncher: BrowserLauncher = {
         if (localPath) {
           applyLocalBrowserOverride(localPath)
           console.log('[CloakBrowser] retrying launch with local browser fallback')
-          context = await launchPersistentContext(launchOptions)
+          context = await launchVerified()
         }
         else {
           throw err

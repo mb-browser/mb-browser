@@ -23,6 +23,18 @@ export default defineConfig(({ command, mode }) => {
   return {
     main: {
       plugins: [externalizeDepsPlugin()],
+      build: {
+        rollupOptions: {
+          output: {
+            // 版本锁定必须在 cloakbrowser 加载前执行（库加载时读 CLOAKBROWSER_DOWNLOAD_URL）。
+            // 内联进 index.js 会排在所有外部 import 之后；独立 chunk 则按 import 顺序先求值。
+            manualChunks(id) {
+              if (/[\\/]src[\\/]main[\\/](cloak-pin-env|binaries-lock)\.ts$/.test(id))
+                return 'cloak-pin-env'
+            },
+          },
+        },
+      },
     },
     preload: {
       plugins: [externalizeDepsPlugin()],

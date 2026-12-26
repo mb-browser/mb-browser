@@ -2,17 +2,17 @@
   "cloakbrowserPackage": "0.5.7",
   "cloakbrowserBrowser": {
     "win32-x64": {
-      "version": "146.0.7680.177.5",
+      "version": "145.0.7632.109.2",
       "files": [
         {
           "path": "chrome.exe",
-          "size": 3902976,
-          "sha256": "03f53661a5c47e7b0a661bee2bce8a0d302b7a60834c328df417561fa0636d80"
+          "size": 3861504,
+          "sha256": "bf558d54d929dc7719e9a20463500f77ad18f09ba446949acfdf5766034a526f"
         },
         {
           "path": "chrome.dll",
-          "size": 295008256,
-          "sha256": "ed7009a70d76fa4da222a5b37c34012d77fcc04092ef8df5fb572062940fa4dd"
+          "size": 292973568,
+          "sha256": "61333156fc2c23e1afa3af2f944689324309c5689ab8a71d802683c67c25a3bd"
         }
       ]
     },
@@ -32,22 +32,26 @@
       ]
     },
     "linux-x64": {
-      "version": "146.0.7680.177.5",
+      "version": "145.0.7632.109.2",
       "files": [
         {
           "path": "chrome",
-          "size": 465371408,
-          "sha256": "715722e8605ae3ce81523c1218aba1ec89425786ab33ceaf99f8a6cb5e70e6e8"
+          "size": 461767256,
+          "sha256": "0d084fb19ff288ad13ecf3bb62cfca94caf552d8d2c24035c073deb11fb120c9"
         }
       ]
     },
     "linux-arm64": {
-      "version": "146.0.7680.177.3",
+      "version": "145.0.7632.159.7",
+      "unsignedUpstream": {
+        "downloadUrl": "https://github.com/CloakHQ/CloakBrowser/releases/download",
+        "archiveSha256": "1c34ab0adb15fd67c3e433cddc76079f8e4e186ab75bd3a12aaaa871869f3c77"
+      },
       "files": [
         {
           "path": "chrome",
-          "size": 408066480,
-          "sha256": "3cf5231598c4fd44be1ed10c58cab4a1d59cd18b05a4800c73b946e0bfc4d34f"
+          "size": 405559648,
+          "sha256": "8c89b6294918ebfc2a81612fad4a75aaca79fe1e185bb145b8b377b8ca93bca2"
         }
       ]
     }

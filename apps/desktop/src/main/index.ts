@@ -1,3 +1,5 @@
+// 必须最先求值：在 cloakbrowser 加载前锁定浏览器版本（ADR-024）
+import './cloak-pin-env.js'
 import { app, powerMonitor } from 'electron'
 import { LOG_EVENTS } from '@mb-browser/shared'
 import { enterBackgroundMode, gracefulAppShutdown, isAppQuitSyncInProgress, isBackgroundMode, onShutdownCancelled, requestQuitForSessionEnd, shouldAllowQuit } from './app-shutdown.js'

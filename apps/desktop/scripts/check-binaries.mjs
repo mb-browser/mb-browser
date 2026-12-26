@@ -72,6 +72,10 @@ try {
   else
     messages.push(`✓ cloakbrowser package ${pkg.version}`)
 
+  // 与 Desktop 启动时一致：按 lock 锁定版本后再查询（见 src/main/binaries-lock.ts）
+  const pinned = binaryLock.cloakbrowserBrowser?.[platformKey]?.version
+  if (pinned && !process.env.CLOAKBROWSER_VERSION && !process.env.CLOAKBROWSER_BINARY_PATH)
+    process.env.CLOAKBROWSER_VERSION = pinned
   const info = binaryInfo()
   if (!info.installed || !info.binaryPath) {
     fail('CloakBrowser binary not installed (launch the desktop app once or update it)')

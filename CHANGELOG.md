@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- CloakBrowser is pinned to the same Chromium major (145) on every platform, so a Browser opened on one platform can be opened on the others (ADR-024). Windows and Linux move from 146 to 145; profiles already opened with 146 need to be recreated or cloned.
+- The CloakBrowser binary is verified against `binaries.lock.json` right after its first download, before the first launch.
+
 ## [0.2.0] - 2026-12-26
 
 ### Added

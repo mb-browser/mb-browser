@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
-import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs'
-import { join, resolve, sep } from 'node:path'
+import { createReadStream, existsSync, statSync } from 'node:fs'
+import { resolve, sep } from 'node:path'
 import type { LaunchErrorCode } from '@mb-browser/shared'
-import { app } from 'electron'
 import { binaryInfo } from 'cloakbrowser'
+import { type BinariesLock, type CloakBrowserFileLock, readBinariesLock } from './binaries-lock.js'
 
 /**
  * 供应链：CloakBrowser 运行时完整性校验。
@@ -27,43 +27,15 @@ export class CloakBrowserBinaryError extends Error {
   }
 }
 
-interface CloakBrowserFileLock {
-  path: string
-  size: number
-  sha256: string
-}
-
-interface CloakBrowserBrowserLock {
-  version: string
-  files: CloakBrowserFileLock[]
-}
-
-interface BinariesLock {
-  cloakbrowserPackage?: string
-  cloakbrowserBrowser?: Record<string, CloakBrowserBrowserLock>
-}
-
 // path:mtime:size -> 已校验摘要；进程内复用，文件变化会重算。
 const verified = new Map<string, string>()
 
-function resolveLockPath(): string | null {
-  const candidates = [
-    join(process.resourcesPath, 'binaries.lock.json'),
-    join(app.getAppPath(), '..', '..', 'scripts', 'binaries.lock.json'),
-  ]
-  return candidates.find(path => existsSync(path)) ?? null
-}
-
 function readLock(): BinariesLock {
-  const path = resolveLockPath()
-  if (!path)
-    throw new CloakBrowserBinaryError('binaries.lock.json missing; reinstall or run pnpm check:binaries')
-
   try {
-    return JSON.parse(readFileSync(path, 'utf8')) as BinariesLock
+    return readBinariesLock()
   }
   catch (error) {
-    throw new CloakBrowserBinaryError(`invalid binaries.lock.json (${path}): ${String(error)}`)
+    throw new CloakBrowserBinaryError(error instanceof Error ? error.message : String(error))
   }
 }
 

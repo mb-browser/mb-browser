@@ -12,7 +12,7 @@
 | 打包 | `fetch-proxy-core.mjs` 生成 `vendor/proxy-core/proxy-core.lock.json`；electron-builder `extraResources` 带入 `resources/proxy-core/` |
 | 本地检查 | `pnpm check:binaries`：mihomo hash/size + `cloakbrowser` 包版本 + 平台浏览器版本 |
 | WebRTC | `pnpm check:cloak-webrtc`：CloakBrowser 0 ICE 候选 |
-| CloakBrowser | `scripts/binaries.lock.json` 按平台 pin 浏览器版本 + 安装后关键可执行文件 sha256/size；启动前 `cloak-browser-bin.ts` fail-closed 校验（Windows chrome.exe/chrome.dll、macOS 入口 + Framework、Linux chrome）；包版本 0.5.7 |
+| CloakBrowser | `scripts/binaries.lock.json` 按平台 pin 浏览器版本（各平台同一 Chromium 主版本，[ADR-024](../adr/024-cloakbrowser-single-chromium-major.md)）+ 关键可执行文件 sha256/size；启动时 `cloak-pin-env.ts` 写 `CLOAKBROWSER_VERSION`，首次下载后、启动前即由 `cloak-browser-bin.ts` fail-closed 校验（Windows chrome.exe/chrome.dll、macOS 入口 + Framework、Linux chrome）；上游无签名的版本（当前 linux-arm64）走同源 SHA256SUMS，靠本地哈希兜底；包版本 0.5.7；升级见 [cloakbrowser-upgrade.md](./cloakbrowser-upgrade.md) |
 
 **红线**：
 

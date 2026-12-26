@@ -26,6 +26,7 @@
 006 增量 sync ──► 020 Browser 扩展持久化（已实施：内容寻址单份拷贝走 R2，不进 profile，启动物化）
 007 Browser 配置 ──► 021 代理内核（VLESS 等）与泄漏硬化（已实施：每 Browser 一端口/一进程）
 017 每设备会话 ──► 023 GitHub OAuth 与试用账号（已实施）
+021 代理内核与硬化 ──► 024 各平台锁定同一 Chromium 主版本（已实施）
 ```
 
 ## 索引
@@ -55,6 +56,7 @@
 | [021](./021-proxy-core-and-leak-hardening.md) | Browser 代理内核（VLESS 等）与泄漏硬化 | 已接受 | Chromium 不支持 VLESS，需本地内核翻译；每 Browser 一端口/一进程；WebRTC/DNS 硬化；失败即启动失败；已实施 |
 | [022](./022-portable-package-license.md) | 导出包的服务端许可与硬约束 | 已接受 | 单 Browser 导出为独立应用；服务端签发启动授权并保管 DEK；strict 每次启动联网、lease 可配；包体 AES-256-GCM |
 | [023](./023-github-oauth-and-trial-accounts.md) | GitHub OAuth 登录与试用账号 | 已接受 | GitHub 登录自动建待审批账号；服务端回调 + 一次性登录码 + PKCE；试用配额与到期；migration `0026`；API、Admin、Desktop 均已实施 |
+| [024](./024-cloakbrowser-single-chromium-major.md) | 各平台锁定同一 Chromium 主版本 | 已接受 | 跨平台 profile 只能在主版本不低于写入方的浏览器上打开；当前全部锁定 145；Linux arm64 上游无签名走同源 SHA256SUMS + 本地 lock 哈希；升级见 runbook |
 
 ## 按主题
 

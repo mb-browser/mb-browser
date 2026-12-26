@@ -146,7 +146,7 @@ CLI 设置存于 `~/.mb-browser/settings.json`，CLI 会话（access / refresh t
 
 **测试节点**：测试用 Xray/mihomo 节点（自签证书、私网 `finalRules`、测试 UUID）不得作为生产节点；生产需 systemd/正式证书/防火墙/强 UUID，并移除私网 allow。
 
-**桌面二进制供应链**：mihomo 固定版本 + archive sha256 + 解包后 binarySha256；Desktop 启动前按随包 `proxy-core.lock.json` 校验，缺失/不匹配 fail-closed。`MB_PROXY_CORE_BIN` 是显式开发覆盖，会绕过 hash，生产禁止设置。CloakBrowser 同样按平台 pin 版本与关键可执行文件 sha256/size，启动前按随包 `binaries.lock.json` 校验（缺失/不匹配/版本不符 fail-closed）；`CLOAKBROWSER_BINARY_PATH` 本地回退会绕过该校验，生产禁止设置。`pnpm check:binaries` 检查两组 lock；签名/公证/自动更新清单见 [desktop-release-hardening.md](./runbooks/desktop-release-hardening.md)。
+**桌面二进制供应链**：mihomo 固定版本 + archive sha256 + 解包后 binarySha256；Desktop 启动前按随包 `proxy-core.lock.json` 校验，缺失/不匹配 fail-closed。`MB_PROXY_CORE_BIN` 是显式开发覆盖，会绕过 hash，生产禁止设置。CloakBrowser 同样按平台 pin 版本（各平台同一 Chromium 主版本，ADR-024）与关键可执行文件 sha256/size，首次下载后、启动前即按随包 `binaries.lock.json` 校验（缺失/不匹配/版本不符 fail-closed）；上游未发布签名的版本（当前 Linux arm64 145）下载时只能用同源 SHA256SUMS 校验，完整性靠 lock 中人工核对过的文件哈希；`CLOAKBROWSER_BINARY_PATH` 本地回退会绕过该校验，生产禁止设置。`pnpm check:binaries` 检查两组 lock；签名/公证/自动更新清单见 [desktop-release-hardening.md](./runbooks/desktop-release-hardening.md)。
 
 **启动链的 fail-closed**：`auto_lookup` 的 geo 查询必须经最终生效的代理发出（HTTP 代理用 undici `ProxyAgent`，SOCKS 用 `node:http(s)` + `socks-proxy-agent`，`socks5://` 按 `socks5h` 处理，目标域名由代理解析）；查询结果与 Browser 配置都没有合法 IANA 时区时中止启动，不使用宿主机时区。mihomo 配置里的出站名固定为 `mb-proxy`，节点名不进规则字符串。固定 CDP 端口（`MB_BROWSER_E2E_CDP_PORT`）只在 `MB_BROWSER_E2E=1` 时生效。
 

@@ -101,7 +101,7 @@ pnpm cli browsers export-package <browserId> --out <空目录> \
 node scripts/assemble-standalone-win.mjs \
   --shell apps/standalone/dist/win-unpacked \
   --package <导出的包目录> \
-  --chromium "$HOME/.cloakbrowser/chromium-146.0.7680.177.5" \
+  --chromium "$HOME/.cloakbrowser/chromium-145.0.7632.109.2" \
   --mihomo apps/desktop/vendor/proxy-core/mihomo.exe \
   --out "dist/MB Browser - <name>" \
   --zip
