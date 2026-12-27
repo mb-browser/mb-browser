@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { createBrowser, deleteBrowser, freshClientLogin, loginAdmin, uniqueBrowserName, updateBrowserConfig } from './helpers/api.js'
+import { createBrowser, deleteBrowser, freshClientLogin, loginAdmin, uniqueBrowserName, updateBrowserConfig, PROTOCOL_HEADERS } from './helpers/api.js'
 import { hasRemoteNodeConfig } from './harness/config.js'
 import { launchLocalNode, launchRemoteNodeFromConfig, type E2eNode } from './harness/node.js'
 import { loadRuntimeState, writeDesktopSettings } from './helpers/runtime-state.js'
@@ -70,7 +70,7 @@ test.describe('two-node takeover', () => {
     await pair.nodeB?.close().catch(() => {})
     await fetch(`${pair.runtime.apiBaseUrl}/api/sync/lock/force-release`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${pair.client.accessToken}` },
+      headers: { ...PROTOCOL_HEADERS, 'Content-Type': 'application/json', Authorization: `Bearer ${pair.client.accessToken}` },
       body: JSON.stringify({ browserId: pair.browserId, reason: 'e2e-two-node-cleanup' }),
     }).catch(() => {})
     const fresh = await freshClientLogin(pair.runtime.apiBaseUrl).catch(() => null)
@@ -161,7 +161,7 @@ test.describe('two-node takeover', () => {
       )
       const released = await fetch(`${pair.runtime.apiBaseUrl}/api/sync/lock/force-release`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${admin.accessToken}` },
+        headers: { ...PROTOCOL_HEADERS, 'Content-Type': 'application/json', Authorization: `Bearer ${admin.accessToken}` },
         body: JSON.stringify({ browserId: pair.browserId, reason: 'e2e-two-node-force' }),
       })
       expect(released.status).toBe(200)

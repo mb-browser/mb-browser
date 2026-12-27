@@ -1,3 +1,4 @@
+import { API_PROTOCOL_HEADER, API_PROTOCOL_VERSION } from '@mb-browser/shared'
 import { resolveLocalExpiresMs } from './session-refresh.js'
 
 export interface SessionLoginResult {
@@ -66,7 +67,7 @@ export async function postSessionRequest(
   try {
     res = await fetchImpl(endpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', [API_PROTOCOL_HEADER]: String(API_PROTOCOL_VERSION) },
       body: JSON.stringify(payload),
       signal: options.signal,
     })

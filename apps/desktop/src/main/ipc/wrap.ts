@@ -18,6 +18,7 @@ import type { IpcErrorInfo, IpcResult } from '../../preload/index.js'
 import { desktopLogger } from '../logger.js'
 import { resetBrowserRuntime } from '../browser-manager.js'
 import { LocalizedIpcError } from '../localized-error.js'
+import { reportClientUpgradeRequired } from '../update-check.js'
 
 export function isSessionExpired(err: unknown): boolean {
   if (err instanceof SessionExpiredError)
@@ -115,6 +116,9 @@ export async function wrapIpc<T>(
     }
     catch (err) {
       const error = toIpcError(err, traceId)
+      // 服务端要求升级客户端：除了这次调用的报错，再全局提示一次（带下载入口）
+      if (error.code === 'client_upgrade_required')
+        reportClientUpgradeRequired()
       // 导出失败且许可未能撤销——让界面提示用户去 Admin 吊销
       const orphanedLicenseId = getOrphanedPackageLicenseId(err)
       if (orphanedLicenseId)

@@ -30,6 +30,7 @@ let unsubscribeInboxOpen: (() => void) | null = null
 let unsubscribeInboxUnread: (() => void) | null = null
 let unsubscribeNetworkRetry: (() => void) | null = null
 let unsubscribeUpdate: (() => void) | null = null
+let unsubscribeUpgradeRequired: (() => void) | null = null
 
 // 新版本提示：主进程查到后推送；启动时可能已经查到，挂载时再取一次
 const updateNotice = ref<{ currentVersion: string, version: string } | null>(null)
@@ -39,6 +40,12 @@ function openUpdateDownload(): void {
 function dismissUpdate(): void {
   updateNotice.value = null
   void window.mbBrowser?.dismissUpdate?.()
+}
+
+// 服务端要求更高的客户端协议：不升级无法继续使用，常驻提示、不可忽略
+const upgradeRequired = ref<{ currentVersion: string, canDownload: boolean } | null>(null)
+function openLatestRelease(): void {
+  void window.mbBrowser?.openLatestRelease?.()
 }
 
 // 网络临时故障时显示重试进度；恢复或放弃后隐藏。保险计时器防止丢失结束事件时一直挂着
@@ -116,6 +123,13 @@ onMounted(async () => {
     if (notice)
       updateNotice.value = notice
   }).catch(() => {})
+  unsubscribeUpgradeRequired = window.mbBrowser?.onUpgradeRequired?.((notice) => {
+    upgradeRequired.value = notice
+  }) ?? null
+  void window.mbBrowser?.getUpgradeRequired?.().then((notice) => {
+    if (notice)
+      upgradeRequired.value = notice
+  }).catch(() => {})
   await consumeSettingsQuery()
 })
 
@@ -128,6 +142,8 @@ onUnmounted(() => {
   unsubscribeNetworkRetry = null
   unsubscribeUpdate?.()
   unsubscribeUpdate = null
+  unsubscribeUpgradeRequired?.()
+  unsubscribeUpgradeRequired = null
   clearNetworkRetry()
 })
 
@@ -243,7 +259,26 @@ async function handleThemeClick(event: MouseEvent) {
           {{ t('network.retrying', { attempt: networkRetry.attempt, max: networkRetry.maxAttempts }) }}
         </div>
         <div
-          v-if="updateNotice"
+          v-if="upgradeRequired"
+          class="mb-alert mb-alert--warn mb-update-notice mb-3"
+          role="alert"
+          data-testid="upgrade-required-notice"
+        >
+          <span class="mb-update-notice__text">
+            {{ t('update.required', { current: upgradeRequired.currentVersion }) }}
+          </span>
+          <button
+            v-if="upgradeRequired.canDownload"
+            type="button"
+            class="mb-btn mb-btn--primary mb-btn--sm"
+            data-testid="upgrade-required-download"
+            @click="openLatestRelease"
+          >
+            {{ t('update.download') }}
+          </button>
+        </div>
+        <div
+          v-if="updateNotice && !upgradeRequired"
           class="mb-alert mb-alert--info mb-update-notice mb-3"
           role="status"
           data-testid="update-notice"

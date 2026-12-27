@@ -56,6 +56,8 @@ function loginErrorMessage(info: IpcErrorInfo): string {
     return translate('auth.accountDisabled')
   if (info.code === 'account_pending')
     return translate('auth.accountPending')
+  if (info.code === 'client_upgrade_required')
+    return translate('auth.clientUpgradeRequired')
   if (info.code === 'trial_expired')
     return translate('auth.trialExpired')
   if (info.code === 'trial_closed')

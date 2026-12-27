@@ -4,6 +4,7 @@ import { verifyAccessToken } from '../lib/jwt.js'
 import { getUserById, isUserActive } from '../lib/users.js'
 import { getActiveSession, touchSession } from '../lib/session.js'
 import { isTrialExpired } from '../lib/trial.js'
+import { CLIENT_UPGRADE_MESSAGE, clientUpgradeRequired } from '../lib/client-protocol.js'
 
 type AppEnv = {
   Bindings: Env
@@ -54,6 +55,9 @@ export const authMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
   const session = await getActiveSession(c.env.DB, claims.sid)
   if (!session || session.userId !== row.id)
     return c.json({ error: 'Session expired. Please sign in again.' }, 401)
+  // 过旧的 Desktop / CLI：明确要求升级，而不是让后续接口以各种形状失败
+  if (clientUpgradeRequired(c, session.audience))
+    return c.json({ error: CLIENT_UPGRADE_MESSAGE, code: 'client_upgrade_required' }, 426)
   await touchSession(c.env.DB, session.id)
 
   // ADR-023 §5：试用到期在这里判断，不依赖定时任务去改 status

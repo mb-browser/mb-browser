@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import type { Locator } from '@playwright/test'
-import { deleteBrowser, uniqueBrowserName } from './helpers/api.js'
+import { deleteBrowser, uniqueBrowserName, PROTOCOL_HEADERS } from './helpers/api.js'
 import { createSharedBrowser, ensureThreeNodeAccounts } from './helpers/three-node-accounts.js'
 import { hasRemoteNodeConfig } from './harness/config.js'
 import { launchLocalNode, launchRemoteNodeByName, type E2eNode } from './harness/node.js'
@@ -47,7 +47,7 @@ test.describe('three-node handoff', () => {
     let heldSince = 0
     while (Date.now() < deadline) {
       const res = await fetch(`${runtime.apiBaseUrl}/api/sync/lock/${browserId}`, {
-        headers: { Authorization: `Bearer ${accessToken}` },
+        headers: { ...PROTOCOL_HEADERS, Authorization: `Bearer ${accessToken}` },
       }).catch(() => null)
       const body = res?.ok ? await res.json() as { locked?: boolean } : null
       if (body?.locked) {
@@ -138,7 +138,7 @@ test.describe('three-node handoff', () => {
       await nodeC?.close().catch(() => {})
       await fetch(`${runtime.apiBaseUrl}/api/sync/lock/force-release`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${client.accessToken}` },
+        headers: { ...PROTOCOL_HEADERS, 'Content-Type': 'application/json', Authorization: `Bearer ${client.accessToken}` },
         body: JSON.stringify({ browserId, reason: 'e2e-three-node-cleanup' }),
       }).catch(() => {})
       await deleteBrowser(runtime.apiBaseUrl, client.accessToken, browserId).catch(() => {})

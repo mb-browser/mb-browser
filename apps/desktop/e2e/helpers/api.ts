@@ -9,6 +9,10 @@ import type {
   UpdateBrowserConfigInput,
   UpdateBrowserMetadataInput,
 } from '@mb-browser/shared'
+import { API_PROTOCOL_HEADER, API_PROTOCOL_VERSION } from '@mb-browser/shared'
+
+/** Desktop / CLI 的请求都带协议版本（client audience 必需）。 */
+export const PROTOCOL_HEADERS = { [API_PROTOCOL_HEADER]: String(API_PROTOCOL_VERSION) }
 
 const GEO_MODES: ReadonlySet<BrowserGeoMode> = new Set(['auto_lookup', 'manual', 'cloakbrowser_geoip'])
 
@@ -90,7 +94,7 @@ async function loginWithAudience(
 ): Promise<LoginResult> {
   const res = await fetch(`${apiBaseUrl}/login`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { ...PROTOCOL_HEADERS, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       username,
       password,
@@ -140,6 +144,7 @@ export async function createBrowser(
   const res = await fetch(`${apiBaseUrl}/api/browsers`, {
     method: 'POST',
     headers: {
+      ...PROTOCOL_HEADERS,
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     },
@@ -162,7 +167,7 @@ export async function deleteBrowser(
 ): Promise<void> {
   const res = await fetch(`${apiBaseUrl}/api/browsers/${browserId}`, {
     method: 'DELETE',
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { ...PROTOCOL_HEADERS, Authorization: `Bearer ${token}` },
   })
   if (!res.ok && res.status !== 404)
     throw new Error(`Delete browser failed (${res.status})`)
@@ -178,7 +183,7 @@ export async function getBrowserConfig(
   browserId: string,
 ): Promise<BrowserConfigPublic> {
   const res = await fetch(`${apiBaseUrl}/api/browsers/${browserId}/browser-config`, {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { ...PROTOCOL_HEADERS, Authorization: `Bearer ${token}` },
   })
   if (!res.ok)
     throw new Error(`Get browser config failed (${res.status})`)
@@ -194,6 +199,7 @@ export async function updateBrowserConfig(
   const res = await fetch(`${apiBaseUrl}/api/browsers/${browserId}/browser-config`, {
     method: 'PUT',
     headers: {
+      ...PROTOCOL_HEADERS,
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     },
@@ -214,6 +220,7 @@ export async function createAdminBrowserTag(
   const res = await fetch(`${apiBaseUrl}/api/admin/browser-tags`, {
     method: 'POST',
     headers: {
+      ...PROTOCOL_HEADERS,
       'Content-Type': 'application/json',
       Authorization: `Bearer ${adminToken}`,
     },
@@ -233,7 +240,7 @@ export async function deleteAdminBrowserTag(
 ): Promise<void> {
   const res = await fetch(`${apiBaseUrl}/api/admin/browser-tags/${tagId}`, {
     method: 'DELETE',
-    headers: { Authorization: `Bearer ${adminToken}` },
+    headers: { ...PROTOCOL_HEADERS, Authorization: `Bearer ${adminToken}` },
   })
   if (!res.ok && res.status !== 404)
     throw new Error(`Delete browser tag failed (${res.status})`)
@@ -248,6 +255,7 @@ export async function updateBrowserMetadata(
   const res = await fetch(`${apiBaseUrl}/api/browsers/${browserId}/metadata`, {
     method: 'PUT',
     headers: {
+      ...PROTOCOL_HEADERS,
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     },
@@ -265,7 +273,7 @@ export async function listBrowserTags(
   token: string,
 ): Promise<BrowserTagSummary[]> {
   const res = await fetch(`${apiBaseUrl}/api/browser-tags`, {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { ...PROTOCOL_HEADERS, Authorization: `Bearer ${token}` },
   })
   if (!res.ok)
     throw new Error(`List browser tags failed (${res.status})`)

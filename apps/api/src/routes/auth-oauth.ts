@@ -52,6 +52,7 @@ import { createSession } from '../lib/session.js'
 import { accountStateError, authFail, authOk, issueSessionTokens } from '../lib/session-tokens.js'
 import { getTrialSettings } from '../lib/trial.js'
 import { getUserById, isUserActive } from '../lib/users.js'
+import { CLIENT_UPGRADE_MESSAGE, clientUpgradeRequired } from '../lib/client-protocol.js'
 
 type AppEnv = {
   Bindings: Env
@@ -314,6 +315,8 @@ export function createOAuthRouter(deps: OAuthRouterDeps = {}) {
       return c.json(authFail(state.message, state.code), 403)
 
     const audience = flow.client === 'admin' ? 'admin' : 'client'
+    if (clientUpgradeRequired(c, audience))
+      return c.json(authFail(CLIENT_UPGRADE_MESSAGE, 'client_upgrade_required'), 426)
     if (audience === 'admin' && user.role !== 'admin')
       return c.json(authFail('Admin console is for administrators only. Use the desktop client to sign in.', 'admin_only'), 403)
 

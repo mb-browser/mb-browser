@@ -25,6 +25,7 @@ const { chromium } = req('playwright-core')
 const { binaryInfo } = await import(pathToFileURL(resolve('apps/desktop/node_modules/cloakbrowser/dist/index.js')).href)
 const { createBundleTarGzip } = await import(pathToFileURL(resolve('packages/core/dist/sync/bundle-tar.js')).href)
 const { buildBrowserManifest } = await import(pathToFileURL(resolve('packages/core/dist/sync/browser-manifest.js')).href)
+const { API_PROTOCOL_HEADER, API_PROTOCOL_VERSION } = await import(pathToFileURL(resolve('packages/shared/dist/index.js')).href)
 
 function argsMap(argv) {
   const out = {}
@@ -85,6 +86,8 @@ function api(path, token, init = {}) {
   return fetch(`${base}${path}`, {
     ...init,
     headers: {
+      // client audience 必需（与 core 的 API 客户端一致）
+      [API_PROTOCOL_HEADER]: String(API_PROTOCOL_VERSION),
       ...(init.body ? { 'Content-Type': 'application/json' } : {}),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(init.headers ?? {}),

@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Browser } from '@mb-browser/shared'
 import { expect, test } from '@playwright/test'
-import { createBrowser, deleteBrowser, freshClientLogin } from './helpers/api.js'
+import { createBrowser, deleteBrowser, freshClientLogin, PROTOCOL_HEADERS } from './helpers/api.js'
 import { launchDesktopApp, waitForHomePage } from './helpers/electron-app.js'
 import { loadRuntimeState, writeDesktopSettings } from './helpers/runtime-state.js'
 
@@ -47,7 +47,7 @@ test('sign-out with a running browser is blocked until it is stopped and synced'
     await expect(panel.getByTestId('login-error')).toHaveCount(0)
 
     // 服务端会话已撤销：Desktop 用过的 access token 不再可用
-    const res = await fetch(`${runtime.apiBaseUrl}/api/auth/me`, { headers: { Authorization: `Bearer ${client.accessToken}` } })
+    const res = await fetch(`${runtime.apiBaseUrl}/api/auth/me`, { headers: { ...PROTOCOL_HEADERS, Authorization: `Bearer ${client.accessToken}` } })
     expect(res.status).toBe(401)
   }
   finally {

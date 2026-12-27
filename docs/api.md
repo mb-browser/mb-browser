@@ -15,6 +15,15 @@
 
 公开（无需先验令牌）：`GET /health`、`POST /login`、`POST /refresh-token`、`POST /api/package-licenses/activate`（license key 自证），以及 GitHub 登录的 `GET /api/auth/oauth/providers`、`GET /api/auth/oauth/:provider/start`、`GET /api/auth/oauth/:provider/callback`、`POST /api/auth/oauth/exchange`（见下文「第三方登录」）。
 
+### 客户端协议版本
+
+Desktop / CLI（core 的 API 客户端）每个请求都带 `X-MB-Protocol: <n>`（`API_PROTOCOL_VERSION`，当前为 2）。0.2.x 不发送该头，视为 1。
+
+- `client` audience 的 `POST /login`、`POST /refresh-token`、`POST /api/auth/oauth/exchange`，以及 `client` 会话的所有已登录请求，要求不低于 `MIN_CLIENT_PROTOCOL_VERSION`（当前为 2）；否则返回 `426 client_upgrade_required`，消息提示升级到 0.3.0 或更高版本。登录时这项检查先于账号密码校验，不计入密码失败次数。
+- `admin` audience 不检查：Admin 与服务端同一份产物发布。
+- 自己写脚本、用 `client` audience 调用 API 时也要带这个头。
+- 不兼容的接口变化时，两个常量一起加 1。旧客户端会收到明确的升级提示；新的 Desktop 会显示常驻提示条，带下载入口。
+
 `POST /login` 请求体：`{ username, password, audience, clientType?, machineId? }`。
 
 - `clientType`：`desktop | cli | admin | api`；缺省时 admin 登录为 `admin`，其它为 `api`。

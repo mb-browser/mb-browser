@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
-import { createBrowser, deleteBrowser, freshClientLogin, loginAdmin, uniqueBrowserName } from './helpers/api.js'
+import { createBrowser, deleteBrowser, freshClientLogin, loginAdmin, uniqueBrowserName, PROTOCOL_HEADERS } from './helpers/api.js'
 import { launchDesktopApp, waitForHomePage } from './helpers/electron-app.js'
 import { loadRuntimeState, writeDesktopSettings } from './helpers/runtime-state.js'
 
@@ -22,7 +22,7 @@ test('lock conflict shows friendly message; takeover handshake auto-relaunches',
   async function api(path: string, init?: RequestInit) {
     const res = await fetch(`${runtime.apiBaseUrl}${path}`, {
       ...init,
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${client.accessToken}`, ...(init?.headers ?? {}) },
+      headers: { ...PROTOCOL_HEADERS, 'Content-Type': 'application/json', Authorization: `Bearer ${client.accessToken}`, ...(init?.headers ?? {}) },
     })
     return { status: res.status, body: (await res.json().catch(() => null)) as Record<string, unknown> | null }
   }
@@ -112,7 +112,7 @@ test('declined takeover surfaces a retryable state and keeps the lock', async ()
   async function api(path: string, init?: RequestInit) {
     const res = await fetch(`${runtime.apiBaseUrl}${path}`, {
       ...init,
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${client.accessToken}`, ...(init?.headers ?? {}) },
+      headers: { ...PROTOCOL_HEADERS, 'Content-Type': 'application/json', Authorization: `Bearer ${client.accessToken}`, ...(init?.headers ?? {}) },
     })
     return { status: res.status, body: (await res.json().catch(() => null)) as Record<string, unknown> | null }
   }
@@ -194,7 +194,7 @@ test('admin force takeover releases the lock and the requester starts', async ()
   async function api(path: string, init?: RequestInit, token = client.accessToken) {
     const res = await fetch(`${runtime.apiBaseUrl}${path}`, {
       ...init,
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...(init?.headers ?? {}) },
+      headers: { ...PROTOCOL_HEADERS, 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...(init?.headers ?? {}) },
     })
     return { status: res.status, body: (await res.json().catch(() => null)) as Record<string, unknown> | null }
   }

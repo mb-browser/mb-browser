@@ -9,6 +9,7 @@ import {
   loginAdmin,
   uniqueBrowserName,
   updateBrowserConfig,
+  PROTOCOL_HEADERS,
 } from './helpers/api.js'
 import { launchDesktopApp, waitForHomePage } from './helpers/electron-app.js'
 import { allocateFreePort } from './helpers/ports.js'
@@ -120,7 +121,7 @@ test.describe('desktop runtime diagnostics e2e', () => {
       // —— 每次测试都记一条 purpose=test 的取凭据审计 ——
       const auditRes = await fetch(
         `${runtime.apiBaseUrl}/api/admin/audit?source=access&action=proxy_credentials_read&browserId=${browserId}`,
-        { headers: { Authorization: `Bearer ${admin.accessToken}` } },
+        { headers: { ...PROTOCOL_HEADERS, Authorization: `Bearer ${admin.accessToken}` } },
       )
       expect(auditRes.ok).toBe(true)
       const audits = await auditRes.json() as Array<{ details: { purpose?: string, profileId?: string } | null }>

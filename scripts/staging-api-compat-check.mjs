@@ -51,7 +51,7 @@ if (!existsSync(sharedDist)) {
   console.error(`缺少 ${sharedDist}，先运行 shared build。`)
   process.exit(2)
 }
-const { buildZip } = await import(pathToFileURL(sharedDist).href)
+const { buildZip, API_PROTOCOL_HEADER, API_PROTOCOL_VERSION } = await import(pathToFileURL(sharedDist).href)
 
 const checks = []
 const startedAt = new Date().toISOString()
@@ -66,6 +66,8 @@ async function request(path, { method = 'GET', token, body, headers } = {}) {
   const res = await fetch(`${apiBaseUrl}${path}`, {
     method,
     headers: {
+      // client audience 必需（与 core 的 API 客户端一致）
+      [API_PROTOCOL_HEADER]: String(API_PROTOCOL_VERSION),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
       ...headers,

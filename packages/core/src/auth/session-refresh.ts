@@ -1,3 +1,4 @@
+import { API_PROTOCOL_HEADER, API_PROTOCOL_VERSION } from '@mb-browser/shared'
 import type { AppSettings } from '../settings/types.js'
 import type { SessionLoginResult } from './session-login.js'
 
@@ -125,7 +126,7 @@ export async function refreshSessionTokens(
 ): Promise<SessionLoginResult> {
   const res = await fetch(`${baseUrl.replace(/\/$/, '')}/refresh-token`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', [API_PROTOCOL_HEADER]: String(API_PROTOCOL_VERSION) },
     body: JSON.stringify({ refreshToken, audience }),
   })
   const body = await res.json() as {

@@ -210,6 +210,8 @@ function formatIpcError(info: IpcErrorInfo): string {
       return translate('error.code.credentialsRequired')
     case 'api_unhealthy':
       return translate('error.code.apiUnhealthy')
+    case 'client_upgrade_required':
+      return translate('error.code.clientUpgradeRequired')
     // ADR-023 试用账号
     case 'trial_expired':
       return translate('error.code.trialExpired')

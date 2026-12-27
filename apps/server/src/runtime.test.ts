@@ -1,3 +1,4 @@
+import { API_PROTOCOL_HEADER, API_PROTOCOL_VERSION } from '@mb-browser/shared'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -5,6 +6,9 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { loadServerConfig } from './config.js'
 import { createServerRuntime, type ServerRuntime } from './runtime.js'
+
+// Desktop / CLI 发出的请求都带协议版本（client audience 必需）
+const CLIENT_PROTOCOL = { [API_PROTOCOL_HEADER]: String(API_PROTOCOL_VERSION) }
 
 const ADMIN_PASSWORD = 'Runtime-Test-Pass-2026'
 let dataDir: string
@@ -33,7 +37,7 @@ afterEach(async () => {
 async function login(socketAddress = '198.51.100.20'): Promise<Response> {
   return runtime.fetch(new Request('http://mb.test/api/auth/login', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { ...CLIENT_PROTOCOL, 'Content-Type': 'application/json' },
     body: JSON.stringify({ username: 'admin', password: ADMIN_PASSWORD, audience: 'client', clientType: 'desktop', machineId: 'm1' }),
   }), socketAddress)
 }
@@ -48,7 +52,7 @@ describe('server runtime', () => {
     const { data: { accessToken } } = await res.json() as { data: { accessToken: string } }
     const created = await runtime.fetch(new Request('http://mb.test/api/browsers', {
       method: 'POST',
-      headers: { 'Authorization': `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+      headers: { ...CLIENT_PROTOCOL, 'Authorization': `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: 'rt' }),
     }))
     expect(created.status).toBe(201)
@@ -65,7 +69,7 @@ describe('server runtime', () => {
     // 同一 socket 地址反复用错口令：伪造 X-Forwarded-For / CF-Connecting-IP 不能换出新的限流桶
     const attempt = (i: number) => runtime.fetch(new Request('http://mb.test/api/auth/login', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': `203.0.113.${i}`, 'CF-Connecting-IP': `203.0.113.${i}` },
+      headers: { ...CLIENT_PROTOCOL, 'Content-Type': 'application/json', 'X-Forwarded-For': `203.0.113.${i}`, 'CF-Connecting-IP': `203.0.113.${i}` },
       body: JSON.stringify({ username: `nobody${i}`, password: 'wrong-password-123', audience: 'client', clientType: 'desktop', machineId: 'm1' }),
     }), '198.51.100.30')
     const statuses: number[] = []

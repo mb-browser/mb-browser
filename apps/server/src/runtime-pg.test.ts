@@ -1,3 +1,4 @@
+import { API_PROTOCOL_HEADER, API_PROTOCOL_VERSION } from '@mb-browser/shared'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,6 +10,9 @@ import { loadServerConfig, ServerConfigError } from './config.js'
 import { runRestoreCommand } from './restore-command.js'
 import { createServerRuntime, type ServerRuntime } from './runtime.js'
 import { RestoreError } from './sqlite-restore.js'
+
+// Desktop / CLI 发出的请求都带协议版本（client audience 必需）
+const CLIENT_PROTOCOL = { [API_PROTOCOL_HEADER]: String(API_PROTOCOL_VERSION) }
 
 /**
  * ADR-025：PostgreSQL 驱动端到端——node-postgres 连接池经线协议连到 PGlite（进程内 WASM PostgreSQL），
@@ -73,12 +77,12 @@ describe('server runtime on PostgreSQL', () => {
     expect(health.status).toBe(200)
     const login = await runtime.fetch(new Request('http://mb.test/api/auth/login', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { ...CLIENT_PROTOCOL, 'Content-Type': 'application/json' },
       body: JSON.stringify({ username: 'admin', password: ADMIN_PASSWORD, audience: 'client', clientType: 'desktop', machineId: 'm1' }),
     }), '198.51.100.40')
     expect(login.status).toBe(200)
     const { data: { accessToken } } = await login.json() as { data: { accessToken: string } }
-    const auth = { 'Authorization': `Bearer ${accessToken}`, 'Content-Type': 'application/json' }
+    const auth = { ...CLIENT_PROTOCOL, 'Authorization': `Bearer ${accessToken}`, 'Content-Type': 'application/json' }
     const created = await runtime.fetch(new Request('http://mb.test/api/browsers', { method: 'POST', headers: auth, body: JSON.stringify({ name: 'pg-rt' }) }))
     expect(created.status).toBe(201)
     const list = await runtime.fetch(new Request('http://mb.test/api/browsers', { headers: auth }))

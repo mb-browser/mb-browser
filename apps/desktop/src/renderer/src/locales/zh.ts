@@ -21,6 +21,7 @@ export default {
     available: '新版本 {version} 已发布（当前 {current}）。',
     download: '下载',
     dismiss: '忽略此版本',
+    required: '服务器需要更新版本的 Desktop（当前 {current}），请升级后再使用。',
   },
   common: {
     retry: '重试',
@@ -104,6 +105,7 @@ export default {
     oauthLocalFailed: '无法打开系统浏览器或本地回调端口，请重试。',
     oauthFailed: 'GitHub 登录未完成，请重试。',
     accountPending: '已提交试用申请，等待管理员审核。审核通过后再用 GitHub 登录即可。',
+    clientUpgradeRequired: '服务器需要更新版本的 Desktop，请升级后再使用。',
     trialExpired: '试用期已结束，请联系管理员延长或转为正式账号。',
     trialClosed: '试用申请名额已满，请稍后再试或联系管理员。',
   },
@@ -732,6 +734,7 @@ export default {
       sessionRestoreFailed: '会话恢复失败，未恢复任何标签页。请重新同步或克隆后再启动。',
       chromiumVersionMismatch: '本机 profile 的 Chromium 版本比当前 CloakBrowser 更新，直接打开可能崩溃。请克隆到对应平台或对齐版本。',
       apiUnhealthy: 'API 状态异常，请稍后重试。',
+      clientUpgradeRequired: '服务器需要更新版本的 Desktop，请升级后再使用。',
       trialExpired: '试用期已结束，请联系管理员延长或转为正式账号。',
       quotaExceededBrowsers: '已达到试用账号的 Browser 数量上限，请删除不用的 Browser 或联系管理员。',
       quotaExceededStorage: '已达到试用账号的存储上限，本次同步未提交。请清理数据或联系管理员。',

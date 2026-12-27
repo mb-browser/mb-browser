@@ -66,6 +66,12 @@ export interface UpdateNotice {
   version: string
 }
 
+/** 服务端要求更高的客户端协议（426 client_upgrade_required）。 */
+export interface UpgradeRequiredNotice {
+  currentVersion: string
+  canDownload: boolean
+}
+
 export interface NetworkRetryNotice {
   phase: 'retrying' | 'recovered' | 'gave_up'
   attempt: number
@@ -217,6 +223,15 @@ const api = {
   openUpdateDownload: (): Promise<void> => ipcRenderer.invoke('update:open'),
   /** 忽略此版本：不比它新的发布不再提示。 */
   dismissUpdate: (): Promise<void> => ipcRenderer.invoke('update:dismiss'),
+  /** 服务端要求升级客户端：先取一次（可能已发生），再订阅。 */
+  getUpgradeRequired: (): Promise<UpgradeRequiredNotice | null> => ipcRenderer.invoke('update:required-get'),
+  onUpgradeRequired: (callback: (notice: UpgradeRequiredNotice) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, notice: UpgradeRequiredNotice) => callback(notice)
+    ipcRenderer.on('update:required', listener)
+    return () => ipcRenderer.removeListener('update:required', listener)
+  },
+  /** 在系统浏览器打开最新 Release 页面（仓库由构建配置决定）。 */
+  openLatestRelease: (): Promise<void> => ipcRenderer.invoke('update:open-latest'),
   onInboxUnread: (callback: (count: number) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, count: number) => callback(count)
     ipcRenderer.on('inbox:unread', listener)

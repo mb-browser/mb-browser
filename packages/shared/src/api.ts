@@ -1,3 +1,13 @@
+/**
+ * 客户端协议版本：Desktop / CLI（core 的 API 客户端）每个请求都带 `X-MB-Protocol`。
+ * 服务端对 `client` audience 的登录、刷新与已登录请求要求不低于 MIN_CLIENT_PROTOCOL_VERSION，
+ * 否则返回 426 `client_upgrade_required`。不兼容的接口变化时把两者一起加 1。
+ * 0.2.x 不发送该头，视为版本 1。
+ */
+export const API_PROTOCOL_HEADER = 'X-MB-Protocol'
+export const API_PROTOCOL_VERSION = 2
+export const MIN_CLIENT_PROTOCOL_VERSION = 2
+
 /** API 路由路径常量 */
 export const API_ROUTES = {
   browsers: {
@@ -296,6 +306,8 @@ export type ApiErrorCode =
   | 'account_locked'
   | 'internal_error'
   | 'server_misconfigured'
+  /** 客户端协议版本过低，需要升级 Desktop / CLI（426） */
+  | 'client_upgrade_required'
   // 鉴权 / 会话
   | 'invalid_credentials'
   | 'account_disabled'

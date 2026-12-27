@@ -1,4 +1,5 @@
 import { Hono } from 'hono'
+import { API_PROTOCOL_HEADER, API_PROTOCOL_VERSION } from '@mb-browser/shared'
 import { computePkceChallenge, generateOAuthRandom, type OAuthClient } from '@mb-browser/shared'
 import { authMiddleware } from '../middleware/auth.js'
 import { apiErrorHandler } from '../middleware/error-handler.js'
@@ -105,6 +106,9 @@ export function createOAuthRouteHarness(opts: { githubEnabled?: boolean, adminOr
       headers.set('Authorization', `Bearer ${token}`)
     if (rest.body && !headers.has('Content-Type'))
       headers.set('Content-Type', 'application/json')
+    // 默认是当前客户端；测旧客户端时显式传旧版本号
+    if (!headers.has(API_PROTOCOL_HEADER))
+      headers.set(API_PROTOCOL_HEADER, String(API_PROTOCOL_VERSION))
     return Promise.resolve(app.request(`http://api.test${path}`, { ...rest, headers }, { ...env, CLIENT_IP: ip ?? '203.0.113.7' }))
   }
 

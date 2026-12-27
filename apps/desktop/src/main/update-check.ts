@@ -3,6 +3,7 @@ import {
   latestReleaseApiUrl,
   parseLatestRelease,
   parseReleasesRepo,
+  releasePageUrl,
   shouldNotifyUpdate,
 } from '@mb-browser/shared'
 import { secureHandle } from './ipc/secure-handle.js'
@@ -17,6 +18,13 @@ import { getSettings, updateSettings } from './settings-store.js'
 export interface UpdateNotice {
   currentVersion: string
   version: string
+}
+
+/** 服务端要求更高的客户端协议（426 client_upgrade_required）：必须升级才能继续使用。 */
+export interface UpgradeRequiredNotice {
+  currentVersion: string
+  /** 构建时配置了发布仓库才能给出下载入口（自建部署的构建可能没有）。 */
+  canDownload: boolean
 }
 
 const FIRST_CHECK_DELAY_MS = 30_000
@@ -63,11 +71,11 @@ function toNotice(release: { version: string }): UpdateNotice {
   return { currentVersion: app.getVersion(), version: release.version }
 }
 
-function broadcast(notice: UpdateNotice): void {
+function broadcast(channel: 'update:available' | 'update:required', notice: UpdateNotice | UpgradeRequiredNotice): void {
   for (const win of BrowserWindow.getAllWindows()) {
     try {
       if (!win.isDestroyed() && !win.webContents.isDestroyed())
-        win.webContents.send('update:available', notice)
+        win.webContents.send(channel, notice)
     }
     catch {
       // webContents 可能在检查与发送之间被销毁
@@ -86,7 +94,23 @@ async function runCheck(repo: string): Promise<void> {
     return
   pending = found
   console.log(`[update] new version available: ${found.version}`)
-  broadcast(toNotice(found))
+  broadcast('update:available', toNotice(found))
+}
+
+const releasesRepo = (): string | null => parseReleasesRepo(import.meta.env.VITE_RELEASES_REPO)
+let upgradeRequired = false
+
+function upgradeRequiredNotice(): UpgradeRequiredNotice {
+  return { currentVersion: app.getVersion(), canDownload: releasesRepo() !== null }
+}
+
+/** 任一 IPC 调用收到 client_upgrade_required 时调用（见 ipc/wrap.ts）；只通知一次。 */
+export function reportClientUpgradeRequired(): void {
+  if (upgradeRequired)
+    return
+  upgradeRequired = true
+  console.log('[update] server requires a newer client')
+  broadcast('update:required', upgradeRequiredNotice())
 }
 
 /**
@@ -104,8 +128,14 @@ export function installUpdateChecker(): void {
     if (pending)
       await shell.openExternal(pending.url)
   })
+  secureHandle('update:required-get', () => (upgradeRequired ? upgradeRequiredNotice() : null))
+  secureHandle('update:open-latest', async () => {
+    const repo = releasesRepo()
+    if (repo)
+      await shell.openExternal(releasePageUrl(repo))
+  })
 
-  const repo = parseReleasesRepo(import.meta.env.VITE_RELEASES_REPO)
+  const repo = releasesRepo()
   if (!repo || !app.isPackaged || timer)
     return
   setTimeout(() => void runCheck(repo), FIRST_CHECK_DELAY_MS).unref?.()

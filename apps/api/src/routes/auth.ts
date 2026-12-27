@@ -42,6 +42,7 @@ import { accountStateError, authFail, authOk, issueSessionTokens, parsePermissio
 import { apiLogger } from '../lib/logger.js'
 import { apiError, parseJsonObject } from '../lib/http.js'
 import { sqlDateTime } from '../lib/sql-time.js'
+import { CLIENT_UPGRADE_MESSAGE, clientUpgradeRequired } from '../lib/client-protocol.js'
 
 type AppEnv = {
   Bindings: Env
@@ -135,6 +136,9 @@ authRouter.post('/login', async (c) => {
   const username = body.username?.trim()
   const password = body.password
   const audience = body.audience ?? 'client'
+  // 先于账号密码校验：过旧客户端的请求不计入密码失败次数
+  if (clientUpgradeRequired(c, audience))
+    return c.json(fail(CLIENT_UPGRADE_MESSAGE, 'client_upgrade_required'), 426)
   const clientType = resolveClientType(body.clientType, audience)
   const machineId = body.machineId?.trim() || 'unknown'
   if (!username || !password)
@@ -251,6 +255,8 @@ authRouter.post('/refresh-token', async (c) => {
     return c.json(fail('Invalid JSON body', 'invalid_body'), 400)
   const refreshToken = body.refreshToken
   const audience = body.audience ?? 'client'
+  if (clientUpgradeRequired(c, audience))
+    return c.json(fail(CLIENT_UPGRADE_MESSAGE, 'client_upgrade_required'), 426)
   if (!refreshToken)
     return c.json(fail('refreshToken required', 'refresh_token_required'), 400)
 

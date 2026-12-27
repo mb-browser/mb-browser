@@ -19,7 +19,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Compatibility
 
-- This Desktop also works with servers still running 0.2.x. Desktop 0.2.x clients can lose sync against a 0.3.0 server when the storage target uses the `proxy` upload mode, so upgrade Desktop before upgrading the server.
+- Desktop 0.3.0 and the server must be upgraded together; there is no compatibility with 0.2.x.
+- Clients now send a protocol version (`X-MB-Protocol`). The server answers older clients with `426 client_upgrade_required` at sign-in and on every request, so Desktop 0.2.x shows "please upgrade to 0.3.0 or later" instead of failing in other ways. Desktop 0.3.0 and later show a persistent upgrade notice with a download link.
 
 ## [0.2.2] - 2026-12-26
 
