@@ -1,4 +1,5 @@
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -41,8 +42,29 @@ function backup(snapshotTimeoutMs?: number) {
   return { store, backup: sqliteSnapshotBackup({ databasePath: dbPath, store, tmpDir: join(dir, 'tmp'), snapshotTimeoutMs }) }
 }
 
+/**
+ * 快照若在主线程同步执行要卡多久：在本机上把 worker 做的同步工作原样做一遍。
+ * 用它当基准，而不是写死毫秒数——快机器上固定阈值抓不到问题，慢 CI（Windows）上又会误报。
+ */
+function blockingSnapshotMs(): number {
+  const target = join(dir, 'baseline.sqlite')
+  const started = performance.now()
+  const src = new DatabaseSync(dbPath, { readOnly: true })
+  src.prepare('VACUUM INTO ?').run(target)
+  src.close()
+  const copy = new DatabaseSync(target)
+  copy.exec('VACUUM')
+  copy.prepare('PRAGMA integrity_check').get()
+  copy.close()
+  createHash('sha256').update(readFileSync(target)).digest('hex')
+  const elapsed = performance.now() - started
+  rmSync(target, { force: true })
+  return elapsed
+}
+
 describe('sqlite snapshot resource behaviour', { timeout: 30_000 }, () => {
   it('keeps the event loop responsive and the main connection writable', async () => {
+    const blockingMs = blockingSnapshotMs()
     const { backup: b } = backup()
     let maxGap = 0
     let last = performance.now()
@@ -66,8 +88,9 @@ describe('sqlite snapshot resource behaviour', { timeout: 30_000 }, () => {
       clearInterval(writer)
     }
     expect(writes).toBeGreaterThan(0)
-    // 快照在 worker 里：主线程最大停顿远小于一次 VACUUM 的耗时（宽松阈值，避免 CI 抖动误报）
-    expect(maxGap).toBeLessThan(250)
+    // 快照在 worker 里：主线程最大停顿明显小于同样工作在主线程上同步执行的耗时
+    process.stderr.write(`snapshot blocking baseline ${blockingMs.toFixed(0)}ms, max event-loop gap ${maxGap.toFixed(0)}ms\n`)
+    expect(maxGap).toBeLessThan(blockingMs / 2)
   })
 
   it('concurrent runs share one snapshot', async () => {
