@@ -7,8 +7,8 @@ import { nextRunAt } from './scheduler.js'
 describe('resolvePeerIp', () => {
   it('uses the socket address unless proxies are trusted', () => {
     expect(resolvePeerIp('::ffff:10.0.0.2', '1.2.3.4', 0)).toBe('10.0.0.2')
-    expect(resolvePeerIp('10.0.0.2', '6.6.6.6, 1.2.3.4', 1)).toBe('1.2.3.4')
-    expect(resolvePeerIp('10.0.0.2', '6.6.6.6, 1.2.3.4, 10.0.0.9', 2)).toBe('1.2.3.4')
+    expect(resolvePeerIp('10.0.0.2', '198.51.100.6, 1.2.3.4', 1)).toBe('1.2.3.4')
+    expect(resolvePeerIp('10.0.0.2', '198.51.100.6, 1.2.3.4, 10.0.0.9', 2)).toBe('1.2.3.4')
   })
 
   it('falls back to the socket when the chain is short or invalid', () => {

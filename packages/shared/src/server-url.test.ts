@@ -26,7 +26,7 @@ describe('checkServerUrl', () => {
     ['https://mb.example.com/?x=1', 'query'],
     ['https://mb.example.com/#a', 'query'],
     ['http://mb.example.com', 'insecure_public'],
-    ['http://172.32.0.1', 'insecure_public'],
+    ['http://172.32.0.1', 'insecure_public'], // 172.16/12 之外的边界 identifier-scan:allow
     ['http://8.8.8.8', 'insecure_public'],
   ])('rejects %j', (input, reason) => {
     expect(checkServerUrl(input)).toEqual({ ok: false, reason })
