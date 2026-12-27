@@ -48,7 +48,8 @@ describe('migration 0027 storage_targets', () => {
     db.close()
   })
 
-  it('converts the same data on PostgreSQL', async () => {
+  // 启动 PGlite（WASM）并跑完全部迁移，慢的 CI runner 上会超过默认 5s
+  it('converts the same data on PostgreSQL', { timeout: 30_000 }, async () => {
     const pg = await PGlite.create({ parsers: PG_RESULT_PARSERS as Record<number, (v: string) => unknown> })
     try {
       const executor = pgliteExecutor(pg)
