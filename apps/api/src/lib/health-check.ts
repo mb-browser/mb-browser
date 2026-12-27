@@ -7,7 +7,7 @@ import { readLicenseEnv } from './package-license-crypto.js'
 import { INITIAL_ADMIN_PASSWORD_MIN_LENGTH, initialAdminPasswordState } from './seed.js'
 import type { ObjectStore } from '../ports/object-store.js'
 
-const API_VERSION = '0.2.2'
+const API_VERSION = '0.3.0'
 const HEALTH_PROBE_KEY = '__mb_browser_health_probe__'
 /** Setup 新鲜度阈值；不纳入公开 /health，避免本地未备时 503。 */
 const DB_BACKUP_FRESH_MS = 48 * 60 * 60 * 1000

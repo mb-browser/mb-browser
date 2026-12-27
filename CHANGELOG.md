@@ -2,6 +2,25 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-28
+
+### Added
+
+- Self-hosted server (ADR-025): a Node server running the same API on SQLite or PostgreSQL. It stores objects in a local directory and serves Admin at `/admin/`. Ships with a Dockerfile, `deploy/compose.yaml` and a `pnpm build:selfhost` bundle. Self-hosting is now the primary deployment; Cloudflare Workers remains supported.
+- Desktop can connect to any server address. The address is checked to be an MB Browser server before it is saved.
+- Desktop settings show local runtime status (proxy core and CloakBrowser binaries). The browser configuration panel can test a proxy profile.
+- Built-in daily SQLite snapshot backup with a restore command for the self-hosted server.
+
+### Changed
+
+- Storage configuration moves from "Cloudflare accounts" to storage targets with an upload mode: `direct` (presigned URLs to any S3-compatible bucket) or `proxy` (through the server). Migration `0027` converts existing rows.
+- On Cloudflare, Admin is served by the Worker at `/admin/`. Cloudflare Pages, Pages Functions and `PROXY_SHARED_SECRET` are removed, and `ADMIN_ORIGIN` must be the Worker's own origin.
+- Proxy core start failures and geo lookup failures now include the specific reason, using the kept proxy core log.
+
+### Compatibility
+
+- This Desktop also works with servers still running 0.2.x. Desktop 0.2.x clients can lose sync against a 0.3.0 server when the storage target uses the `proxy` upload mode, so upgrade Desktop before upgrading the server.
+
 ## [0.2.2] - 2026-12-26
 
 ### Added
