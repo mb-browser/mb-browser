@@ -115,6 +115,7 @@ import {
   type ClientLogUploadResponse,
   type UserPreferences,
 } from '@mb-browser/shared'
+import { normalizeClientConfig, normalizeUploadMode } from './legacy-compat.js'
 
 /** 单次请求的重试声明；缺省时 GET/HEAD 重试、其余不重试。 */
 interface RequestRetryOptions {
@@ -537,7 +538,7 @@ export class ApiClient {
   }
 
   getClientConfig(): Promise<ClientConfig> {
-    return this.request(API_ROUTES.client.config)
+    return this.request<ClientConfig>(API_ROUTES.client.config).then(normalizeClientConfig)
   }
 
   reportCrash(report: DesktopCrashReport): Promise<{ ok: boolean, deduped?: boolean }> {
@@ -812,11 +813,11 @@ export class ApiClient {
     instanceId?: string,
     options?: { signal?: AbortSignal },
   ): Promise<StorageCredentialsResponse> {
-    return this.request(API_ROUTES.browserData.uploadCredentials(browserId), {
+    return this.request<StorageCredentialsResponse>(API_ROUTES.browserData.uploadCredentials(browserId), {
       method: 'POST',
       headers: this.headers('application/json', instanceId),
       body: JSON.stringify({ objects }),
-    }, { retry: true, signal: options?.signal })
+    }, { retry: true, signal: options?.signal }).then(normalizeUploadMode)
   }
 
   requestDownloadCredentials(
@@ -824,11 +825,11 @@ export class ApiClient {
     objects: BrowserDataObjectName[],
     instanceId?: string,
   ): Promise<StorageCredentialsResponse> {
-    return this.request(API_ROUTES.browserData.downloadCredentials(browserId), {
+    return this.request<StorageCredentialsResponse>(API_ROUTES.browserData.downloadCredentials(browserId), {
       method: 'POST',
       headers: this.headers('application/json', instanceId),
       body: JSON.stringify({ objects }),
-    }, IDEMPOTENT)
+    }, IDEMPOTENT).then(normalizeUploadMode)
   }
 
   syncComplete(
@@ -931,11 +932,11 @@ export class ApiClient {
     originalSha256: string,
     sizeBytes: number,
   ): Promise<ExtensionUploadCredentialsResponse> {
-    return this.request(API_ROUTES.browsers.extensionUploadCredentials(browserId), {
+    return this.request<ExtensionUploadCredentialsResponse>(API_ROUTES.browsers.extensionUploadCredentials(browserId), {
       method: 'POST',
       headers: this.headers('application/json'),
       body: JSON.stringify({ originalSha256, sizeBytes }),
-    })
+    }).then(normalizeUploadMode)
   }
 
   /** proxy 模式的 staging 字节上传（direct 模式不走这里）。 */
@@ -972,11 +973,11 @@ export class ApiClient {
     browserId: string,
     sha256s: string[],
   ): Promise<ExtensionDownloadCredentialsResponse> {
-    return this.request(API_ROUTES.browsers.extensionDownloadCredentials(browserId), {
+    return this.request<ExtensionDownloadCredentialsResponse>(API_ROUTES.browsers.extensionDownloadCredentials(browserId), {
       method: 'POST',
       headers: this.headers('application/json'),
       body: JSON.stringify({ sha256s }),
-    }, IDEMPOTENT)
+    }, IDEMPOTENT).then(normalizeUploadMode)
   }
 
   async downloadExtensionContent(browserId: string, sha256: string): Promise<ArrayBuffer | null> {

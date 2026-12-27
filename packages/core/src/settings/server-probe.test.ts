@@ -28,6 +28,14 @@ describe('probeServer', () => {
     expect(result.status).toBe('unhealthy')
   })
 
+  // 临时兼容（api/legacy-compat.ts）：旧服务端的 /health 没有 product
+  it('accepts a pre-ADR-025 server whose /health has no product id', async () => {
+    const result = await probeServer('https://mb.example.com', {
+      fetchImpl: fakeFetch(() => health({ status: 'healthy', version: '0.2.2', checks: { d1: true } })),
+    })
+    expect(result.version).toBe('0.2.2')
+  })
+
   it.each([
     ['other JSON', () => health({ status: 'ok' })],
     ['HTML', () => new Response('<html></html>', { status: 200 })],

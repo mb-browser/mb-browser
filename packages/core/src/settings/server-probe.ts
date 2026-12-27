@@ -1,4 +1,5 @@
 import { checkServerUrl, describeErrorChain, SERVER_PRODUCT_ID, type ServerUrlRejectReason } from '@mb-browser/shared'
+import { isLegacyHealthResponse } from '../api/legacy-compat.js'
 
 /**
  * ADR-025 §7：切换自建服务器前确认地址可达、且对端确实是本产品的服务端。
@@ -56,7 +57,7 @@ export async function probeServer(
     body = null
   }
   const health = body as { product?: unknown, version?: unknown, status?: unknown } | null
-  if (!health || health.product !== SERVER_PRODUCT_ID)
+  if (!health || (health.product !== SERVER_PRODUCT_ID && !isLegacyHealthResponse(body)))
     throw new ServerProbeError(`${checked.url} is not an MB Browser server (HTTP ${res.status})`, 'not_mb_browser')
   const status = health.status === 'healthy' || health.status === 'degraded' || health.status === 'unhealthy' ? health.status : 'unhealthy'
   return {
