@@ -159,7 +159,11 @@ export class InvalidAuditCursorError extends Error {
  * （列默认值）与 ISO 两种写法，直接按字符串比会把同一天内的前者全排在后者之后；统一成 ISO 毫秒。
  * access 审计与 sync_log 一直显式写 ISO，直接用列本身，能走 created_at 索引。
  */
-const NORMALIZED_TS = `COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', created_at), created_at)`
+// created_at 有两种历史格式：'YYYY-MM-DD HH:MM:SS'（DEFAULT datetime('now')）与 ISO（应用写入，含或不含毫秒）。
+// 统一成 'YYYY-MM-DDTHH:MM:SS.sssZ' 再排序；只用两种方言都有的字符串函数
+const NORMALIZED_TS = `(SUBSTR(REPLACE(created_at, ' ', 'T'), 1, 19)
+  || CASE WHEN SUBSTR(created_at, 20, 1) = '.' THEN SUBSTR(created_at, 20, 4) ELSE '.000' END
+  || 'Z')`
 
 const AUDIT_TABLES: Record<AdminAuditSource, { table: string, ts: string }> = {
   access: { table: 'browser_access_audit', ts: 'created_at' },

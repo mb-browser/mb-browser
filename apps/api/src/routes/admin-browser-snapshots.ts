@@ -43,7 +43,7 @@ adminBrowserSnapshotsRouter.post('/:id/snapshots', async (c) => {
 
   try {
     const snapshot = await withBrowserQuiesced(c.env.DB, browserId, 'snapshot', () => createManualSnapshotFromBundle(
-      c.env.BROWSERS_BUCKET,
+      c.env.STORAGE,
       c.env.DB,
       browserId,
       c.env,
@@ -67,7 +67,7 @@ adminBrowserSnapshotsRouter.post('/:id/snapshots/:snapshotId/restore', async (c)
 
   try {
     await withBrowserQuiesced(c.env.DB, browserId, 'restore', () => restoreBrowserSnapshotToCloud(
-      c.env.BROWSERS_BUCKET,
+      c.env.STORAGE,
       c.env.DB,
       browserId,
       snapshotId,
@@ -93,7 +93,7 @@ adminBrowserSnapshotsRouter.delete('/:id/snapshots/:snapshotId', async (c) => {
   try {
     await assertNoActiveBrowserInstances(c.env.DB, browserId)
     const deleted = await deleteBrowserSnapshot(
-      c.env.BROWSERS_BUCKET,
+      c.env.STORAGE,
       c.env.DB,
       browserId,
       snapshotId,
@@ -120,7 +120,7 @@ adminBrowserSnapshotsRouter.get('/:id/snapshots/:snapshotId/bundle', async (c) =
   if (!row)
     return c.json({ error: 'Snapshot not found' }, 404)
 
-  const obj = await c.env.BROWSERS_BUCKET.get(row.r2_key)
+  const obj = await c.env.STORAGE.get(row.r2_key)
   if (!obj)
     return c.json({ error: 'Snapshot bundle missing in storage' }, 404)
 

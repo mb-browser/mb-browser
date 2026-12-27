@@ -28,7 +28,7 @@ async function setup() {
   await h.bucket.put(bundleKey(B), 'client-tar', { customMetadata: { syncVersion: OLD_HEAD.version } })
   await h.bucket.put(syncHeadKey(B), JSON.stringify(OLD_HEAD))
   h.d1.raw.prepare(
-    `INSERT INTO browser_snapshots (id, browser_id, r2_key, size_bytes, source_instance_id, created_at) VALUES ('s1', ?, ?, 12, 'x', datetime('now'))`,
+    `INSERT INTO browser_snapshots (id, browser_id, r2_key, size_bytes, source_instance_id, created_at) VALUES ('s1', ?, ?, 12, 'x', '2026-01-01 00:00:00')`,
   ).run(B, SNAPSHOT_KEY)
   const admin = (path: string, method = 'POST', body?: unknown) =>
     h.request(`/api/admin/browsers/${B}${path}`, { method, user: 'admin1', body: body === undefined ? undefined : JSON.stringify(body) })

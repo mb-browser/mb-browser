@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { LOG_EVENTS, type PackageActivateInput } from '@mb-browser/shared'
 import { apiError, parseJsonObject } from '../lib/http.js'
 import { activatePackageLicense, PackageLicenseError } from '../lib/package-license.js'
-import { clientIpFromHeaders, consumeD1Bucket } from '../lib/rate-limit.js'
+import { consumeD1Bucket, requestClientIp } from '../lib/rate-limit.js'
 import { requestLog } from '../lib/request-log.js'
 
 type AppEnv = {
@@ -19,7 +19,7 @@ const ACTIVATE_MAX_PER_IP = 60
 export const packageLicensesRouter = new Hono<AppEnv>()
 
 packageLicensesRouter.post('/activate', async (c) => {
-  const ip = clientIpFromHeaders({ get: name => c.req.header(name) })
+  const ip = requestClientIp(c)
   const decision = await consumeD1Bucket(
     c.env.DB,
     `package-license-activate:${ip}`,
@@ -42,7 +42,7 @@ packageLicensesRouter.post('/activate', async (c) => {
       db: c.env.DB,
       env: c.env,
       body,
-      ip: c.req.header('CF-Connecting-IP') ?? c.req.header('x-forwarded-for') ?? null,
+      ip: ip === 'local' ? null : ip,
       userAgent: c.req.header('User-Agent') ?? null,
     })
     log.info(LOG_EVENTS.packageLicenseActivate, 'package license activated', {

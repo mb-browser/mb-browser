@@ -12,15 +12,16 @@
 ```text
 mb-browser/
 ├── apps/
-│   ├── api/          # Cloudflare Worker：Hono 路由、中间件、D1 迁移、R2 直连预签名
+│   ├── api/          # API 应用（Hono 路由、中间件、迁移、预签名）+ Cloudflare 入口 worker.ts
+│   ├── server/       # 自建 Node 入口（首选）：SQLite / PostgreSQL 适配、本地目录 ObjectStore 适配器、计划任务、优雅退出
 │   ├── desktop/      # Electron：main / preload / renderer
 │   ├── standalone/   # 导出包 Windows 薄壳（ADR-022；main + tray + 启动状态窗）
-│   └── admin/        # pure-admin-thin + mbbrowser 业务模块 + Pages Functions 代理
+│   └── admin/        # pure-admin-thin + mbbrowser 业务模块（由 API 服务端同源托管在 /admin/）
 ├── packages/
 │   ├── core/         # 领域逻辑唯一实现：ApiClient、同步、生命周期、设置
 │   ├── shared/       # 类型、API_ROUTES、locale、logger 等纯契约
 │   ├── cli/          # mb-browser 终端入口
-│   └── wrangler-kit/ # CF 引导、deploy-admin / deploy-check、put-secrets
+│   └── wrangler-kit/ # CF 引导、deploy-check、put-secrets
 ├── docs/             # 现行说明：product / api / security / deployment / adr / runbooks
 ├── scripts/          # 开发辅助：dev-desktop-with-api、R2 直连验证、Linux 依赖
 └── .github/workflows # CI：typecheck、test、build（workflow 当前已停用，见 §6）
@@ -29,11 +30,12 @@ mb-browser/
 | 想改什么 | 去哪里 |
 |----------|--------|
 | API、同步、锁、生命周期、设置读写 | `packages/core/src` |
-| Worker 路由 / D1 / R2 / 定时任务 | `apps/api/src`（入口 `index.ts`） |
+| API 路由 / 数据库 / 对象存储 / 定时任务 | `apps/api/src`（应用 `app.ts`；Cloudflare 入口 `worker.ts`） |
+| 自建 Node 服务端（SQLite 或 PostgreSQL + 本地存储，首选部署形态） | `apps/server/src`（入口 `main.ts`，ADR-025） |
 | 桌面 UI、IPC、Electron 适配 | `apps/desktop/src/{main,preload,renderer}` |
 | Admin 页面与表单 | `apps/admin/src/views/mbbrowser`、`src/api` |
 | 跨端类型 / 路由常量 | `packages/shared/src` |
-| DB schema | `apps/api/migrations/0001_schema.sql` + 增量 `0002+` |
+| DB schema | `apps/api/migrations/0001_schema.sql` + 增量 `0002+`；PostgreSQL 成对目录 `apps/api/migrations-pg/`（同名文件，`schema-parity.test.ts` 校验） |
 
 ## 2. High-Level System Diagram
 
@@ -60,7 +62,8 @@ core  →  cli  →  shells (desktop / admin)
 | **core** | `@mb-browser/core` | API 客户端、同步、设置、Browser 生命周期（锁、心跳、R2 同步代理） |
 | **cli** | `@mb-browser/cli` | 终端入口：login / logout、settings、browsers（含 config / metadata / batch / export-package 子命令）、browser-tags、api test |
 | **shell** | `apps/desktop`、`apps/admin` | 仅 UI + IPC；**不重复** browser / API / sync 逻辑 |
-| **api** | `apps/api` | Hono Worker（D1 + R2）；云服务，不是「壳」 |
+| **api** | `apps/api` | Hono 应用（数据库 + 对象存储端口）；云服务，不是「壳」 |
+| **server** | `apps/server` | 自建运行入口：把 `app.ts` 装配到 SQLite（默认）或 PostgreSQL（`MB_DATABASE_URL`）+ 本地目录；只做适配，不写业务规则 |
 
 依赖方向：
 
@@ -84,7 +87,7 @@ main
   ├─ browser-manager        # 运行中实例聚合、托盘刷新
   ├─ cloak-browser-launcher # BrowserLauncher 适配器
   ├─ ipc/handlers + auth    # renderer ⇄ core 的唯一通道；全部经 ipc/secure-handle 校验 sender frame
-  ├─ settings-store         # ~/.mb-browser/settings.json（core 文件存储；原子写 0600、损坏保留现场、machine-id 独立文件）；apiBaseUrl 只用构建期地址，不读也不写文件里的值
+  ├─ settings-store         # ~/.mb-browser/settings.json（core 文件存储；原子写 0600、损坏保留现场、machine-id 独立文件）；apiBaseUrl = 用户经「服务器地址」选择的自建服务器（`serverUrl`）或构建期地址，不读也不写文件里 CLI 的值；令牌绑定签发它的服务器（`sessionApiBaseUrl`），地址不一致时不发送（core `createDesktopSettingsStore`，ADR-025）
   ├─ app-menu / tray / window-manager / app-shutdown
   └─ runtime-holder         # 共享 MbRuntimeHolder（JWT refresh + API）
 
@@ -92,9 +95,10 @@ preload/index.ts            # contextBridge → window.mbBrowser（窄 API；san
 renderer                    # HomeView / LoginView、stores、locales（zh / en）
 ```
 
-- 启动/停止走 `BrowserController`：同步锁 → 冲突检测 → 拉取 → 准备目录（跨 OS 登录态）→ 磁盘预检（查的是拉取后的目录；硬崩溃留下的 `exit_type` 先修正再查）→ **扩展物化**（下载 zip → sha 校验 → 解包到 `<browsersRoot>/.mb-extensions/<sha256>/`，注入 `--load-extension`，ADR-020）→ 解析代理 / geo → CloakBrowser 启动；Stop 触发上传。`launchBrowser` 解析启动配置失败即中止（`launch_config_failed`），不退回无代理配置。`browserId` 在拼本地路径前校验为单个安全路径段。启动链错误（代理内核、geo、二进制校验、Session 预检）带 `LAUNCH_ERROR_CODES`（shared）里的稳定 code 经 IPC 透传，renderer 逐码给出文案；未知错误在通用提示后附截断并去掉凭据的原始信息。
+- 启动/停止走 `BrowserController`：同步锁 → 冲突检测 → 拉取 → 准备目录（跨 OS 登录态）→ 磁盘预检（查的是拉取后的目录；硬崩溃留下的 `exit_type` 先修正再查）→ **扩展物化**（下载 zip → sha 校验 → 解包到 `<browsersRoot>/.mb-extensions/<sha256>/`，注入 `--load-extension`，ADR-020）→ 解析代理 / geo → CloakBrowser 启动；Stop 触发上传。`launchBrowser` 解析启动配置失败即中止（`launch_config_failed`），不退回无代理配置。`browserId` 在拼本地路径前校验为单个安全路径段。启动链错误（代理内核、geo、二进制校验、Session 预检）带 `LAUNCH_ERROR_CODES`（shared）里的稳定 code 经 IPC 透传，renderer 逐码给出文案（内核启动失败与 geo 失败另附技术详情，内核日志尾部由 `startProxyCore` 的内存环形缓冲提供）；未知错误在通用提示后附截断并去掉凭据的原始信息。
 - 同步锁：启动 acquire（TTL 600s，服务端限幅 30–3600s）；`SyncLockKeeper`（`packages/core/src/sync/lock-keeper.ts`）从 acquire 起每 30s `renewOnly` 续期，覆盖拉取、运行与 Stop 上传，上传结束后由它释放（独立于心跳）；强制上传 / 「保留云端」同样用它。`lock_lost` 时 abort 上传（不 push）、停止周期上传并标记实例。
 - 启停防重入：同一 Browser 的 start / forceUpload / 冲突处置 / 分叉在 controller 内串行；Stop 幂等（重复 Stop 与 `syncAgent.stop()` 返回同一个进行中的 Promise，应用退出时 `stopAllInstances` 因此真正等上传结束）；「跳过同步」放弃实例期间到达的任何 Stop 都返回同一个放弃流程，不再重新上传；启动中 Stop 取消启动并回滚（关浏览器、清定时器、释放锁，不上传，`start_cancelled`）；等待实例移除超时只报错不删实例。锁与实例行绑定 JWT 用户，acquire / renew / release 是带条件的单条 SQL；push / 对象 / bundle 写入要求持锁，head 用 R2 条件写推进。
+- 诊断（ADR-021 修订）：设置面板「本机运行环境」经 `runtime:status` 复用启动链的内核文件校验（desktop main `inspectProxyCoreBinary` / `inspectCloakBrowserBinary`）；配置面板「测试代理档案」经 `browsers:proxy-test` → core `testBrowserProxyProfile`，临时内核目录 `<browsersRoot>/.mb-proxy-core/test-<uuid>/`，分阶段（内核文件 / 内核启动 / 连接节点 / 出口查询）返回结果。
 - 同步排除：manifest、全量 bundle 打包 / 解包共用 `shouldExcludeBrowserSyncPath`；代理内核运行目录在 `<browsersRoot>/.mb-proxy-core/<instanceId>/`，不在 browserDir 内（配置含凭据，不得进同步）。
 - 拉取失败（读 head、下载 bundle / 对象、对账）一律中止启动（`sync_pull_failed`），不以空白或陈旧 profile 继续。同样中止的还有：`storage-state.json` 下载失败（404 除外；跨 OS 时先下载成功再隔离 Cookie）、遗留 bundle 解包失败、本地影子读不了、bundle 为准的 head 与 bundle 的 `syncVersion` 标记不一致。
 - 接管握手：B 请求 → 服务端记录 → A 轮询弹窗/系统通知 → A 同意后自行关闭上传 → B 自动拉起；A 离线时 B/Admin 可 force。
@@ -124,7 +128,7 @@ pure-admin-thin + Vue 3 + Element Plus + Pinia + vue-i18n。`src/views/mbbrowser
 | 路由 | 用途 |
 |------|------|
 | `/mbbrowser/setup` | 系统就绪检查（默认落地页） |
-| `/mbbrowser/cloudflare` | 平台级 R2 凭证 |
+| `/mbbrowser/storage` | 对象存储目标（存储目标 / 上传方式） |
 | `/mbbrowser/users` | 用户管理：创建、角色 / 状态、重置密码、删除 |
 | `/mbbrowser/proxy-profiles` | 代理档案（ADR-021）：endpoint / core 节点配置 |
 | `/mbbrowser/browser-groups` / `browser-tags` / `geo-templates` | 词表与模板 CRUD |
@@ -134,11 +138,36 @@ pure-admin-thin + Vue 3 + Element Plus + Pinia + vue-i18n。`src/views/mbbrowser
 | `/mbbrowser/package-licenses` | 导出许可：列表、激活/启动记录、吊销、重置机器（ADR-022） |
 | `/mbbrowser/instances` / `metrics` / `logs` | 监控、指标、Worker 热日志 |
 
-`apps/admin/functions/*` 是 Cloudflare Pages Functions，把同源 `/api/*`、`/login`、`/refresh-token` 代理到 Worker；Admin 不嵌入 `BrowserController`。
+Admin 与 API 同源：`pnpm build:admin`（`scripts/build-admin.mjs`）以 base `/admin/`、空 `VITE_API_BASE_URL`、hash 路由构建到 `apps/admin/dist-mounted/admin/`，自建服务端与 Worker 静态资源都挂在 `/admin/`（`/admin` 重定向到 `/admin/`）；安全响应头唯一来源 `packages/shared/src/admin-headers.ts`（`ADMIN_SECURITY_HEADERS`）。Admin 不嵌入 `BrowserController`。
 
-### Worker（`apps/api`）
+### API 应用（`apps/api`）与运行入口
 
-Hono 应用，入口 `src/index.ts`；中间件顺序固定：
+Hono 应用本体在 `src/app.ts`，不引用任何运行时。由两个入口装配（ADR-025）：
+
+- `apps/server`（自建，首选）：
+  - 数据库：默认 `node:sqlite` 适配 D1 形状；设 `MB_DATABASE_URL` 时用 node-postgres 连接池 + `src/adapters/pg-d1.ts`（同为 D1 形状）。启动时自动迁移（`migrations/` 或 `migrations-pg/`）。
+  - 本地目录实现 `ObjectStore` 端口。
+  - 进程内实现 `waitUntil` 与计划任务。
+  - 对端 IP 取 socket 地址，`MB_TRUST_PROXY=n` 时取 `X-Forwarded-For` 倒数第 n 项。
+  - 同源托管 Admin 静态页（`/admin/`，`src/admin-static.ts`）；`pnpm build:selfhost` 产出可整体拷贝的 `dist/`，`Dockerfile` 与 `deploy/compose.yaml` 基于它。
+- `src/worker.ts`（Cloudflare，次选 / 官方试用）：D1 / R2 绑定，cron 触发，对端 IP 取 `CF-Connecting-IP`。
+
+两个入口都把对端 IP 注入为 `env.CLIENT_IP`，业务代码只经 `resolveClientIp` 读取，不读平台专属头。
+
+**对象存储端口**（ADR-025 修订）：业务代码只经 `env.STORAGE: ObjectStore`（`src/ports/object-store.ts`）读写对象，lib / 路由里没有任何 R2 类型。
+- 内置适配器：`src/adapters/r2-object-store.ts`（Worker）、`apps/server/src/fs-object-store.ts`（本地目录）。
+- 测试用 `src/test/mock-object-store.ts`（内存）。
+- 三者语义由同一套契约测试 `src/ports/object-store.contract.ts` 保证。新存储实现端口并通过契约即可接入。
+
+**数据库备份端口**：`env.DB_BACKUP: DatabaseBackup`（`src/ports/database-backup.ts`），调用方只经 `lib/database-backup.ts`。
+- 默认（Worker）：白名单表逐页导出 JSON → `backups/d1/`。
+- 自建 SQLite：`apps/server/src/sqlite-backup.ts`，`VACUUM INTO` 整库快照 → `backups/sqlite/`；恢复用 `main.js restore`。
+- 自建 PostgreSQL：备份交给 `pg_dump` / 托管快照，注入的实现明确返回「外部管理」（`apps/server/src/runtime.ts` 的 `externalPgBackup`）。
+- 两种实现共用 `D1_BACKUP_EXCLUDED`（会话、令牌等不进备份）和 30 天保留期。
+
+**SQL 方言**（ADR-025 §3）：业务 SQL 只写 SQLite 与 PostgreSQL 都接受的写法（时间由应用绑定、`ON CONFLICT`、`CASE` 代替标量 MIN/MAX、不用 rowid）；PostgreSQL 适配负责 `?` → `$N`、参数类型标注、混写别名加引号、结果类型与约束报文对齐 D1。API 测试在 SQLite 与 PGlite 上各跑一遍（`test` / `test:pg`）。
+
+中间件顺序固定：
 
 ```text
 cors（expose X-Request-Id）
@@ -206,7 +235,7 @@ cors（expose X-Request-Id）
 
 ### wrangler-kit（`packages/wrangler-kit`）
 
-`bootstrap`（创建 D1/R2）、`deploy-admin`、`deploy-check`、`put-secrets`、`put-license-secrets`。上传脚本先 `wrangler secret list`，已存在的 secret 默认跳过，`--rotate <NAME>` 才覆盖；决策逻辑在纯函数 `secret-plan.ts`，有 vitest 单测，纳入根 `pnpm test`。
+`bootstrap`（创建 D1/R2）、`deploy-check`、`put-secrets`、`put-license-secrets`。上传脚本先 `wrangler secret list`，已存在的 secret 默认跳过，`--rotate <NAME>` 才覆盖；决策逻辑在纯函数 `secret-plan.ts`，有 vitest 单测，纳入根 `pnpm test`。
 
 ## 4. Data Stores
 
@@ -215,7 +244,7 @@ cors（expose X-Request-Id）
 | 域 | 表 |
 |----|----|
 | 账号与会话 | `users`（`status`：`active \| pending \| disabled`；`trial_expires_at` 非空即试用账号，ADR-023）、`user_identities`（第三方身份 → 账号，`UNIQUE(provider, provider_user_id)`，ADR-023）、`refresh_tokens`、`sessions`、`user_preferences` |
-| 平台配置 | `app_settings`、`cloudflare_accounts`、`geo_lookup_templates`、`proxy_profiles`（ADR-021；配置加密落库，`browsers.proxy_profile_id` 引用） |
+| 平台配置 | `app_settings`、`storage_targets`（客户端访问对象存储的方式：`direct` 预签名直传 / `proxy` 经服务端中转，ADR-025）、`geo_lookup_templates`、`proxy_profiles`（ADR-021；配置加密落库，`browsers.proxy_profile_id` 引用） |
 | Browser | `browsers`、`browser_groups`、`browser_tag_definitions`、`browser_tag_assignments`、`browser_shares`、`browser_extensions`、`proxy_profiles`、`proxy_profile_grants`（代理档案分配） |
 | 导出许可（ADR-022） | `package_licenses`、`package_license_activations`、`package_license_launches`（`request_nonce` 唯一，activate 按 nonce 幂等；签发时的次数上限 / 到期快照与 `replayed_at` 供重放） |
 | 运行时 | `oauth_flows`（ADR-023：OAuth state 10 分钟 / 一次性登录码 60 秒，只存登录码的 SHA-256；不备份，每日清理过期行）、`instances`（`user_id`）、`sync_locks`（`holder_user_id`、`renewed_at`；Admin 恢复 / 克隆 / 手动快照期间由服务端以 `server:<op>:<uuid>` + `@server` 持有）、`sync_lock_revocations`（管理员强制释放 / 强制接管与删锁同事务写入，续期按实例判定 `lock_revoked`，保留 7 天）、`sync_log`、`takeover_requests`；每日 Cron 清理：心跳 >24h 的 running 置 stopped、停止 >30 天删除、`sync_log` / `takeover_requests` 按 `runtime_retention_days`（默认 180）删除，审计表不删 |
@@ -241,7 +270,8 @@ browsers/{browserId}/
   snapshots/{snapshotId}.tar.gz
 extensions/{sha256}.zip         # ADR-020：规范化后的扩展包（内容寻址，多 Browser 共享一份）
 extensions-staging/{browserId}/{originalSha256}.zip  # 上传暂存，commit 后删除
-backups/d1/{iso}/...
+backups/d1/{iso}/...            # Worker：表级 JSON 日备
+backups/sqlite/{iso}/{mb-browser.sqlite.gz,manifest.json}  # 自建：SQLite 整库快照
 backups/logs/{yyyyMm}...
 client-logs/{yyyyMMdd}/{userId}/{ts}-{rand}.zip   # 用户同意的诊断包，30 天
 ```
@@ -262,7 +292,6 @@ client-logs/{yyyyMMdd}/{userId}/{ts}-{rand}.zip   # 用户同意的诊断包，3
 | 集成 | 用途 | 接入方式 |
 |------|------|----------|
 | Cloudflare Workers / D1 / R2 | 后端、元数据、大文件 | Wrangler 绑定（`DB`、`BROWSERS_BUCKET`） |
-| Cloudflare Pages | Admin 站点与 Functions 代理 | `apps/admin/functions/*` |
 | CloakBrowser | 实际浏览器进程 | Desktop `BrowserLauncher` 启动独立窗口 |
 | R2 S3 API | 客户端直连上传/下载 | 预签名 URL + `aws4fetch` |
 | Geo lookup | 时区 / locale / 代理地理匹配 | `geo_lookup_templates`（默认 ipinfo；客户端多 provider 并发兜底，先返回合法 IANA 时区者胜出；查询结果与 Browser 配置都没有合法时区时中止启动；SOCKS 代理下经 `node:http(s)` + `socks-proxy-agent` 发出） |
@@ -273,13 +302,13 @@ client-logs/{yyyyMMdd}/{userId}/{ts}-{rand}.zip   # 用户同意的诊断包，3
 
 | 项 | 方式 |
 |----|------|
-| Worker | `pnpm deploy:api`（`wrangler deploy`） |
-| Admin | `pnpm deploy:admin "<worker-url>" "<pages-project>"`（Pages + Functions） |
+| Worker | `pnpm deploy:api`（先 `build:admin`，再 `wrangler deploy`） |
+| Admin | 随 Worker 发布：`wrangler.jsonc` 的 `assets.directory` 指向 `apps/admin/dist-mounted`，访问 `https://<worker>/admin/` |
 | D1 迁移 | `pnpm migrate:remote` |
 | 密钥 | `pnpm cf:put-secrets` 或 `wrangler secret put` |
 | 首次创建资源 | `pnpm cf:bootstrap`（D1 / R2；把 D1 `database_id` 写入被忽略的本地 `apps/api/wrangler.jsonc`） |
-| 账户标识 | 不入库：账户 ID 只来自 `CLOUDFLARE_ACCOUNT_ID`；仓库只跟踪 `apps/api/wrangler.jsonc.example`、`apps/admin/wrangler.toml.example`，`pnpm install` 缺失时从 example 复制；`pnpm check:identifiers`（CI）阻止 32 位十六进制账户 ID 与真实 `workers.dev` / `pages.dev` 子域入库，并拦截 64 位十六进制密钥、公网 IPv4 字面量与个人家目录路径 |
-| 定时任务 | Cron `0 3 * * *`：D1 → R2 日备、备份清理、日志补归档（所有未归档的已结束月份）与热 / 冷修剪、30 天诊断包清理、孤儿前缀与 bundle staging 清扫、扩展对象 GC（无引用 final + 24h staging，ADR-020）、运行时表清理、stale 心跳告警；各步经 `runCronSteps` 逐项隔离，失败发 `cron_step_fail`；Cron `*/15 * * * *`：错误率告警 |
+| 账户标识 | 不入库：账户 ID 只来自 `CLOUDFLARE_ACCOUNT_ID`；仓库只跟踪 `apps/api/wrangler.jsonc.example`，`pnpm install` 缺失时从 example 复制；`pnpm check:identifiers`（CI）阻止 32 位十六进制账户 ID 与真实 `workers.dev` / `pages.dev` 子域入库，并拦截 64 位十六进制密钥、公网 IPv4 字面量与个人家目录路径 |
+| 定时任务 | Cron `0 3 * * *`（自建为进程内调度）：数据库日备（`DB_BACKUP` 端口）、备份清理、日志补归档（所有未归档的已结束月份）与热 / 冷修剪、30 天诊断包清理、孤儿前缀与 bundle staging 清扫、扩展对象 GC（无引用 final + 24h staging，ADR-020）、运行时表清理、stale 心跳告警；各步经 `runCronSteps` 逐项隔离，失败发 `cron_step_fail`；Cron `*/15 * * * *`：错误率告警 |
 | 部署前检查 | `pnpm deploy:check`（账户环境变量、本地 `database_id`、本地配置与 example 的漂移、账号访问） |
 | CI | `.github/workflows/ci.yml` — push/PR：typecheck、`check:i18n`、`check:identifiers`、`check:icons`、`check:e2e-selectors`、test、build |
 
@@ -312,7 +341,7 @@ pnpm build                  # 全量构建
 pnpm deploy:check           # 部署前检查
 ```
 
-- 单测：`packages/shared/src/**/*.test.ts`、`packages/core/src/**/*.test.ts`、`apps/api/src/**/*.test.ts`、`packages/wrangler-kit/src/**/*.test.ts`。
+- 单测：`packages/shared/src/**/*.test.ts`、`packages/core/src/**/*.test.ts`、`apps/api/src/**/*.test.ts`、`apps/server/src/**/*.test.ts`、`packages/wrangler-kit/src/**/*.test.ts`。
 - E2E：`apps/desktop/e2e/`（Playwright + CloakBrowser CDP，需本地 API）。
 - 本地开发同样要求登录（Worker 对 `/api/*` 一律校验 Bearer JWT）：用本地种子账号登录，见 [docs/security.md](./docs/security.md)。
 
@@ -338,7 +367,7 @@ pnpm deploy:check           # 部署前检查
 |----|----|
 | 名称 | MB Browser（`mb-browser`） |
 | 形态 | pnpm monorepo：Desktop + Admin + Worker + CLI |
-| 运行时 | Node ≥ 22.23 · pnpm ≥ 9 · Cloudflare 账号（部署时） |
+| 运行时 | Node ≥ 22.23 · pnpm ≥ 9 · Cloudflare 账号（仅 Cloudflare 部署） |
 
 ## 11. Glossary
 
@@ -349,6 +378,6 @@ pnpm deploy:check           # 部署前检查
 | **Bundle** | `bundle.tar.gz` 全量物化包，History 快照的来源 |
 | **Head / Version** | R2 `sync/head.json` 指向的最新版本；版本由 manifest 描述 |
 | **本地影子** | `.mb-sync-state.json`，记录已应用版本、上次全量与文件哈希 |
-| **Direct R2 / worker_proxy** | 客户端直连 R2 预签名（生产）或经 Worker 代理（本地开发） |
+| **存储目标 / 上传方式** | `direct`：客户端用 S3 兼容预签名 URL 直传（大文件不经服务器）；`proxy`：经服务端中转（自建默认） |
 | **History** | 仅 Admin 管理的全量快照（ADR-010） |
 | **ADR** | 仓库决策记录，`docs/adr/` |

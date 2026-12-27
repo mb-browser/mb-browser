@@ -145,12 +145,12 @@ export const API_ROUTES = {
       reject: (id: string) => `/api/admin/users/${encodeURIComponent(id)}/reject` as const,
       trial: (id: string) => `/api/admin/users/${encodeURIComponent(id)}/trial` as const,
     },
-    cloudflareAccounts: {
-      list: '/api/admin/cloudflare-accounts',
-      create: '/api/admin/cloudflare-accounts',
-      get: (id: string) => `/api/admin/cloudflare-accounts/${encodeURIComponent(id)}` as const,
-      update: (id: string) => `/api/admin/cloudflare-accounts/${encodeURIComponent(id)}` as const,
-      delete: (id: string) => `/api/admin/cloudflare-accounts/${encodeURIComponent(id)}` as const,
+    storageTargets: {
+      list: '/api/admin/storage-targets',
+      create: '/api/admin/storage-targets',
+      get: (id: string) => `/api/admin/storage-targets/${encodeURIComponent(id)}` as const,
+      update: (id: string) => `/api/admin/storage-targets/${encodeURIComponent(id)}` as const,
+      delete: (id: string) => `/api/admin/storage-targets/${encodeURIComponent(id)}` as const,
     },
     settings: {
       auth: '/api/admin/settings/auth',
@@ -351,10 +351,12 @@ export type ApiErrorCode =
   | 'proxy_profile_not_found'
   | 'proxy_profile_invalid'
   | 'proxy_profile_not_granted'
-  // Cloudflare 账号
-  | 'cloudflare_account_not_found'
-  | 'cloudflare_account_required'
-  | 'cloudflare_r2_prefix_invalid'
+  // 存储目标
+  | 'storage_target_not_found'
+  | 'storage_target_required'
+  | 'storage_prefix_invalid'
+  | 'storage_endpoint_invalid'
+  | 'storage_direct_incomplete'
   // 系统设置
   | 'token_ttl_required'
   | 'snapshot_max_required'

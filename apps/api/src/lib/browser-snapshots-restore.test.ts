@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { BrowserSyncVersion } from '@mb-browser/shared'
-import { createMockR2Bucket } from '../test/mock-r2-bucket.js'
+import { createMockObjectStore } from '../test/mock-object-store.js'
 import { restoreBrowserSnapshotToCloud } from './browser-snapshots.js'
 import { readSyncHead, syncVersionKey } from './sync-keys.js'
 
 describe('restoreBrowserSnapshotToCloud', () => {
   it('writes a bundle-sourced full version as the new head', async () => {
-    const bucket = createMockR2Bucket()
+    const bucket = createMockObjectStore()
     await bucket.put('browsers/b1/snapshots/s1.tar.gz', 'tar')
     const stmt = {
       bind: () => stmt,

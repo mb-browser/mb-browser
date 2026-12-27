@@ -184,31 +184,28 @@ async function login(audience, attempt = 0) {
   return res.json.data.accessToken
 }
 
-async function ensureDefaultAccount() {
+async function ensureDefaultStorageTarget() {
   const adminToken = await login('admin')
   const headers = { Authorization: `Bearer ${adminToken}` }
-  const current = await fetchJson('/api/admin/cloudflare-accounts', { headers })
-  const accounts = Array.isArray(current.json) ? current.json : []
-  if (accounts.some(a => a.isDefault && a.status === 'active'))
-    return { created: false, useWorkerProxy: accounts.find(a => a.isDefault)?.useWorkerProxy ?? null }
+  const current = await fetchJson('/api/admin/storage-targets', { headers })
+  const targets = Array.isArray(current.json) ? current.json : []
+  if (targets.some(a => a.isDefault && a.status === 'active'))
+    return { created: false, uploadMode: targets.find(a => a.isDefault)?.uploadMode ?? null }
 
-  const res = await fetchJson('/api/admin/cloudflare-accounts', {
+  const res = await fetchJson('/api/admin/storage-targets', {
     method: 'POST',
     headers: { ...headers, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      name: 'staging-drill-local-r2',
-      accountId: 'staging-drill-account',
-      r2Bucket: 'mb-browsers',
-      accessKeyId: 'staging-drill-access-key',
-      secretAccessKey: 'staging-drill-secret-key',
+      name: 'staging-drill-local-proxy',
+      bucket: 'mb-browsers',
       isDefault: true,
-      useWorkerProxy: true,
+      uploadMode: 'proxy',
       status: 'active',
     }),
   })
   if (res.status !== 201)
-    throw new Error(`create cloudflare account failed: ${res.status}`)
-  return { created: true, useWorkerProxy: res.json?.useWorkerProxy ?? null }
+    throw new Error(`create storage target failed: ${res.status}`)
+  return { created: true, uploadMode: res.json?.uploadMode ?? null }
 }
 
 function wranglerD1Query(command, logName) {
@@ -496,18 +493,18 @@ try {
   })
   console.log(`[02] OK   API /health status=${health?.status ?? 'unknown'}`)
 
-  // Admin 平台配置（本地：worker_proxy + 本地 R2 binding）
-  const account = await ensureDefaultAccount()
+  // Admin 存储配置（本地：中转 + 服务端自己的存储）
+  const account = await ensureDefaultStorageTarget()
   writeFileSync(join(evidenceDir, '03-admin-setup.json'), `${JSON.stringify(account, null, 2)}\n`, 'utf8')
   steps.push({
     id: '03',
-    title: 'Admin 平台 R2 配置（本地 worker_proxy）',
+    title: 'Admin 存储目标配置（本地中转）',
     ok: true,
     durationMs: 0,
     log: rel(join(evidenceDir, '03-admin-setup.json')),
-    note: `created=${account.created} useWorkerProxy=${account.useWorkerProxy}`,
+    note: `created=${account.created} uploadMode=${account.uploadMode}`,
   })
-  console.log(`[03] OK   默认 R2 账户 created=${account.created} workerProxy=${account.useWorkerProxy}`)
+  console.log(`[03] OK   默认存储目标 created=${account.created} uploadMode=${account.uploadMode}`)
 
   // -------------------------------------------------------------------------
   // 3. Worker bundle（dry-run，不部署）
@@ -815,8 +812,8 @@ try {
     '回滚结论': rollbackChecks,
     '清理': cleanupReport,
     '限制': [
-      '本地 wrangler dev 不是已部署 Worker：无法执行真实 `wrangler rollback` / Pages 版本回退。',
-      'Admin 以 VITE_API_BASE_URL 直连本地 Worker 构建；生产 Pages Functions 同源代理需在 Cloudflare Pages 上单独冒烟。',
+      '本地 wrangler dev 不是已部署 Worker：无法执行真实 `wrangler rollback`。',
+      'Admin 以 VITE_API_BASE_URL 直连本地 Worker 构建；生产形态（Worker 静态资源同源托管 /admin/）需在部署后单独冒烟。',
       '完整路径 E2E 使用 test-results/ 下本地忽略节点；未验证生产节点 SLA。',
       '未部署、未 push、未使用生产 Cloudflare 凭证。',
     ],

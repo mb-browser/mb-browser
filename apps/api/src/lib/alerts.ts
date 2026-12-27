@@ -5,7 +5,7 @@ export type AlertKind =
   | 'heartbeat_stale'
   | 'sync_fail'
   | 'materialize_fail'
-  | 'd1_backup_fail'
+  | 'db_backup_fail'
   | 'log_archive_fail'
   | 'error_rate'
   /** 每日维护某一步抛错 */

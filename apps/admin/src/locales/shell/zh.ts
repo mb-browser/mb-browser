@@ -25,7 +25,7 @@ export default {
       loading: "加载中..."
     },
     login: {
-      tagline: "基于 Cloudflare 的多浏览器实例持久化控制平台",
+      tagline: "多浏览器实例持久化控制平台，可自建部署",
       signInTitle: "登录控制台",
       username: "账号",
       usernameRequired: "请输入账号",

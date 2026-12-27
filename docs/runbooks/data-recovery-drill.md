@@ -34,9 +34,9 @@
 | 文件 | `manifest.json` + 各表分片（`format: 2`）：按 rowid 每 2000 行一页；单页表为 `{table}.json`，多页表为 `{table}.0001.json`…，以 `manifest.shards[table]` 为准（旧备份无 `shards`，只有 `{table}.json`） |
 | 恢复准入 | **只认 `manifest.ok === true`**；失败时写 `ok:false` 并尽量删除不完整表文件 |
 | 保留 | 30 天，`pruneD1Backups` 按前缀删除 |
-| 状态 | 写 `app_settings.d1_backup_last_at` / `d1_backup_last_ok` |
+| 状态 | 写 `app_settings.db_backup_last_at` / `db_backup_last_ok` |
 | 告警 | 失败时 `notifyAlert`（需 `ALERT_WEBHOOK_URL`） |
-| Setup | `d1_backup` 新鲜度 >48h 或失败为 not ok；不纳入公开 `/health` 的 503 |
+| Setup | `db_backup` 新鲜度 >48h 或失败为 not ok；不纳入公开 `/health` 的 503 |
 
 ### 2.1 备份表白名单
 
@@ -46,7 +46,7 @@
 
 manifest 同时写入 `restoreOrder`（`D1_BACKUP_RESTORE_ORDER`）：
 
-`users` → `browser_groups` → `browser_tag_definitions` → `geo_lookup_templates` → `proxy_profiles` → `app_settings` → `user_preferences` → `browsers` → `browser_tag_assignments` → `browser_extensions` → `browser_shares` → `browser_snapshots` → `browser_access_audit` → `browser_metadata_audit` → `browser_config_audit` → `sync_log` → `admin_messages` → `takeover_requests` → `cloudflare_accounts` → `package_licenses` → `package_license_activations` → `package_license_launches`。
+`users` → `browser_groups` → `browser_tag_definitions` → `geo_lookup_templates` → `proxy_profiles` → `app_settings` → `user_preferences` → `browsers` → `browser_tag_assignments` → `browser_extensions` → `browser_shares` → `browser_snapshots` → `browser_access_audit` → `browser_metadata_audit` → `browser_config_audit` → `sync_log` → `admin_messages` → `takeover_requests` → `storage_targets` → `package_licenses` → `package_license_activations` → `package_license_launches`。
 
 关键约束：`proxy_profiles` 必须先于 `browsers`（`browsers.proxy_profile_id`）；`users` 必须先于 `browsers`、`browser_extensions`、`proxy_profiles`、`browser_shares`。
 
@@ -68,9 +68,9 @@ manifest 同时写入 `restoreOrder`（`D1_BACKUP_RESTORE_ORDER`）：
 
 ### 2.3 其他备份语义细节
 
-- `app_settings` 的 `d1_backup_last_at/last_ok` 在导出**之后**写入，因此备份内的 `app_settings` 行数不包含本次状态键。属预期，不是丢失。
+- `app_settings` 的 `db_backup_last_at/last_ok` 在导出**之后**写入，因此备份内的 `app_settings` 行数不包含本次状态键。属预期，不是丢失。
 - `pruneD1Backups` 只删除能解析为 `backups/d1/{ISO}/` 的合法前缀；`backups/d1/manual-*` 或非法日期目录不会被删除（已加单测）。手工备份仍建议使用 `backups/manual/` 等独立前缀，避免与自动保留策略混淆。
-- 备份 JSON 含 `users.password_hash` 与 `cloudflare_accounts` 的 `enc:v1:` 密文；桶必须私有，访问权限按敏感数据管理。
+- 备份 JSON 含 `users.password_hash` 与 `storage_targets` 的 `enc:v1:` 密文；桶必须私有，访问权限按敏感数据管理。
 - 恢复时 `created_by_user_id` 等可空引用若指向已不存在的用户，恢复辅助脚本会置 NULL 并记录 `nulledReferences`；不可空引用（如 `browser_shares.user_id`）仍会通过外键检查暴露，需先补齐用户或删除对应行。
 
 ---
@@ -101,7 +101,7 @@ manifest 同时写入 `restoreOrder`（`D1_BACKUP_RESTORE_ORDER`）：
 
 ### 3.3 备份与密钥时代
 
-在密钥 A 下生成的备份，其 `cloudflare_accounts` 等密文用 key A 可解密，用轮换后的 key B 解密失败（`OperationError`）。因此：**旧备份的密文属于旧密钥时代**。轮换后若要用旧备份恢复，必须保留旧 key，或在恢复后按“重存 R2 凭证/代理密码”流程重新录入。R2 对象本身不受 `CONFIG_ENCRYPTION_KEY` 加密。
+在密钥 A 下生成的备份，其 `storage_targets` 等密文用 key A 可解密，用轮换后的 key B 解密失败（`OperationError`）。因此：**旧备份的密文属于旧密钥时代**。轮换后若要用旧备份恢复，必须保留旧 key，或在恢复后按“重存 R2 凭证/代理密码”流程重新录入。R2 对象本身不受 `CONFIG_ENCRYPTION_KEY` 加密。
 
 ---
 
@@ -119,7 +119,7 @@ manifest 同时写入 `restoreOrder`（`D1_BACKUP_RESTORE_ORDER`）：
 | 换 key B 后 `launch-secrets`（legacy 代理密码） | 500 |
 | 用 key A 解密旧密文 | 成功 |
 | 用 key B 解密旧密文 | 失败（`OperationError`） |
-| key B 下重新 `PUT /api/admin/cloudflare-accounts/:id` | 200；`upload-credentials` 恢复 200 |
+| key B 下重新 `PUT /api/admin/storage-targets/:id` | 200；`upload-credentials` 恢复 200 |
 | key B 下重新 `PUT /api/browsers/:id/browser-config` 写 legacy 密码 | 200；`launch-secrets` 恢复 200 |
 | key B 下 `PUT /api/proxy-profiles/:id` | **500**：更新逻辑会先解密旧 config |
 | 删除旧 proxy profile → 新建 → 重新绑定 Browser | 200；`GET /proxy-profile` 可读 |
@@ -131,10 +131,10 @@ manifest 同时写入 `restoreOrder`（`D1_BACKUP_RESTORE_ORDER`）：
 2. 在 Cloudflare 侧新建 R2 API Token（最小权限），不要复用可能泄露的旧 Token。
 3. 更新 Worker secret `CONFIG_ENCRYPTION_KEY`（建议同时轮换 `JWT_SECRET`）。
 4. 逐个重存：
-   - **平台 R2 凭证**：Admin → Cloudflare，重新保存 Access Key ID / Secret（`PUT` 不会解密旧值，可直接覆盖）。
+   - **平台 R2 凭证**：Admin → 对象存储，重新保存 Access Key ID / Secret（`PUT` 不会解密旧值，可直接覆盖）。
    - **Browser legacy 代理密码**：Admin/Desktop 重新保存 `proxy.password`（`PUT browser-config` 覆盖）。
    - **`proxy_profiles`**：当前 `PUT` 会先解密旧 config，换 key 后必然失败；流程是 **删除旧档案 → 用新 key 新建 → 重新绑定 Browser**。删除会使 `browsers.proxy_profile_id` 置空，需重新绑定。
-5. 验证：`/health` 的 `encryption_key`/`r2_direct`、`/api/setup/status`、Desktop/CLI 同步、含代理密码的 Browser 启动。
+5. 验证：`/api/setup/status` 的 `encryption_key`/`storage_upload`（公开 `/health` 只给总体状态）、Desktop/CLI 同步、含代理密码的 Browser 启动。
 6. 旧 key：在确认无旧密文/旧备份恢复需求后再销毁。旧 D1 备份仍需要旧 key 才能解出 CF 凭证。
 7. 不要修改加密格式或私自引入双 key；若需要自动化重加密，先立 ADR。
 
@@ -142,7 +142,7 @@ manifest 同时写入 `restoreOrder`（`D1_BACKUP_RESTORE_ORDER`）：
 
 - `encryptSecret` 在 `CONFIG_ENCRYPTION_KEY` 为空时**回退明文**；生产必须确保 secret 存在，Setup/health 只检查缺失与 `change-me` 占位符。
 - `checkEncryptionKey` 不校验密钥长度/强度；请使用至少 32 字节随机值并存入密码管理器。
-- 无 `cloudflare_accounts` 变更审计；轮换后建议记录操作人/时间/账号列表。
+- 无 `storage_targets` 变更审计；轮换后建议记录操作人/时间/账号列表。
 
 ---
 
@@ -154,7 +154,7 @@ manifest 同时写入 `restoreOrder`（`D1_BACKUP_RESTORE_ORDER`）：
 | 用户删除 `DELETE /api/admin/users/:id` | 不能删自己/最后一个 active admin；`users` 删除触发 `browsers.owner_user_id` 置空（回共享池）；该用户拥有的 Browser 的 `browser_shares` 先删除；`sessions`/`refresh_tokens`/`user_preferences` 级联；`browser_extensions.created_by_user_id`、`proxy_profiles.created_by_user_id` 置空 | 不删除 | 每个回池 Browser 写 `owner_user_deleted` 审计；`browser_access_audit` 保留用户名快照 | 已验证：owner 置空、share 清零、用户 session/refresh token/偏好清零，审计保留 |
 | 扩展删除 `DELETE /api/browsers/:id/extensions/:extensionId` | 删除 `browser_extensions` 行 | `extensions/<sha>.zip` **保留**；GC 仅在无引用且写入满 1h 后删除；staging 24h 后删除；单次最多 500 个 | 写 `browser_extension_delete` 日志（含 sha256） | 同一 sha 被其他 Browser 引用时保留共享对象 |
 | 代理档案删除 `DELETE /api/proxy-profiles/:id` | 删除 `proxy_profiles` 行；`browsers.proxy_profile_id` `ON DELETE SET NULL` | 无 | 仅日志 | Browser 回退 legacy `proxy_*` 字段；无档案审计 |
-| CF 账号删除 `DELETE /api/admin/cloudflare-accounts/:id` | 删除 `cloudflare_accounts` 行 | 无 | 无审计 | 删除默认账号后 presign/上传不可用，需重新配置 |
+| 存储目标删除 `DELETE /api/admin/storage-targets/:id` | 删除 `storage_targets` 行 | 无 | 无审计 | 删除默认存储目标后 presign/上传不可用，需重新配置 |
 | 快照删除 | 删除 `browser_snapshots` 行 | 删除对应 `snapshots/*.tar.gz` | 无 | Browser 删除时快照对象随 `browsers/<id>/` 前缀一并清理 |
 | D1 备份保留 | — | `backups/d1/*` 30 天后删除 | — | 仅删除合法 ISO 前缀；未知目录/手工备份不删（见 §2.3） |
 | 诊断包 | — | `client-logs/` 保留 30 天；每用户 5 次/24h，单包 20MB | Admin 可列/下载 | Cron 清理 |
@@ -165,7 +165,7 @@ manifest 同时写入 `restoreOrder`（`D1_BACKUP_RESTORE_ORDER`）：
 - **R2 生命周期与 D1 元数据不是同一事务**：D1 删除成功后 `waitUntil` 异步 purge `browsers/{id}/` 与 `extensions-staging/{id}/`（失败只记 `browser.purge.fail`，不影响删除接口），每日 Cron 兜底清扫 D1 已无记录、对象最后修改超过 7 天的前缀（单次上限 20 个；带 §5.2 的保险）。影响：
   - 隐私/成本：删除 Browser 会真正删除 Cookie/Profile/快照；
   - 恢复：**删除后无法再靠「D1 备份 + 桶里残留对象」找回该 Browser 的 profile**，误删只能依赖桶级版本化 / 独立备份；
-  - 只覆盖 Worker 绑定的桶；独立桶 / 非默认 `r2_prefix` 账号直连写入的对象不在清理范围内。
+  - 只覆盖 Worker 绑定的桶；独立桶 / 非默认 `storage_prefix` 存储目标直传写入的对象不在清理范围内。
 - 扩展删除是“登记先删、对象后 GC”，删除后立即不可通过 API 下载；GC 窗口内对象仍在桶内。
 - 用户删除是“回池”而非“级联删除 Browser”，因此不会删除 R2；分享关系与登录态会清理。
 - 审计表在 Browser 删除时保留（`browser_id` 为空、名称快照保留），可作为删除审计证据；审计表已纳入 D1 备份。

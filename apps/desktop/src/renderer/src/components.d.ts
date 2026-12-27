@@ -24,6 +24,7 @@ declare module 'vue' {
     LegacyLocalePrompt: typeof import('./components/LegacyLocalePrompt.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
+    ServerAddressField: typeof import('./components/ServerAddressField.vue')['default']
     SettingsDrawer: typeof import('./components/SettingsDrawer.vue')['default']
     SettingsPanel: typeof import('./components/SettingsPanel.vue')['default']
     SyncConflictDialog: typeof import('./components/SyncConflictDialog.vue')['default']

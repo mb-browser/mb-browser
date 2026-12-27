@@ -1,8 +1,14 @@
 import { createHash } from 'node:crypto'
 import { createReadStream, existsSync, statSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
-import type { LaunchErrorCode } from '@mb-browser/shared'
-import { binaryInfo } from 'cloakbrowser'
+import {
+  RUNTIME_REASON_STATE,
+  summarizeErrorDetail,
+  type LaunchErrorCode,
+  type RuntimeComponentReason,
+  type RuntimeComponentStatus,
+} from '@mb-browser/shared'
+import { binaryInfo, type BinaryInfo } from 'cloakbrowser'
 import { type BinariesLock, type CloakBrowserFileLock, readBinariesLock } from './binaries-lock.js'
 
 /**
@@ -21,7 +27,8 @@ export class CloakBrowserBinaryError extends Error {
   /** 稳定错误码，renderer 据此给出具体文案。 */
   readonly code = 'browser_binary_invalid' satisfies LaunchErrorCode
 
-  constructor(message: string) {
+  /** 具体原因，供「本机运行环境状态」分类展示。 */
+  constructor(message: string, readonly reason: RuntimeComponentReason = 'check_failed') {
     super(message)
     this.name = 'CloakBrowserBinaryError'
   }
@@ -35,7 +42,8 @@ function readLock(): BinariesLock {
     return readBinariesLock()
   }
   catch (error) {
-    throw new CloakBrowserBinaryError(error instanceof Error ? error.message : String(error))
+    const message = error instanceof Error ? error.message : String(error)
+    throw new CloakBrowserBinaryError(message, /missing/i.test(message) ? 'lock_missing' : 'lock_invalid')
   }
 }
 
@@ -43,7 +51,7 @@ function resolveInside(root: string, relativePath: string): string {
   const absolute = resolve(root, relativePath)
   const normalizedRoot = resolve(root)
   if (absolute !== normalizedRoot && !absolute.startsWith(`${normalizedRoot}${sep}`))
-    throw new CloakBrowserBinaryError(`binaries.lock.json path escapes install dir: ${relativePath}`)
+    throw new CloakBrowserBinaryError(`binaries.lock.json path escapes install dir: ${relativePath}`, 'lock_invalid')
   return absolute
 }
 
@@ -59,12 +67,13 @@ function sha256File(path: string): Promise<string> {
 
 async function verifyFile(path: string, expected: CloakBrowserFileLock): Promise<void> {
   if (!existsSync(path))
-    throw new CloakBrowserBinaryError(`CloakBrowser file missing: ${path}`)
+    throw new CloakBrowserBinaryError(`CloakBrowser file missing: ${path}`, 'file_missing')
 
   const stat = statSync(path)
   if (stat.size !== expected.size) {
     throw new CloakBrowserBinaryError(
       `CloakBrowser file size mismatch (${path}): expected ${expected.size}, got ${stat.size}`,
+      'size_mismatch',
     )
   }
 
@@ -76,9 +85,40 @@ async function verifyFile(path: string, expected: CloakBrowserFileLock): Promise
   if (actual !== expected.sha256.toLowerCase()) {
     throw new CloakBrowserBinaryError(
       `CloakBrowser file sha256 mismatch (${path}): expected ${expected.sha256}, got ${actual}`,
+      'sha256_mismatch',
     )
   }
   verified.set(path, cacheKey)
+}
+
+/** 校验已安装的 pinned 构建；调用方已确认 installed。 */
+async function verifyInstalled(info: BinaryInfo): Promise<number> {
+  const lock = readLock()
+  const key = `${process.platform}-${process.arch}`
+  const expected = lock.cloakbrowserBrowser?.[key]
+  if (!expected) {
+    throw new CloakBrowserBinaryError(
+      `binaries.lock.json has no entry for ${key}; update scripts/binaries.lock.json`,
+      'platform_unsupported',
+    )
+  }
+  if (info.version !== expected.version) {
+    throw new CloakBrowserBinaryError(
+      `CloakBrowser version mismatch: expected ${expected.version}, got ${info.version}`,
+      'version_mismatch',
+    )
+  }
+  if (info.tier !== 'free') {
+    throw new CloakBrowserBinaryError(
+      `CloakBrowser tier "${info.tier}" is not covered by binaries.lock.json; only the pinned free build is allowed`,
+      'tier_mismatch',
+    )
+  }
+
+  const root = info.cacheDir
+  for (const file of expected.files)
+    await verifyFile(resolveInside(root, file.path), file)
+  return expected.files.length
 }
 
 /**
@@ -96,28 +136,46 @@ export async function verifyCloakBrowserBinary(): Promise<void> {
   if (!info.installed || !info.binaryPath)
     return
 
-  const lock = readLock()
-  const key = `${process.platform}-${process.arch}`
-  const expected = lock.cloakbrowserBrowser?.[key]
-  if (!expected) {
-    throw new CloakBrowserBinaryError(
-      `binaries.lock.json has no entry for ${key}; update scripts/binaries.lock.json`,
-    )
-  }
-  if (info.version !== expected.version) {
-    throw new CloakBrowserBinaryError(
-      `CloakBrowser version mismatch: expected ${expected.version}, got ${info.version}`,
-    )
-  }
-  if (info.tier !== 'free') {
-    throw new CloakBrowserBinaryError(
-      `CloakBrowser tier "${info.tier}" is not covered by binaries.lock.json; only the pinned free build is allowed`,
-    )
+  const count = await verifyInstalled(info)
+  console.log(`[cloakbrowser] verified ${count} binary file(s) for ${process.platform}-${process.arch} ${info.version}`)
+}
+
+/**
+ * 「本机运行环境状态」用：与启动前校验同一套规则，但不抛错，归类成状态。
+ * 未下载不算故障：首次启动浏览器时由 cloakbrowser 下载并校验签名。
+ */
+export async function inspectCloakBrowserBinary(): Promise<RuntimeComponentStatus> {
+  const override = process.env.CLOAKBROWSER_BINARY_PATH?.trim()
+  if (override) {
+    return existsSync(override)
+      ? { id: 'browser_core', state: 'ok', version: null, reason: 'override_unverified', path: override }
+      : {
+          id: 'browser_core',
+          state: 'missing',
+          version: null,
+          reason: 'file_missing',
+          detail: `CLOAKBROWSER_BINARY_PATH points to a missing file: ${override}`,
+          path: override,
+        }
   }
 
-  const root = info.cacheDir
-  for (const file of expected.files)
-    await verifyFile(resolveInside(root, file.path), file)
-
-  console.log(`[cloakbrowser] verified ${expected.files.length} binary file(s) for ${key} ${expected.version}`)
+  let info: BinaryInfo | null = null
+  try {
+    info = binaryInfo()
+    if (!info.installed || !info.binaryPath)
+      return { id: 'browser_core', state: 'missing', version: null, reason: 'not_downloaded', path: null }
+    await verifyInstalled(info)
+    return { id: 'browser_core', state: 'ok', version: info.version, path: info.binaryPath }
+  }
+  catch (error) {
+    const reason: RuntimeComponentReason = error instanceof CloakBrowserBinaryError ? error.reason : 'check_failed'
+    return {
+      id: 'browser_core',
+      state: RUNTIME_REASON_STATE[reason],
+      version: info?.version ?? null,
+      reason,
+      detail: summarizeErrorDetail(error instanceof Error ? error.message : error, 400),
+      path: info?.binaryPath ?? null,
+    }
+  }
 }

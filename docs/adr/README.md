@@ -27,6 +27,7 @@
 007 Browser 配置 ──► 021 代理内核（VLESS 等）与泄漏硬化（已实施：每 Browser 一端口/一进程）
 017 每设备会话 ──► 023 GitHub OAuth 与试用账号（已实施）
 021 代理内核与硬化 ──► 024 各平台锁定同一 Chromium 主版本（已实施）
+004 主 CF + 直连 R2 / 015 增量 migration ──► 025 自建优先（Node + SQLite/PostgreSQL + 对象存储端口），CF 降为次选
 ```
 
 ## 索引
@@ -57,6 +58,7 @@
 | [022](./022-portable-package-license.md) | 导出包的服务端许可与硬约束 | 已接受 | 单 Browser 导出为独立应用；服务端签发启动授权并保管 DEK；strict 每次启动联网、lease 可配；包体 AES-256-GCM |
 | [023](./023-github-oauth-and-trial-accounts.md) | GitHub OAuth 登录与试用账号 | 已接受 | GitHub 登录自动建待审批账号；服务端回调 + 一次性登录码 + PKCE；试用配额与到期；migration `0026`；API、Admin、Desktop 均已实施 |
 | [024](./024-cloakbrowser-single-chromium-major.md) | 各平台锁定同一 Chromium 主版本 | 已接受 | 跨平台 profile 只能在主版本不低于写入方的浏览器上打开；当前全部锁定 145；Linux arm64 上游无签名走同源 SHA256SUMS + 本地 lock 哈希；升级见 runbook |
+| [025](./025-self-host-first-deployment.md) | 自建优先的部署形态，Cloudflare 降为次选 | 已接受 | Node 入口 + SQLite / PostgreSQL；对象存储端口（内置 local / R2 适配器，其它存储按端口接入）；Desktop 可选服务器地址；`cloudflare_accounts` 改名为 `storage_targets`；CF 保留为官方试用环境 |
 
 ## 按主题
 
@@ -66,7 +68,7 @@
 
 ### 平台、鉴权与存储
 
-003 · 004 · 008 · 011 · 012 · 015 · **017**（每设备 / 每客户端会话）
+003 · 004 · 008 · 011 · 012 · 015 · **017**（每设备 / 每客户端会话）· **025**（自建优先）
 
 ### 同步
 
@@ -101,3 +103,6 @@
 | 008 §2 `cloudflare_account_id` | 012 | 列删除 |
 | 007 §2 `proxy_config` | 012 | 列删除 |
 | 012 §1「升级须重置 D1」 | 015 | 仅 012 落地窗口；之后增量 apply |
+| 004 §存储限定 R2 | 025 | 对象存储改为端口，内置 local / R2 适配器；`cloudflare_accounts` → `storage_targets` |
+| 015 §单套迁移 | 025 | SQLite / PostgreSQL 迁移成对维护 |
+| 023 §Admin 回跳来源 | 025 | Admin 同源托管在 `/admin/`（Cloudflare 不再用 Pages），`ADMIN_ORIGIN` 填服务器自身地址 |

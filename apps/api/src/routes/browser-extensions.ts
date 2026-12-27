@@ -4,8 +4,8 @@ import { LOG_EVENTS } from '@mb-browser/shared'
 import type { BrowserExtensionSummary, PresignedObject } from '@mb-browser/shared'
 import { requireBrowserAccess } from '../lib/browser-access.js'
 import { requestLog } from '../lib/request-log.js'
-import { resolveAccountForBrowser } from '../lib/cloudflare-accounts.js'
-import { presignKey } from '../lib/r2-presign.js'
+import { resolveStorageTargetForBrowser } from '../lib/storage-targets.js'
+import { presignKey } from '../lib/presign.js'
 import {
   ExtensionPolicyError,
   isExtensionAllowed,
@@ -100,24 +100,24 @@ browserExtensionsRouter.post('/:id/extensions/upload-credentials', async (c) => 
   if (sizeBytes <= 0 || sizeBytes > EXTENSION_MAX_ZIP_BYTES)
     return apiError(c, 400, 'bad_request', `sizeBytes must be in (0, ${EXTENSION_MAX_ZIP_BYTES}]`)
 
-  const account = await resolveAccountForBrowser(c.env.DB, browserId, configEncryptionKey(c.env))
-  if (!account)
-    return c.json({ error: 'No Cloudflare account configured' }, 503)
+  const target = await resolveStorageTargetForBrowser(c.env.DB, browserId, configEncryptionKey(c.env))
+  if (!target)
+    return c.json({ error: 'No storage target configured' }, 503)
 
   const stagingKey = extensionStagingKey(browserId, originalSha256)
-  if (account.use_worker_proxy === 1)
-    return c.json({ mode: 'worker_proxy', stagingKey })
+  if (target.upload_mode === 'proxy')
+    return c.json({ mode: 'proxy', stagingKey })
 
   try {
-    const staging = await presignKey(account, stagingKey, 'PUT', 'application/zip')
-    return c.json({ mode: 'presigned', staging })
+    const staging = await presignKey(target, stagingKey, 'PUT', 'application/zip')
+    return c.json({ mode: 'direct', staging })
   }
   catch (err) {
     return c.json({ error: err instanceof Error ? err.message : String(err) }, 503)
   }
 })
 
-/** worker_proxy 模式下的 staging PUT（presigned 模式不走这里）。 */
+/** proxy 模式下的 staging PUT（direct 模式不走这里）。 */
 browserExtensionsRouter.put('/:id/extensions/staging/:originalSha256', async (c) => {
   const browserId = c.req.param('id')
   const originalSha256 = c.req.param('originalSha256')
@@ -128,7 +128,7 @@ browserExtensionsRouter.put('/:id/extensions/staging/:originalSha256', async (c)
   if (data.byteLength === 0 || data.byteLength > EXTENSION_MAX_ZIP_BYTES)
     return apiError(c, 400, 'bad_request', 'zip body size invalid')
 
-  await c.env.BROWSERS_BUCKET.put(extensionStagingKey(browserId, originalSha256), data, {
+  await c.env.STORAGE.put(extensionStagingKey(browserId, originalSha256), data, {
     httpMetadata: { contentType: 'application/zip' },
   })
   return c.json({ ok: true })
@@ -157,14 +157,14 @@ browserExtensionsRouter.post('/:id/extensions/commit', async (c) => {
 
   // 先 head() 检查大小，超限的 staging（预签名 PUT 不受服务端限制）不读入内存
   const stagingKey = extensionStagingKey(browserId, originalSha256)
-  const stagingHead = await c.env.BROWSERS_BUCKET.head(stagingKey)
+  const stagingHead = await c.env.STORAGE.head(stagingKey)
   if (!stagingHead)
     return apiError(c, 404, 'staging_missing', 'Staging object not found')
   if (stagingHead.size <= 0 || stagingHead.size > EXTENSION_MAX_ZIP_BYTES) {
-    await c.env.BROWSERS_BUCKET.delete(stagingKey)
+    await c.env.STORAGE.delete(stagingKey)
     return apiError(c, 400, 'extension_invalid', `Extension package must be in (0, ${EXTENSION_MAX_ZIP_BYTES}] bytes`)
   }
-  const stagingObj = await c.env.BROWSERS_BUCKET.get(stagingKey)
+  const stagingObj = await c.env.STORAGE.get(stagingKey)
   if (!stagingObj)
     return apiError(c, 404, 'staging_missing', 'Staging object not found')
   const zipBytes = new Uint8Array(await stagingObj.arrayBuffer())
@@ -182,7 +182,7 @@ browserExtensionsRouter.post('/:id/extensions/commit', async (c) => {
     const message = err instanceof Error ? err.message : String(err)
     const status = err instanceof ExtensionNormalizeError ? 400 : 500
     if (err instanceof ExtensionNormalizeError)
-      await c.env.BROWSERS_BUCKET.delete(extensionStagingKey(browserId, originalSha256))
+      await c.env.STORAGE.delete(extensionStagingKey(browserId, originalSha256))
     return apiError(c, status, 'extension_invalid', message)
   }
 
@@ -192,7 +192,7 @@ browserExtensionsRouter.post('/:id/extensions/commit', async (c) => {
     policy = resolveExtensionPolicy(c.env as unknown as ExtensionPolicyEnv)
   }
   catch (err) {
-    await c.env.BROWSERS_BUCKET.delete(extensionStagingKey(browserId, originalSha256))
+    await c.env.STORAGE.delete(extensionStagingKey(browserId, originalSha256))
     requestLog(c).warn(LOG_EVENTS.browserExtensionDeny, 'extension policy invalid', {
       browserId,
       message: err instanceof ExtensionPolicyError ? err.message : String(err),
@@ -200,7 +200,7 @@ browserExtensionsRouter.post('/:id/extensions/commit', async (c) => {
     return apiError(c, 503, 'extension_policy_invalid', 'Extension policy is invalid')
   }
   if (!isExtensionAllowed(policy, normalized)) {
-    await c.env.BROWSERS_BUCKET.delete(extensionStagingKey(browserId, originalSha256))
+    await c.env.STORAGE.delete(extensionStagingKey(browserId, originalSha256))
     requestLog(c).warn(LOG_EVENTS.browserExtensionDeny, 'extension upload denied by policy', {
       browserId,
       name: normalized.name,
@@ -213,19 +213,19 @@ browserExtensionsRouter.post('/:id/extensions/commit', async (c) => {
   // 幂等：同 browser + 同规范化包直接返回既有行
   const existing = await findBrowserExtensionBySha(c.env.DB, browserId, normalized.sha256)
   if (existing) {
-    await c.env.BROWSERS_BUCKET.delete(extensionStagingKey(browserId, originalSha256))
+    await c.env.STORAGE.delete(extensionStagingKey(browserId, originalSha256))
     return c.json({ extension: existing, deduplicated: true })
   }
 
   // 内容寻址共享：final 对象可能已被其他 Browser 写过；MiB 级包 get 判存可接受
   const finalKey = extensionObjectKey(normalized.sha256)
-  const finalObj = await c.env.BROWSERS_BUCKET.get(finalKey)
+  const finalObj = await c.env.STORAGE.get(finalKey)
   if (!finalObj) {
-    await c.env.BROWSERS_BUCKET.put(finalKey, normalized.bytes, {
+    await c.env.STORAGE.put(finalKey, normalized.bytes, {
       httpMetadata: { contentType: 'application/zip' },
     })
   }
-  await c.env.BROWSERS_BUCKET.delete(extensionStagingKey(browserId, originalSha256))
+  await c.env.STORAGE.delete(extensionStagingKey(browserId, originalSha256))
 
   let extension: BrowserExtensionSummary
   try {
@@ -286,28 +286,28 @@ browserExtensionsRouter.post('/:id/extensions/download-credentials', async (c) =
 
   // 只允许下载该 Browser 已登记的包（内容寻址键但访问面按 browser）
   const allowed = new Set((await listBrowserExtensions(c.env.DB, browserId)).map(e => e.sha256))
-  const account = await resolveAccountForBrowser(c.env.DB, browserId, configEncryptionKey(c.env))
-  if (!account)
-    return c.json({ error: 'No Cloudflare account configured' }, 503)
+  const target = await resolveStorageTargetForBrowser(c.env.DB, browserId, configEncryptionKey(c.env))
+  if (!target)
+    return c.json({ error: 'No storage target configured' }, 503)
 
   const objects: Record<string, PresignedObject> = {}
-  if (account.use_worker_proxy === 1) {
+  if (target.upload_mode === 'proxy') {
     for (const sha of sha256s) {
       if (allowed.has(sha))
         objects[sha] = { key: extensionObjectKey(sha), method: 'GET', url: '', expiresAt: '' }
     }
-    return c.json({ mode: 'worker_proxy', objects })
+    return c.json({ mode: 'proxy', objects })
   }
 
   for (const sha of sha256s) {
     if (!allowed.has(sha))
       continue
-    objects[sha] = await presignKey(account, extensionObjectKey(sha), 'GET')
+    objects[sha] = await presignKey(target, extensionObjectKey(sha), 'GET')
   }
-  return c.json({ mode: 'presigned', objects })
+  return c.json({ mode: 'direct', objects })
 })
 
-/** worker_proxy 模式的包内容读取。 */
+/** proxy 模式的包内容读取。 */
 browserExtensionsRouter.get('/:id/extensions/content/:sha256', async (c) => {
   const browserId = c.req.param('id')
   const sha256 = c.req.param('sha256')
@@ -318,7 +318,7 @@ browserExtensionsRouter.get('/:id/extensions/content/:sha256', async (c) => {
   if (!allowed.has(sha256))
     return c.json({ error: 'Not found' }, 404)
 
-  const obj = await c.env.BROWSERS_BUCKET.get(extensionObjectKey(sha256))
+  const obj = await c.env.STORAGE.get(extensionObjectKey(sha256))
   if (!obj)
     return c.json({ error: 'Not found' }, 404)
   return new Response(obj.body, { headers: { 'content-type': 'application/zip' } })

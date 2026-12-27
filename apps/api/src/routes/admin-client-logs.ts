@@ -16,7 +16,7 @@ adminClientLogsRouter.use('*', adminOnlyMiddleware)
 
 /** Desktop 诊断包列表（用户同意后上传；R2 client-logs/，保留 30 天）。 */
 adminClientLogsRouter.get('/', async (c) => {
-  const items = await listClientLogUploads(c.env.BROWSERS_BUCKET)
+  const items = await listClientLogUploads(c.env.STORAGE)
   const response: ClientLogUploadListResponse = { items }
   return c.json(response)
 })
@@ -26,7 +26,7 @@ adminClientLogsRouter.get('/download', async (c) => {
   if (!key || !isClientLogKey(key))
     return c.json({ error: 'Invalid key' }, 400)
 
-  const obj = await c.env.BROWSERS_BUCKET.get(key)
+  const obj = await c.env.STORAGE.get(key)
   if (!obj)
     return c.json({ error: 'Diagnostics bundle not found' }, 404)
 

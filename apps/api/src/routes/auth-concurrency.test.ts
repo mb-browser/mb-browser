@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { consumeD1Bucket, LOGIN_MAX_ATTEMPTS } from '../lib/rate-limit.js'
 import { createAuthRouteHarness, type AuthRouteHarness } from '../test/auth-route-harness.js'
-import type { SqliteD1 } from '../test/sqlite-d1.js'
+import type { TestD1 } from '../test/sqlite-d1.js'
 
 vi.mock('../lib/rate-limit.js', async (importOriginal) => {
   const mod = await importOriginal<typeof import('../lib/rate-limit.js')>()
@@ -18,7 +18,7 @@ const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, m
  * 给每次 D1 调用加几毫秒延迟：并发请求的「读」全部先于任何一次「写」完成，
  * 先读后写的计数因此互相覆盖；单条原子语句不受影响。
  */
-function slowD1(d1: SqliteD1, ms = 3): D1Database {
+function slowD1(d1: TestD1, ms = 3): D1Database {
   const wrap = (stmt: any): any => ({
     bind: (...values: unknown[]) => wrap(stmt.bind(...values)),
     first: async (column?: string) => { await delay(ms); return stmt.first(column) },

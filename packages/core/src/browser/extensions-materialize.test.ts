@@ -55,7 +55,7 @@ describe('materializeBrowserExtensions', () => {
         return [...packages.keys()].sort().map(sha => ext(sha, `pkg-${sha.slice(0, 6)}`))
       },
       async requestExtensionDownloadCredentials(_browserId: string, sha256s: string[]) {
-        return { mode: 'worker_proxy' as const, objects: Object.fromEntries(sha256s.map(s => [s, { key: '', method: 'GET' as const, url: '', expiresAt: '' }])) }
+        return { mode: 'proxy' as const, objects: Object.fromEntries(sha256s.map(s => [s, { key: '', method: 'GET' as const, url: '', expiresAt: '' }])) }
       },
       async downloadExtensionContent(_browserId: string, sha256: string) {
         downloadCalls++
@@ -92,7 +92,7 @@ describe('materializeBrowserExtensions', () => {
         return [ext(sha, 'race')]
       },
       async requestExtensionDownloadCredentials(_b: string, sha256s: string[]) {
-        return { mode: 'worker_proxy' as const, objects: Object.fromEntries(sha256s.map(s => [s, { key: '', method: 'GET' as const, url: '', expiresAt: '' }])) }
+        return { mode: 'proxy' as const, objects: Object.fromEntries(sha256s.map(s => [s, { key: '', method: 'GET' as const, url: '', expiresAt: '' }])) }
       },
       async downloadExtensionContent() {
         // 模拟另一个进程（如另一个 Browser 正在使用）在我们下载期间完成了物化

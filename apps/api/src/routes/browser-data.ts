@@ -46,7 +46,7 @@ for (const path of ['/:id/storage-state', '/:id/manifest', '/:id/bundle'])
 
 browserDataRouter.get('/:id/storage-state', async (c) => {
   const browserId = c.req.param('id')
-  const obj = await c.env.BROWSERS_BUCKET.get(storageStateKey(browserId))
+  const obj = await c.env.STORAGE.get(storageStateKey(browserId))
   if (!obj)
     return c.json({ error: 'Storage state not found' }, 404)
   const data = await obj.json()
@@ -63,10 +63,10 @@ browserDataRouter.put('/:id/storage-state', async (c) => {
   const body = await c.req.text()
   const now = new Date().toISOString()
 
-  await c.env.BROWSERS_BUCKET.put(storageStateKey(browserId), body, {
+  await c.env.STORAGE.put(storageStateKey(browserId), body, {
     httpMetadata: { contentType: 'application/json' },
   })
-  await markStorageStateUpdated(c.env.BROWSERS_BUCKET, browserId, now)
+  await markStorageStateUpdated(c.env.STORAGE, browserId, now)
 
   const instanceId = c.req.header('X-Instance-Id') ?? 'unknown'
   c.executionCtx.waitUntil(logSyncAction(c.env.DB, browserId, instanceId, 'upload', 'storage-state'))
@@ -76,7 +76,7 @@ browserDataRouter.put('/:id/storage-state', async (c) => {
 
 browserDataRouter.get('/:id/manifest', async (c) => {
   const browserId = c.req.param('id')
-  const obj = await c.env.BROWSERS_BUCKET.get(manifestKey(browserId))
+  const obj = await c.env.STORAGE.get(manifestKey(browserId))
   if (!obj)
     return c.json({ error: 'Manifest not found' }, 404)
   const manifest = await obj.json()
@@ -88,7 +88,7 @@ browserDataRouter.put('/:id/manifest', async (c) => {
   const partial = await c.req.json<Partial<BrowserManifest>>()
   const now = new Date().toISOString()
 
-  const existing = await c.env.BROWSERS_BUCKET.get(manifestKey(browserId))
+  const existing = await c.env.STORAGE.get(manifestKey(browserId))
   const manifest: BrowserManifest = existing
     ? { ...(await existing.json() as BrowserManifest), ...partial, updatedAt: now }
     : {
@@ -101,7 +101,7 @@ browserDataRouter.put('/:id/manifest', async (c) => {
         updatedAt: now,
       }
 
-  await c.env.BROWSERS_BUCKET.put(manifestKey(browserId), JSON.stringify(manifest), {
+  await c.env.STORAGE.put(manifestKey(browserId), JSON.stringify(manifest), {
     httpMetadata: { contentType: 'application/json' },
   })
   return c.json(manifest)
@@ -109,7 +109,7 @@ browserDataRouter.put('/:id/manifest', async (c) => {
 
 browserDataRouter.get('/:id/bundle', async (c) => {
   const browserId = c.req.param('id')
-  const obj = await c.env.BROWSERS_BUCKET.get(bundleKey(browserId))
+  const obj = await c.env.STORAGE.get(bundleKey(browserId))
   if (!obj)
     return c.json({ error: 'Bundle not found' }, 404)
 

@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
-import { createMockR2Bucket, type MockR2Bucket } from './mock-r2-bucket.js'
-import { createSqliteD1, seedUserAndBrowser, type SqliteD1 } from './sqlite-d1.js'
+import { createMockObjectStore, type MockObjectStore } from './mock-object-store.js'
+import { createTestD1, seedUserAndBrowser, type TestD1 } from './sqlite-d1.js'
 
 type AuthUser = { sub: string, username: string, role: string }
 type AppEnv = { Bindings: Env, Variables: { authUser?: AuthUser } }
@@ -13,8 +13,8 @@ type AppEnv = { Bindings: Env, Variables: { authUser?: AuthUser } }
  * 调用方需在测试文件里 vi.mock('../lib/browser-access.js')，或依赖真实访问控制。
  */
 export interface SyncRouteHarness {
-  d1: SqliteD1
-  bucket: MockR2Bucket
+  d1: TestD1
+  bucket: MockObjectStore
   env: Env
   browserId: string
   request: (path: string, init?: RequestInit & { instanceId?: string, user?: string }) => Promise<Response>
@@ -29,12 +29,12 @@ export function createSyncRouteHarness(
   opts: { browserId?: string, users?: Array<{ id: string, role?: string }> } = {},
 ): SyncRouteHarness {
   const browserId = opts.browserId ?? 'b1'
-  const d1 = createSqliteD1()
+  const d1 = createTestD1()
   seedUserAndBrowser(d1, { userId: 'u1', browserId })
   for (const u of opts.users ?? [])
     seedUserAndBrowser(d1, { userId: u.id, browserId, role: u.role })
-  const bucket = createMockR2Bucket()
-  const env = { DB: d1, BROWSERS_BUCKET: bucket } as unknown as Env
+  const bucket = createMockObjectStore()
+  const env = { DB: d1, STORAGE: bucket } as unknown as Env
   const pending: Promise<unknown>[] = []
   const ctx = {
     waitUntil: (p: Promise<unknown>) => { pending.push(p) },
@@ -68,15 +68,17 @@ export function createSyncRouteHarness(
     },
     holdLock: (instanceId, lockOpts = {}) => {
       const now = Date.now()
-      const cols = (d1.raw.prepare('PRAGMA table_info(sync_locks)').all() as Array<{ name: string }>).map(c => c.name)
-      const hasUser = cols.includes('holder_user_id')
-      const sql = hasUser
-        ? 'INSERT OR REPLACE INTO sync_locks (browser_id, holder_instance_id, acquired_at, expires_at, holder_user_id) VALUES (?, ?, ?, ?, ?)'
-        : 'INSERT OR REPLACE INTO sync_locks (browser_id, holder_instance_id, acquired_at, expires_at) VALUES (?, ?, ?, ?)'
-      const args: Array<string | null> = [browserId, instanceId, new Date(now).toISOString(), new Date(now + (lockOpts.ttlMs ?? 600_000)).toISOString()]
-      if (hasUser)
-        args.push(lockOpts.userId === undefined ? 'u1' : lockOpts.userId)
-      d1.raw.prepare(sql).run(...args)
+      d1.raw.prepare(
+        `INSERT INTO sync_locks (browser_id, holder_instance_id, acquired_at, expires_at, holder_user_id) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (browser_id) DO UPDATE SET holder_instance_id = excluded.holder_instance_id, acquired_at = excluded.acquired_at,
+           expires_at = excluded.expires_at, holder_user_id = excluded.holder_user_id`,
+      ).run(
+        browserId,
+        instanceId,
+        new Date(now).toISOString(),
+        new Date(now + (lockOpts.ttlMs ?? 600_000)).toISOString(),
+        lockOpts.userId === undefined ? 'u1' : lockOpts.userId,
+      )
     },
     settle: () => Promise.allSettled(pending.splice(0)),
   }

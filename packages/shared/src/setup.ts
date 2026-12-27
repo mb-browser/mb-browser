@@ -10,6 +10,8 @@ export interface HealthCheckItem {
 }
 
 export interface PublicHealthResponse {
+  /** 固定为 SERVER_PRODUCT_ID；Desktop 连接自建服务器前据此确认对端身份。 */
+  product: 'mb-browser'
   status: 'healthy' | 'degraded' | 'unhealthy'
   version: string
   checks: Record<string, boolean>

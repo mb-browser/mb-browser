@@ -17,13 +17,13 @@
 Worker 配了 `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` 时，登录页在口令表单下方显示 **使用 GitHub 登录**（页面打开时调用 `GET /api/auth/oauth/providers`，未启用或失败就不显示）。
 
 - **只有管理员能进 Admin。** GitHub 首次登录建出的是待审批的普通账号，会看到「已提交试用申请，等待管理员审核」；放行后仍是 `user` 角色，只能用 Desktop。管理员要用 GitHub 登录 Admin，需先用口令登录，在右上角用户菜单 → **登录方式** 里绑定 GitHub。
-- **流程**：生成 `state` 与 PKCE verifier 存进 `sessionStorage`，整页跳到 `<API>/api/auth/oauth/github/start?client=admin&redirect_uri=<Admin 根地址>&…`（同源代理时是相对路径 `/api/...`，直连时前缀 `VITE_API_BASE_URL`）。API 回跳 `<Admin 根地址>?code=…&state=…`，`src/oauth-callback-capture.ts` 在路由创建前收走参数、清掉地址栏，再转到 `#/login`（登录）或 `#/mbbrowser/account`（绑定）核对 `state` 后换会话 / 完成绑定。
-- **为什么 redirect_uri 是站点根地址**：API 拒绝带 `#fragment` 的地址，hash 路由的页面路径都在 `#` 之后；根地址一定由 Pages 直接返回 `index.html`，不依赖 SPA 回退。
-- **部署要求**：Worker 变量 `ADMIN_ORIGIN` 必须等于 Admin 站点来源（如 `https://admin.example.com`，多个用逗号分隔），否则 start 返回 `oauth_invalid_redirect`。GitHub OAuth App 的回调地址填 **Worker** 的 `/api/auth/oauth/github/callback`，不是 Admin 地址。本地开发（`ENVIRONMENT=local`）自动允许 `http://localhost:*`。详见 [secrets.md](../../docs/secrets.md#github_client_id--github_client_secret可选adr-023)。
+- **流程**：生成 `state` 与 PKCE verifier 存进 `sessionStorage`，整页跳到 `<API>/api/auth/oauth/github/start?client=admin&redirect_uri=<Admin 根地址>&…`（同源，相对路径 `/api/...`）。API 回跳 `<Admin 根地址>?code=…&state=…`（Admin 根地址即 `<服务器>/admin/`），`src/oauth-callback-capture.ts` 在路由创建前收走参数、清掉地址栏，再转到 `#/login`（登录）或 `#/mbbrowser/account`（绑定）核对 `state` 后换会话 / 完成绑定。
+- **为什么 redirect_uri 是站点根地址**：API 拒绝带 `#fragment` 的地址，hash 路由的页面路径都在 `#` 之后；`/admin/` 一定直接返回 `index.html`（自建服务端与 Worker 静态资源都如此），不依赖 SPA 回退。
+- **部署要求**：服务端变量 `ADMIN_ORIGIN` 必须等于浏览器访问 Admin 时的来源，也就是服务器本身的公开地址（如 `https://mb.example.com`，多个用逗号分隔），否则 start 返回 `oauth_invalid_redirect`。GitHub OAuth App 的回调地址填 `<服务器>/api/auth/oauth/github/callback`。本地开发（`ENVIRONMENT=local`）自动允许 `http://localhost:*`。详见 [secrets.md](../../docs/secrets.md#github_client_id--github_client_secret可选adr-023)。
 
 ### 构建变量：只保留 GitHub 登录 / 下载客户端
 
-两个变量都在构建时读取（`pnpm deploy:admin` 会透传当前 shell 的环境变量），不设置时行为与以前相同：
+两个变量都在构建时读取（`pnpm build:admin`，以及调用它的 `pnpm build:selfhost` / `pnpm deploy:api`，会透传当前 shell 的环境变量），不设置时行为与以前相同：
 
 | 变量 | 作用 |
 |------|------|
@@ -32,7 +32,7 @@ Worker 配了 `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` 时，登录页在口�
 
 ```bash
 VITE_PASSWORD_LOGIN=false VITE_RELEASES_REPO=<owner>/<repo> \
-  pnpm deploy:admin "https://<worker>.workers.dev" "<pages-project>"
+  pnpm deploy:api    # 自建用 pnpm build:selfhost
 ```
 
 关闭密码表单前，管理员必须先在 **登录方式** 里绑定 GitHub，否则进不了后台。要彻底禁止某个账号用密码登录，还需在服务端把它的口令设为不可用（见 [deployment.md](../../docs/deployment.md#只开放-github-登录的托管环境)）。
@@ -72,11 +72,12 @@ cd apps/api && pnpm exec wrangler d1 migrations apply mb-browser-db --local
 
 ## 生产部署
 
-```bash
-pnpm deploy:admin "https://<your-worker>.workers.dev" "<your-pages-project>"
-```
+Admin 不单独部署，挂在 API 同源的 `/admin/` 下（`pnpm build:admin` 产出 `dist-mounted/admin/`）：
 
-构建时注入 `VITE_API_BASE_URL` 并发布到 Cloudflare Pages。详见 [deployment.md](../../docs/deployment.md)。
+- 自建：`pnpm build:selfhost` 把它打进服务端产物，Docker 镜像同此。
+- Cloudflare：`pnpm deploy:api` 先构建它，再作为 Worker 静态资源一起发布。
+
+详见 [deployment.md](../../docs/deployment.md)。
 
 ## CLI / Desktop
 

@@ -4,18 +4,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('../lib/browser-access.js', () => ({
   requireBrowserAccess: vi.fn(async () => ({ ok: true })),
 }))
-vi.mock('../lib/cloudflare-accounts.js', () => ({
-  resolveAccountForBrowser: vi.fn(async () => ({
+vi.mock('../lib/storage-targets.js', () => ({
+  resolveStorageTargetForBrowser: vi.fn(async () => ({
     id: 'acc-1',
     name: 'test',
-    account_id: 'abc123',
-    r2_bucket: 'mb-bucket',
-    r2_endpoint: null,
-    r2_prefix: 'browsers/',
+    endpoint: 'https://abc123.r2.cloudflarestorage.com',
+    region: 'auto',
+    bucket: 'mb-bucket',
+    prefix: 'browsers/',
     access_key_id: 'AKID',
     secret_access_key: 'SECRET',
     is_default: 1,
-    use_worker_proxy: 0,
+    upload_mode: 'direct',
     status: 'active',
     created_at: '',
     updated_at: '',

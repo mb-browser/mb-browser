@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { BrowserSyncVersion } from '@mb-browser/shared'
-import { createMockR2Bucket } from '../test/mock-r2-bucket.js'
+import { createMockObjectStore } from '../test/mock-object-store.js'
 import { gcOrphanSyncObjects, pruneOldVersionManifests, SYNC_OBJECT_MIN_AGE_MS } from './sync-gc.js'
 import { syncObjectKey, syncVersionKey, writeSyncHead, writeSyncVersion } from './sync-keys.js'
 
@@ -28,7 +28,7 @@ function version(id: string, parent: string | null, type: 'full' | 'delta', file
 async function seed(options: { fullEvery?: number, legacy?: boolean } = {}) {
   const fullEvery = options.fullEvery ?? 50
   let clock = Date.parse('2026-01-01T00:00:00Z')
-  const bucket = createMockR2Bucket({ now: () => new Date(clock) })
+  const bucket = createMockObjectStore({ now: () => new Date(clock) })
   const ids: string[] = []
   let parent: string | null = null
   for (let i = 0; i < 200; i++) {

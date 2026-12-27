@@ -53,7 +53,7 @@ export function createMockSyncApiClient(store: InMemorySyncStore): ApiClient {
   vi.spyOn(api, 'getBrowser').mockImplementation(async id => ({
     id,
     name: 'E2E Browser',
-    r2Prefix: `browsers/${id}`,
+    storagePrefix: `browsers/${id}`,
     notes: null,
     groupId: null,
     groupName: null,
@@ -116,18 +116,16 @@ export function createMockSyncApiClient(store: InMemorySyncStore): ApiClient {
   }))
 
   vi.spyOn(api, 'requestUploadCredentials').mockResolvedValue({
-    mode: 'worker_proxy',
-    accountId: 'local',
+    mode: 'proxy',
     bucket: 'mb-browsers',
-    r2Prefix: 'browsers/',
+    prefix: 'browsers/',
     objects: {},
   })
 
   vi.spyOn(api, 'requestDownloadCredentials').mockResolvedValue({
-    mode: 'worker_proxy',
-    accountId: 'local',
+    mode: 'proxy',
     bucket: 'mb-browsers',
-    r2Prefix: 'browsers/',
+    prefix: 'browsers/',
     objects: {},
   })
 

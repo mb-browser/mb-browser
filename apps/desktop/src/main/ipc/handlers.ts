@@ -19,9 +19,12 @@ import {
   pickRendererSettingsUpdate,
   resolveMachineId,
   startOAuthLogin,
+  stopActiveProxyTests,
   stopInstancesForLogout,
+  testBrowserProxyProfile,
   toRendererSettings,
   uploadBrowserExtensionPackage,
+  probeServer,
   type ExportBrowserPackageLicenseInput,
   type RunningInstance,
   type SessionLoginResult,
@@ -30,11 +33,12 @@ import type { IpcResult } from '../../preload/index.js'
 import { exportSupportPack, openAppLogsFolder } from '../app-log.js'
 import { browserManager, resetBrowserRuntime, resolveBrowsersDir } from '../browser-manager.js'
 import { resolveProxyCoreBin } from '../proxy-core-bin.js'
+import { inspectRuntimeEnvironment } from '../runtime-status.js'
 import { packageExports } from '../package-exports.js'
 import { desktopLogger } from '../logger.js'
 import { refreshMainLocaleUi } from '../locale-ui.js'
 import { runtimeHolder } from '../runtime-holder.js'
-import { getCachedClientConfig, refreshClientConfig } from '../client-config.js'
+import { clearClientConfigCache, getCachedClientConfig, refreshClientConfig } from '../client-config.js'
 import { desktopSettingsStore, getSettings, updateSettings } from '../settings-store.js'
 import { startInboxWatcher, stopInboxWatcher } from '../inbox-watcher.js'
 import { applyLaunchAtLogin } from '../login-item.js'
@@ -279,6 +283,17 @@ export function registerIpcHandlers(): void {
     return wrapIpc('browsers:proxy-profiles-list', () => runtimeHolder.get().api.listProxyProfiles())
   })
 
+  // ADR-021 修订：测试已绑定的代理档案。凭据走启动同款接口（服务端照常写取凭据审计）；
+  // 各阶段失败以结果返回，只有取不到档案才走 IPC 错误
+  secureHandle('browsers:proxy-test', (_event, browserId: string) => {
+    return wrapIpc('browsers:proxy-test', () => testBrowserProxyProfile({
+      api: runtimeHolder.get().api,
+      browserId,
+      getProxyCoreBin: resolveProxyCoreBin,
+      browsersRoot: resolveBrowsersDir(),
+    }), { browserId })
+  })
+
   secureHandle('inbox:list', (_event, limit?: number) =>
     withIpcLog('inbox:list', () => runtimeHolder.get().api.getMyInbox(limit)))
 
@@ -482,6 +497,10 @@ export function registerIpcHandlers(): void {
       return { ok: true, status: health.status, version: health.version }
     }))
 
+  // 设置面板「本机运行环境状态」：只读检测，复用启动链的内核文件校验
+  secureHandle('runtime:status', () =>
+    wrapIpc('runtime:status', () => inspectRuntimeEnvironment()))
+
   secureHandle('clientConfig:get', () =>
     withIpcLog('clientConfig:get', () => getCachedClientConfig()))
 
@@ -619,6 +638,7 @@ export function registerIpcHandlers(): void {
       if (options?.sessionExpired && getSettings().accessToken)
         return buildAuthSession(getSettings())
       stopInboxWatcher()
+      await stopActiveProxyTests()
       const settings = updateSettings({
         accessToken: undefined,
         refreshToken: undefined,
@@ -628,6 +648,40 @@ export function registerIpcHandlers(): void {
       })
       resetBrowserRuntime()
       return buildAuthSession(settings)
+    }))
+
+  // ADR-025 §7：连接自建服务器
+  secureHandle('server:info', () =>
+    withIpcLog('server:info', () => desktopSettingsStore.serverInfo()))
+
+  secureHandle('server:probe', (_event, url: unknown) =>
+    wrapIpc('server:probe', () => probeServer(typeof url === 'string' ? url : '')))
+
+  secureHandle('server:switch', (_event, url: unknown) =>
+    wrapIpc('server:switch', async () => {
+      if (url !== null && typeof url !== 'string')
+        throw new LocalizedIpcError('server_invalid', tMain('server.invalid'))
+      // 运行中的实例持有当前服务器的锁与令牌，必须先停止
+      if (browserManager.getRunningInstances().length > 0)
+        throw new LocalizedIpcError('instances_running', tMain('server.instancesRunning'))
+      // 主进程自己再校验一次：renderer 的检查结果不作数
+      const target = url === null ? null : (await probeServer(url)).url
+      const previous = desktopSettingsStore.serverInfo()
+      activeOAuthLogin?.abort()
+      // 尽力撤销旧服务器上的会话；离线等失败不阻塞切换
+      if (getSettings().refreshToken) {
+        await runtimeHolder.get().api.logout().catch((err) => {
+          desktopLogger.warn(LOG_EVENTS.desktopLogoutServerFail, 'server logout before switching failed', { err })
+        })
+      }
+      stopInboxWatcher()
+      await stopActiveProxyTests()
+      const settings = desktopSettingsStore.switchServer(target)
+      resetBrowserRuntime()
+      clearClientConfigCache()
+      const server = desktopSettingsStore.serverInfo()
+      desktopLogger.info(LOG_EVENTS.desktopServerSwitched, 'switched server', { from: previous.current, to: server.current, custom: server.custom })
+      return { session: buildAuthSession(settings), server }
     }))
 
   secureHandle('preferences:get', () =>

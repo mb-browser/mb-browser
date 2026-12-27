@@ -10,7 +10,7 @@ import {
   accountLockoutKey,
   bumpLoginCounter,
   changePasswordLockoutKey,
-  clientIpFromHeaders,
+  requestClientIp,
   consumeD1Bucket,
   FAIL_DELAY_MS,
   LOGIN_FAIL_LOCK_THRESHOLD,
@@ -29,7 +29,7 @@ import {
 } from '../lib/rate-limit.js'
 import { alertEnv, notifyAlert } from '../lib/alerts.js'
 import { ensureDefaultAdmin, ensureDefaultPlatformTags } from '../lib/seed.js'
-import { getJwtSecret, proxySharedSecret } from '../lib/env.js'
+import { getJwtSecret } from '../lib/env.js'
 import {
   createSession,
   extendSession,
@@ -41,6 +41,7 @@ import { changePassword, getUserById, isUserActive, likeEscape, PasswordChangeEr
 import { accountStateError, authFail, authOk, issueSessionTokens, parsePermissions } from '../lib/session-tokens.js'
 import { apiLogger } from '../lib/logger.js'
 import { apiError, parseJsonObject } from '../lib/http.js'
+import { sqlDateTime } from '../lib/sql-time.js'
 
 type AppEnv = {
   Bindings: Env
@@ -109,7 +110,7 @@ authRouter.post('/login', async (c) => {
   // IP 桶在种子与读请求体之前——畸形请求体也要计数，否则可以不受限地重复。
   // 限流键里的 IPv6 归一到 /64。
   const nowMs = Date.now()
-  const ip = rateLimitIpKey(clientIpFromHeaders({ get: name => c.req.header(name) }, proxySharedSecret(c.env)))
+  const ip = rateLimitIpKey(requestClientIp(c))
   const ipDecision = await consumeD1Bucket(
     c.env.DB,
     `login:ip:${ip}`,
@@ -295,21 +296,22 @@ authRouter.post('/refresh-token', async (c) => {
   const tokenHash = await hashToken(refreshToken)
   const consumed = await c.env.DB
     .prepare(
-      `UPDATE refresh_tokens SET rotated_at = datetime('now')
-       WHERE id = ? AND user_id = ? AND session_id = ? AND token_hash = ? AND rotated_at IS NULL
-       RETURNING expires_at > datetime('now') AS live`,
+      `UPDATE refresh_tokens SET rotated_at = ?1
+       WHERE id = ?2 AND user_id = ?3 AND session_id = ?4 AND token_hash = ?5 AND rotated_at IS NULL
+       RETURNING CASE WHEN expires_at > ?1 THEN 1 ELSE 0 END AS live`,
     )
-    .bind(claims.jti, claims.sub, claims.sid, tokenHash)
+    .bind(sqlDateTime(), claims.jti, claims.sub, claims.sid, tokenHash)
     .first<{ live: number }>()
 
   if (!consumed) {
     const tomb = await c.env.DB
       .prepare(
-        `SELECT rotated_at > datetime('now', ?) AS recent, expires_at > datetime('now') AS live
+        `SELECT CASE WHEN rotated_at > ?1 THEN 1 ELSE 0 END AS recent,
+                CASE WHEN expires_at > ?2 THEN 1 ELSE 0 END AS live
          FROM refresh_tokens
-         WHERE id = ? AND user_id = ? AND session_id = ? AND token_hash = ? AND rotated_at IS NOT NULL`,
+         WHERE id = ?3 AND user_id = ?4 AND session_id = ?5 AND token_hash = ?6 AND rotated_at IS NOT NULL`,
       )
-      .bind(`-${REFRESH_REUSE_GRACE_SECONDS} seconds`, claims.jti, claims.sub, claims.sid, tokenHash)
+      .bind(sqlDateTime(Date.now() - REFRESH_REUSE_GRACE_SECONDS * 1000), sqlDateTime(), claims.jti, claims.sub, claims.sid, tokenHash)
       .first<{ recent: number, live: number }>()
     if (!tomb?.recent) {
       // 签名有效但库里已没有可用的这条 refresh token，且不在宽限期内：重放。

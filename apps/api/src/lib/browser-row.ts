@@ -29,7 +29,7 @@ export function rowToBrowser(
     name: row.name as string,
     userAgent: (row.user_agent as string | null) ?? null,
     fingerprintSeed: (row.fingerprint_seed as string | null) ?? null,
-    r2Prefix: row.r2_prefix as string,
+    storagePrefix: row.storage_prefix as string,
     notes: (row.notes as string | null) ?? null,
     groupId,
     groupName,

@@ -2,7 +2,7 @@
 
 - **状态**：已接受（API、Admin、Desktop 均已实施）
 - **修订**：[ADR-017](./017-per-device-sessions.md)（新增一种建立会话的入口，会话本身不变）
-- **被修订**：无
+- **被修订**：[ADR-025](./025-self-host-first-deployment.md)（Admin 与 API 同源托管在 `/admin/`，`ADMIN_ORIGIN` 即服务器自身的公开地址）
 
 ## 背景
 

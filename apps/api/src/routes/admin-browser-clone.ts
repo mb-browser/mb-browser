@@ -27,7 +27,7 @@ adminBrowserCloneRouter.post('/:id/clone', async (c) => {
 
   try {
     const browser = await cloneBrowserFromSource(
-      c.env.BROWSERS_BUCKET,
+      c.env.STORAGE,
       c.env.DB,
       sourceBrowserId,
       body,

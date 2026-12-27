@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
+import { createPgSyncD1, initPgTemplate, type SyncRaw } from './pg-sync-d1.js'
 
 /**
  * 路由级测试用的 D1 替身：内存 SQLite + 全部迁移，SQL 语义（ON CONFLICT / RETURNING / changes）真实。
@@ -22,6 +23,27 @@ const tick = () => new Promise<void>(resolve => setImmediate(resolve))
 
 export interface SqliteD1 extends D1Database {
   raw: DatabaseSync
+}
+
+/**
+ * 测试库：默认 SQLite；`MB_TEST_DB=pg` 时换成 PGlite（ADR-025：整套 API 测试在两种库上各跑一遍）。
+ * `raw` 是同步接口，两种模式形状相同；测试里直接写的 SQL 必须是两种方言通用的写法。
+ */
+export interface TestD1 extends D1Database {
+  raw: SyncRaw
+  dialect: 'sqlite' | 'pg'
+}
+
+export const TEST_DB_DIALECT: 'sqlite' | 'pg' = process.env.MB_TEST_DB === 'pg' ? 'pg' : 'sqlite'
+
+if (TEST_DB_DIALECT === 'pg')
+  await initPgTemplate()
+
+export function createTestD1(): TestD1 {
+  if (TEST_DB_DIALECT === 'pg')
+    return createPgSyncD1()
+  const d1 = createSqliteD1()
+  return Object.assign(d1, { dialect: 'sqlite' as const }) as unknown as TestD1
 }
 
 export function createSqliteD1(): SqliteD1 {
@@ -100,13 +122,13 @@ export function createSqliteD1(): SqliteD1 {
 }
 
 /** 插入一个最小可用的用户与 Browser，返回 id。 */
-export function seedUserAndBrowser(d1: SqliteD1, opts: { userId?: string, browserId?: string, role?: string } = {}) {
+export function seedUserAndBrowser(d1: TestD1, opts: { userId?: string, browserId?: string, role?: string } = {}) {
   const userId = opts.userId ?? 'u1'
   const browserId = opts.browserId ?? 'b1'
   const now = new Date().toISOString()
-  d1.raw.prepare(`INSERT OR IGNORE INTO users (id, username, password_hash, role, created_at, updated_at) VALUES (?, ?, 'x', ?, ?, ?)`)
+  d1.raw.prepare(`INSERT INTO users (id, username, password_hash, role, created_at, updated_at) VALUES (?, ?, 'x', ?, ?, ?) ON CONFLICT DO NOTHING`)
     .run(userId, userId, opts.role ?? 'user', now, now)
-  d1.raw.prepare(`INSERT OR IGNORE INTO browsers (id, name, r2_prefix, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`)
+  d1.raw.prepare(`INSERT INTO browsers (id, name, storage_prefix, created_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`)
     .run(browserId, browserId, `browsers/${browserId}`, now, now)
   return { userId, browserId }
 }

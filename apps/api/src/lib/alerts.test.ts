@@ -9,7 +9,7 @@ describe('notifyAlert', () => {
 
   it('skips when url missing', async () => {
     const r = await notifyAlert({}, {
-      kind: 'd1_backup_fail',
+      kind: 'db_backup_fail',
       title: 't',
       body: 'b',
       at: 'x',
@@ -46,7 +46,7 @@ describe('notifyAlert', () => {
 
     const r = await notifyAlert(
       { ALERT_WEBHOOK_URL: 'https://hooks.example/alert' },
-      { kind: 'd1_backup_fail', title: 't', body: 'b', at: 'x', ctx: {} },
+      { kind: 'db_backup_fail', title: 't', body: 'b', at: 'x', ctx: {} },
     )
     expect(r).toEqual({ sent: false, skipped: false })
   })

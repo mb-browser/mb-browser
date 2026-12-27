@@ -86,7 +86,7 @@ export function buildAdminRedirectUri(origin: string, baseUrl: string): string {
   return new URL(base, origin).toString();
 }
 
-/** API 地址前缀：同源代理时为空串（走 Pages Functions），直连时为 VITE_API_BASE_URL。 */
+/** API 地址前缀：同源部署时为空串；开发时可用 VITE_API_BASE_URL 指向别处。 */
 export function normalizeApiBase(apiBase: string | undefined): string {
   return (apiBase ?? "").trim().replace(/\/+$/, "");
 }

@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
-import { LOG_EVENTS, type ClientLogUploadResponse, type DesktopCrashReport } from '@mb-browser/shared'
-import { getDefaultCloudflareAccount, rowToPublic } from '../lib/cloudflare-accounts.js'
+import { LOG_EVENTS, type ClientConfig, type ClientLogUploadResponse, type DesktopCrashReport } from '@mb-browser/shared'
+import { getDefaultStorageTarget } from '../lib/storage-targets.js'
 import {
   CLIENT_LOG_MAX_BYTES,
   CLIENT_LOG_MAX_PER_DAY,
@@ -30,11 +30,12 @@ export const DESKTOP_CRASH_MAX_PER_WINDOW = 30
 export const clientRouter = new Hono<AppEnv>()
 
 clientRouter.get('/config', async (c) => {
-  const account = await getDefaultCloudflareAccount(c.env.DB)
-  return c.json({
+  const target = await getDefaultStorageTarget(c.env.DB)
+  const config: ClientConfig = {
     version: 1,
-    defaultAccount: account ? rowToPublic(account) : null,
-  })
+    storage: target ? { name: target.name, bucket: target.bucket, prefix: target.prefix, uploadMode: target.upload_mode } : null,
+  }
+  return c.json(config)
 })
 
 /**
@@ -137,7 +138,7 @@ clientRouter.post('/logs', async (c) => {
 
   const now = new Date()
   const key = clientLogKey(user.sub, now, crypto.randomUUID().slice(0, 8))
-  await c.env.BROWSERS_BUCKET.put(key, data, {
+  await c.env.STORAGE.put(key, data, {
     httpMetadata: { contentType: 'application/zip' },
     customMetadata,
   })

@@ -4,14 +4,24 @@
   "license": "MIT",
   "private": true,
   "type": "module",
+  "exports": {
+    "./app": "./src/app.ts",
+    "./worker": "./src/worker.ts",
+    "./object-store": "./src/ports/object-store.ts",
+    "./object-store-contract": "./src/ports/object-store.contract.ts",
+    "./backup-kit": "./src/backup-kit.ts",
+    "./pg-kit": "./src/pg-kit.ts",
+    "./package.json": "./package.json"
+  },
   "scripts": {
     "dev": "wrangler d1 migrations apply mb-browser-db --local && wrangler dev --var ENVIRONMENT:local",
-    "deploy": "node ../../scripts/ensure-wrangler-config.mjs --require-remote && pnpm --filter @mb-browser/shared build && wrangler deploy",
+    "deploy": "node ../../scripts/ensure-wrangler-config.mjs --require-remote && node ../../scripts/build-admin.mjs && wrangler deploy",
     "types": "wrangler types",
     "prepare": "node ../../scripts/ensure-wrangler-config.mjs",
     "typecheck": "tsc --noEmit",
     "build": "wrangler deploy --dry-run --outdir=dist",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:pg": "vitest run -c vitest.pg.config.ts"
   },
   "dependencies": {
     "@mb-browser/shared": "workspace:*",
@@ -19,6 +29,7 @@
     "hono": "catalog:"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
     "@types/node": "catalog:",
     "tar": "^7.5.16",
     "typescript": "catalog:",

@@ -1,4 +1,5 @@
 import type { ClientLogUpload } from '@mb-browser/shared'
+import type { ObjectStore, StoredObject } from '../ports/object-store.js'
 
 export const CLIENT_LOG_PREFIX = 'client-logs/'
 export const CLIENT_LOG_RETENTION_DAYS = 30
@@ -43,7 +44,7 @@ export function isClientLogKey(key: string): boolean {
     && key.length <= 512
 }
 
-function toUpload(obj: R2Object): ClientLogUpload {
+function toUpload(obj: StoredObject): ClientLogUpload {
   const meta = obj.customMetadata ?? {}
   return {
     key: obj.key,
@@ -58,12 +59,12 @@ function toUpload(obj: R2Object): ClientLogUpload {
 }
 
 export async function listClientLogUploads(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   limit = 100,
   maxObjects = 10_000,
 ): Promise<ClientLogUpload[]> {
   // R2 按 key 升序返回；只取第一页会始终看到最旧的一批，必须翻页后按时间倒序截断。
-  const objects: R2Object[] = []
+  const objects: StoredObject[] = []
   let cursor: string | undefined
   do {
     const page = await bucket.list({
@@ -85,7 +86,7 @@ export async function listClientLogUploads(
 
 /** 删除超过保留期的诊断包；收集完 key 再批量删，避免 cursor 失效。 */
 export async function pruneClientLogUploads(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   nowMs: number = Date.now(),
 ): Promise<{ deleted: number }> {
   const cutoff = new Date(nowMs - CLIENT_LOG_RETENTION_DAYS * 24 * 60 * 60 * 1000)

@@ -27,10 +27,11 @@ export async function revokeSyncLock(db: D1Database, input: {
 }): Promise<boolean> {
   const [, deleted] = await db.batch([
     db.prepare(
-      `INSERT OR REPLACE INTO sync_lock_revocations (browser_id, instance_id, action, revoked_at)
+      `INSERT INTO sync_lock_revocations (browser_id, instance_id, action, revoked_at)
        SELECT browser_id, holder_instance_id, ?, ?
        FROM sync_locks
-       WHERE browser_id = ? AND holder_instance_id = ?`,
+       WHERE browser_id = ? AND holder_instance_id = ?
+       ON CONFLICT (browser_id, instance_id) DO UPDATE SET action = excluded.action, revoked_at = excluded.revoked_at`,
     ).bind(input.action, input.nowIso, input.browserId, input.holderInstanceId),
     db.prepare('DELETE FROM sync_locks WHERE browser_id = ? AND holder_instance_id = ?')
       .bind(input.browserId, input.holderInstanceId),

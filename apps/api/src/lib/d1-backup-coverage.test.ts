@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { createMockR2Bucket } from '../test/mock-r2-bucket.js'
+import { createMockObjectStore } from '../test/mock-object-store.js'
 import { pagedDb } from '../test/paged-d1.js'
 import {
   backupObjectPrefix,
@@ -81,11 +81,11 @@ describe('proxy profile grants are backed up', () => {
 
 describe('runD1Backup paging', () => {
   it('splits large tables into shards listed in the manifest without losing rows', async () => {
-    const bucket = createMockR2Bucket()
+    const bucket = createMockObjectStore()
     const total = D1_BACKUP_PAGE_SIZE * 2 + 7
     const rows = Array.from({ length: total }, (_, i) => ({ id: `log-${i}` }))
     const now = new Date('2026-09-16T05:00:00.000Z')
-    const result = await runD1Backup({ DB: pagedDb({ sync_log: rows, users: [{ id: 'u1' }] }), BROWSERS_BUCKET: bucket }, now)
+    const result = await runD1Backup({ DB: pagedDb({ sync_log: rows, users: [{ id: 'u1' }] }), STORAGE: bucket }, now)
     expect(result.ok).toBe(true)
     expect(result.rowCounts.sync_log).toBe(total)
 

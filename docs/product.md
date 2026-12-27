@@ -56,7 +56,7 @@ Admin / Desktop / CLI / 第三方
 | **生产就绪（一次性）** | 运维 | Admin **Setup** 检查清单；生产环境在 Admin 录入**平台级** R2 直连凭证（单一默认桶，见 ADR-008） | 仅配置**已创建好的** R2 访问方式，不绑定到单个 Browser |
 | **日常运维** | 操作员 | Admin / Desktop：管理 Browser、标签、配置、同步；Desktop 启动 CloakBrowser | **不涉及** Cloudflare 账号选择或绑定 |
 
-本地开发可在无 Cloudflare 登录的情况下运行 Worker 模拟器；上传可走 Worker 代理，无需填写 R2 密钥。见 [setup-guide.md](./setup-guide.md)。
+本地开发可在无 Cloudflare 登录的情况下运行 Worker 模拟器；上传可经服务器中转，无需填写 R2 密钥。见 [setup-guide.md](./setup-guide.md)。
 
 **已废弃的产品概念**（ADR-008）：按 Browser 绑定 Cloudflare 账号、Admin **Bind CF**。所有 Browser 共享平台默认 R2；运营上下文写在 **notes**，而非存储路由。
 

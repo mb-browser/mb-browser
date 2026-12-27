@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { createSqliteD1, seedUserAndBrowser } from './sqlite-d1.js'
+import { createTestD1, seedUserAndBrowser } from './sqlite-d1.js'
 
 describe('sqlite D1 fixture', () => {
   it('applies migrations and supports RETURNING / changes', async () => {
-    const d1 = createSqliteD1()
+    const d1 = createTestD1()
     seedUserAndBrowser(d1)
     const ins = await d1.prepare(`INSERT INTO sync_locks (browser_id, holder_instance_id, acquired_at, expires_at) VALUES (?, ?, ?, ?) RETURNING holder_instance_id`)
       .bind('b1', 'i1', 'a', 'z').all()

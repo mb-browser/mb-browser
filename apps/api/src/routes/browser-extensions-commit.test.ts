@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import { describe, expect, it, vi } from 'vitest'
-import { createMockR2Bucket } from '../test/mock-r2-bucket.js'
+import { createMockObjectStore } from '../test/mock-object-store.js'
 import { extensionStagingKey } from '../lib/browser-extensions.js'
 import { EXTENSION_MAX_ZIP_BYTES } from '../lib/browser-extension-normalize.js'
 
@@ -14,7 +14,7 @@ const { browserExtensionsRouter } = await import('./browser-extensions.js')
 /** commit 先 head() 检查 staging 大小，超限不读入内存。 */
 describe('POST /api/browsers/:id/extensions/commit size guard', () => {
   it('rejects an oversized staging object without reading its body', async () => {
-    const bucket = createMockR2Bucket()
+    const bucket = createMockObjectStore()
     const sha = 'a'.repeat(64)
     const key = extensionStagingKey('b1', sha)
     await bucket.put(key, new Uint8Array(EXTENSION_MAX_ZIP_BYTES + 1))
@@ -30,7 +30,7 @@ describe('POST /api/browsers/:id/extensions/commit size guard', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ originalSha256: sha }),
-    }, { DB: {} as D1Database, BROWSERS_BUCKET: bucket } as unknown as Env)
+    }, { DB: {} as D1Database, STORAGE: bucket } as unknown as Env)
 
     expect(res.status).toBe(400)
     expect(await res.json()).toMatchObject({ code: 'extension_invalid' })

@@ -29,10 +29,19 @@ Wrangler 按**文件名字典序**应用。`0001_schema.sql` 是唯一基线：�
 | `0023_package_launch_request_nonce.sql` | `package_license_launches.request_nonce` 与 `(license_id, request_nonce)` 部分唯一索引（activate 按 nonce 幂等，客户端可安全重试） |
 | `0024_package_launch_replay_snapshot.sql` | `package_license_launches` 增加签发时的 `max_launches_at_issue` / `license_expires_at_at_issue` 快照与 `replayed_at`（重放令牌与原令牌一致；已重放的记录不再退次） |
 | `0025_package_launch_snapshot_backfill.sql` | 回填 0024 之前带 `request_nonce` 的启动记录的签发快照 |
+| `0026_oauth_identities_and_trial.sql` | GitHub OAuth 身份、OAuth 短期状态、试用账号到期字段（ADR-023） |
+| `0027_storage_targets.sql` | `cloudflare_accounts` → `storage_targets`（`account_id` 换算成 endpoint，`use_worker_proxy` → `upload_mode`）；`browsers.r2_prefix` → `storage_prefix`；备份状态键 `d1_backup_last_*` → `db_backup_last_*`（ADR-025） |
 
 ## 规则
 
-**已 apply 的文件禁止 rewrite。** `0001` 只承载 fresh install，且在第二次 rebaseline 后重新冻结；任何新增变更从下一个编号按字典序追加（当前 `0025` 已占用，下一文件自 `0026_*.sql` 起）。
+**已 apply 的文件禁止 rewrite。** `0001` 只承载 fresh install，且在第二次 rebaseline 后重新冻结；任何新增变更从下一个编号按字典序追加（当前 `0027` 已占用，下一文件自 `0028_*.sql` 起）。
+
+**与 `../migrations-pg/` 成对维护（ADR-025）。** 每个新迁移都要在两个目录各提交一份，文件名完全相同：
+
+- PostgreSQL 版本：`INTEGER` 写 `BIGINT`；时间列仍是 `TEXT`，默认值写 `to_char(timezone('UTC', now()), 'YYYY-MM-DD HH24:MI:SS')`（对应 SQLite 的 `datetime('now')`）；布尔仍是 `INTEGER 0/1`。
+- 只有一边需要做事时（例如 SQLite 改列要重建表），另一边也要放同名文件，内容可以只写 `SELECT 1;`，两边按文件名记账才能对齐。
+- `apps/api/src/test/schema-parity.test.ts` 比对两边跑完后的表、列、主键、唯一约束与 `idx_*` 索引，以及文件名集合；不一致即失败。
+- `migrations-pg/0001_schema.sql` 是等价于 SQLite 最终 schema 的基线，`0002`–`0026` 为占位。
 
 历史说明：上一轮的 `0002`–`0008` 已被 rebaseline 吸收进 `0001`，这些文件名不会再出现，避免与旧库的 apply 记录冲突。
 

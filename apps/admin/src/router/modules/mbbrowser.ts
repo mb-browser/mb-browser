@@ -125,12 +125,12 @@ export default {
       },
     },
     {
-      path: '/mbbrowser/cloudflare',
-      name: 'MbCloudflare',
-      component: () => import('@/views/mbbrowser/cloudflare.vue'),
+      path: '/mbbrowser/storage',
+      name: 'MbStorage',
+      component: () => import('@/views/mbbrowser/storage.vue'),
       meta: {
-        title: 'Cloudflare',
-        titleKey: 'mbbrowser.nav.cloudflare',
+        title: '对象存储',
+        titleKey: 'mbbrowser.nav.storage',
         roles: ['admin'],
       },
     },

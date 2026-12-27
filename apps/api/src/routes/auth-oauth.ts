@@ -15,7 +15,7 @@ import {
   type OAuthProvidersResponse,
 } from '@mb-browser/shared'
 import { getTokenTtlSeconds } from '../lib/app-settings.js'
-import { getJwtSecret, proxySharedSecret } from '../lib/env.js'
+import { getJwtSecret } from '../lib/env.js'
 import { apiError, parseJsonObject } from '../lib/http.js'
 import { apiLogger } from '../lib/logger.js'
 import {
@@ -42,7 +42,7 @@ import {
 } from '../lib/oauth-providers.js'
 import { isUsablePasswordHash } from '../lib/password.js'
 import {
-  clientIpFromHeaders,
+  requestClientIp,
   consumeD1Bucket,
   OAUTH_MAX_ATTEMPTS,
   OAUTH_WINDOW_MS,
@@ -76,7 +76,7 @@ function noStore(c: Ctx): void {
 
 /** 按 IP 的令牌桶；返回 429 响应或 null。 */
 async function rateLimit(c: Ctx, bucket: string): Promise<Response | null> {
-  const ip = rateLimitIpKey(clientIpFromHeaders({ get: name => c.req.header(name) }, proxySharedSecret(c.env)))
+  const ip = rateLimitIpKey(requestClientIp(c))
   const decision = await consumeD1Bucket(c.env.DB, `oauth:${bucket}:ip:${ip}`, Date.now(), OAUTH_WINDOW_MS, OAUTH_MAX_ATTEMPTS)
   if (decision.allowed)
     return null
@@ -285,7 +285,7 @@ export function createOAuthRouter(deps: OAuthRouterDeps = {}) {
   /** 一次性登录码 + PKCE verifier → 会话。响应结构与 POST /login 相同（{ success, data }）。 */
   router.post('/exchange', async (c) => {
     getJwtSecret(c.env)
-    const ip = rateLimitIpKey(clientIpFromHeaders({ get: name => c.req.header(name) }, proxySharedSecret(c.env)))
+    const ip = rateLimitIpKey(requestClientIp(c))
     const decision = await consumeD1Bucket(c.env.DB, `oauth:exchange:ip:${ip}`, Date.now(), OAUTH_WINDOW_MS, OAUTH_MAX_ATTEMPTS)
     if (!decision.allowed) {
       c.header('Retry-After', String(decision.retryAfterSeconds))

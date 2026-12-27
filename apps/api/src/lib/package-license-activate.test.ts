@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createSqliteD1 } from '../test/sqlite-d1.js'
+import { createTestD1 } from '../test/sqlite-d1.js'
 import {
   activatePackageLicense,
   createPackageLicense,
@@ -24,9 +24,9 @@ async function createEnv(): Promise<LicenseEnv & { publicKey: string }> {
 }
 
 async function setup(create: { maxLaunches?: number, bindMode?: 'single' | 'none' } = {}) {
-  const db = createSqliteD1()
+  const db = createTestD1()
   db.raw.prepare(`INSERT INTO users (id, username, password_hash, role, created_at, updated_at) VALUES ('u1', 'admin', 'x', 'admin', '', '')`).run()
-  db.raw.prepare(`INSERT INTO browsers (id, name, r2_prefix, created_at, updated_at) VALUES ('b1','b1','browsers/b1','','')`).run()
+  db.raw.prepare(`INSERT INTO browsers (id, name, storage_prefix, created_at, updated_at) VALUES ('b1','b1','browsers/b1','','')`).run()
   const env = await createEnv()
   const created = await createPackageLicense({
     db,
@@ -142,7 +142,7 @@ describe('license secrets not configured', () => {
   })
 
   it('public activate route answers 503 with a stable code instead of 500', async () => {
-    const db = createSqliteD1()
+    const db = createTestD1()
     const app = new Hono<{ Bindings: Env }>()
     app.route('/api/package-licenses', packageLicensesRouter)
     const res = await app.request('/api/package-licenses/activate', {
@@ -233,9 +233,9 @@ describe('reset-machine with a target that matches nothing', () => {
 
 describe('lease grants under concurrency', () => {
   it('another request consumed part of the remaining launches first: grant what is left instead of reporting exhausted', async () => {
-    const db = createSqliteD1()
+    const db = createTestD1()
     db.raw.prepare(`INSERT INTO users (id, username, password_hash, role, created_at, updated_at) VALUES ('u1', 'admin', 'x', 'admin', '', '')`).run()
-    db.raw.prepare(`INSERT INTO browsers (id, name, r2_prefix, created_at, updated_at) VALUES ('b1','b1','browsers/b1','','')`).run()
+    db.raw.prepare(`INSERT INTO browsers (id, name, storage_prefix, created_at, updated_at) VALUES ('b1','b1','browsers/b1','','')`).run()
     const env = await createEnv()
     const created = await createPackageLicense({
       db,

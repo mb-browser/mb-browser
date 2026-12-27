@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createSqliteD1 } from '../test/sqlite-d1.js'
+import { createTestD1 } from '../test/sqlite-d1.js'
 import { tryAcquireSyncLock } from './sync-lock-holder.js'
 import {
   isSyncLockRevoked,
@@ -15,8 +15,8 @@ const NOW = Date.parse('2026-12-26T00:00:00.000Z')
 const iso = (ms: number) => new Date(ms).toISOString()
 
 function setup() {
-  const db = createSqliteD1()
-  db.raw.prepare(`INSERT INTO browsers (id, name, r2_prefix, created_at, updated_at) VALUES (?, 'b1', 'browsers/b1', '', '')`).run(B)
+  const db = createTestD1()
+  db.raw.prepare(`INSERT INTO browsers (id, name, storage_prefix, created_at, updated_at) VALUES (?, 'b1', 'browsers/b1', '', '')`).run(B)
   const acquire = (instanceId: string, nowMs = NOW) => tryAcquireSyncLock(db, {
     browserId: B,
     instanceId,

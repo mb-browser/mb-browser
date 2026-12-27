@@ -58,8 +58,8 @@ const rows = computed(() => {
     { key: 'syncSessionP50', label: t('mbbrowser.metrics.fields.syncSessionP50'), value: formatMs(m.syncSessionDuration?.p50Ms ?? null) },
     { key: 'syncSessionP95', label: t('mbbrowser.metrics.fields.syncSessionP95'), value: formatMs(m.syncSessionDuration?.p95Ms ?? null) },
     { key: 'syncSessionCount', label: t('mbbrowser.metrics.fields.syncSessionCount'), value: m.syncSessionDuration?.count ?? 0 },
-    { key: 'lastD1BackupAt', label: t('mbbrowser.metrics.fields.lastD1BackupAt'), value: formatDateValue(m.lastD1BackupAt) },
-    { key: 'lastD1BackupOk', label: t('mbbrowser.metrics.fields.lastD1BackupOk'), value: formatBool(m.lastD1BackupOk) },
+    { key: 'lastDbBackupAt', label: t('mbbrowser.metrics.fields.lastDbBackupAt'), value: formatDateValue(m.lastDbBackupAt) },
+    { key: 'lastDbBackupOk', label: t('mbbrowser.metrics.fields.lastDbBackupOk'), value: formatBool(m.lastDbBackupOk) },
   ]
 })
 

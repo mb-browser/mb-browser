@@ -1055,6 +1055,20 @@ html.dark .mb-select {
   color: hsl(var(--muted-foreground));
 }
 
+/* ADR-025：登录页的服务器地址（默认折叠为一行） */
+.mb-login-server {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 22px;
+  padding-top: 14px;
+  border-top: 1px solid var(--mb-hairline);
+}
+
+.mb-login-server + .mb-login-foot {
+  margin-top: 14px;
+}
+
 .mb-login-foot {
   display: flex;
   align-items: center;

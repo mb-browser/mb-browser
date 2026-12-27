@@ -109,7 +109,7 @@ pnpm --filter @mb-browser/desktop dev
 ## 登录与 API 地址
 
 - **开发**：`pnpm dev:desktop` 使用 `apps/desktop/.env.development` 中的 `VITE_API_BASE_URL`（默认 `http://127.0.0.1:8787`）。本地默认账号：`admin` / `IgNDM84KjGxrcWyT`（`ensureDefaultAdmin`）。
-- **生产打包**：API 地址写在 `apps/desktop/.env.production`，打进包内；**登录页与设置中不可改** Worker URL。
+- **生产打包**：默认 API 地址写在 `apps/desktop/.env.production`，打进包内；用户可在登录页或设置里切换到自建服务器（ADR-025）。
 - **设置**：仅登录后可见；主题 / 主题色 / 语言同步到 `GET|PATCH /api/me/preferences`。
 
 ## macOS 安装包（.app / .dmg）

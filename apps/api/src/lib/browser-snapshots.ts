@@ -26,6 +26,8 @@ import { acquireServerSyncLock, releaseServerSyncLock, type ServerLockOp } from 
 import { materializeBundleFromVersion, type MaterializeResult } from './sync-materialize.js'
 import { apiLogger } from './logger.js'
 import { STALE_HEARTBEAT_MS } from './metrics.js'
+import type { ObjectStore } from '../ports/object-store.js'
+import { sqlDateTime } from './sql-time.js'
 
 function rowToBrowserSnapshot(row: Record<string, unknown>): BrowserSnapshot {
   return {
@@ -137,7 +139,7 @@ export class BundleStaleError extends Error {
  * 就地同步物化一次；head 以 bundle 为准或物化不成则抛 BundleStaleError。
  * 没有 head 的 Browser 没有可比对的版本，直接放行。调用方须已持有服务端锁。
  */
-export async function ensureBundleMatchesHead(bucket: R2Bucket, browserId: string, env?: Env): Promise<void> {
+export async function ensureBundleMatchesHead(bucket: ObjectStore, browserId: string, env?: Env): Promise<void> {
   const head = await readSyncHead(bucket, browserId)
   if (!head)
     return
@@ -167,7 +169,7 @@ export async function ensureBundleMatchesHead(bucket: R2Bucket, browserId: strin
 }
 
 async function pruneOldSnapshots(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   db: D1Database,
   browserId: string,
 ): Promise<void> {
@@ -186,7 +188,7 @@ async function pruneOldSnapshots(
 }
 
 export async function createSnapshotFromCurrentBundle(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   db: D1Database,
   browserId: string,
   bundleKeyPath: string,
@@ -207,14 +209,14 @@ export async function createSnapshotFromCurrentBundle(
 
   await db.prepare(
     `INSERT INTO browser_snapshots (id, browser_id, r2_key, size_bytes, source_instance_id, created_at)
-     VALUES (?, ?, ?, ?, ?, datetime('now'))`,
-  ).bind(snapshotId, browserId, r2Key, size, instanceId).run()
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  ).bind(snapshotId, browserId, r2Key, size, instanceId, sqlDateTime()).run()
 
   await pruneOldSnapshots(bucket, db, browserId)
 }
 
 export async function createManualSnapshotFromBundle(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   db: D1Database,
   browserId: string,
   env?: Env,
@@ -235,8 +237,8 @@ export async function createManualSnapshotFromBundle(
 
   await db.prepare(
     `INSERT INTO browser_snapshots (id, browser_id, r2_key, size_bytes, source_instance_id, created_at)
-     VALUES (?, ?, ?, ?, ?, datetime('now'))`,
-  ).bind(snapshotId, browserId, r2Key, size, 'admin-manual').run()
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  ).bind(snapshotId, browserId, r2Key, size, 'admin-manual', sqlDateTime()).run()
 
   await pruneOldSnapshots(bucket, db, browserId)
 
@@ -249,7 +251,7 @@ export async function createManualSnapshotFromBundle(
 }
 
 export async function deleteBrowserSnapshot(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   db: D1Database,
   browserId: string,
   snapshotId: string,
@@ -266,7 +268,7 @@ export async function deleteBrowserSnapshot(
 }
 
 /** 删除 storage-state 并清掉 manifest 里的时间戳（没有 manifest 时不新建）。 */
-export async function invalidateStorageState(bucket: R2Bucket, browserId: string): Promise<void> {
+export async function invalidateStorageState(bucket: ObjectStore, browserId: string): Promise<void> {
   await bucket.delete(storageStateKey(browserId))
   const existing = await bucket.get(manifestKey(browserId))
   if (!existing)
@@ -282,7 +284,7 @@ export async function invalidateStorageState(bucket: R2Bucket, browserId: string
 }
 
 export async function restoreBrowserSnapshotToCloud(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   db: D1Database,
   browserId: string,
   snapshotId: string,

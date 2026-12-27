@@ -153,11 +153,9 @@ export function planLicenseSecrets(input: {
   return { ...plan, publicKey: resolvedPublicKey }
 }
 
-export const CORE_SECRET_NAMES = ['JWT_SECRET', 'CONFIG_ENCRYPTION_KEY', 'INITIAL_ADMIN_PASSWORD', 'PROXY_SHARED_SECRET'] as const
+export const CORE_SECRET_NAMES = ['JWT_SECRET', 'CONFIG_ENCRYPTION_KEY', 'INITIAL_ADMIN_PASSWORD'] as const
 /** 与 Worker 的 INITIAL_ADMIN_PASSWORD_MIN_LENGTH 一致：过短的口令 Worker 不会用它创建管理员。 */
 export const INITIAL_ADMIN_PASSWORD_MIN_LENGTH = 12
-/** 代理 secret 等同于「可伪造客户端 IP」的凭据，不接受可猜的短值。 */
-export const PROXY_SHARED_SECRET_MIN_LENGTH = 24
 /** 覆盖后 D1 里已加密的 R2 凭据等无法解密。 */
 const CORE_CONFIRM = new Set<string>(['CONFIG_ENCRYPTION_KEY'])
 
@@ -166,7 +164,6 @@ export function planCoreSecrets(input: {
   rotate: readonly string[]
   configEncryptionKey: string
   initialAdminPassword?: string
-  proxySharedSecret?: string
   generateJwt: () => string
 }): SecretPlan {
   const plan = emptyPlan()
@@ -207,25 +204,6 @@ export function planCoreSecrets(input: {
       plan.errors.push(`INITIAL_ADMIN_PASSWORD must be at least ${INITIAL_ADMIN_PASSWORD_MIN_LENGTH} characters (the Worker refuses to create the admin with a shorter one).`)
     else
       plan.uploads.push({ name: 'INITIAL_ADMIN_PASSWORD', value: adminPassword, source: 'provided' })
-  }
-
-  const proxySecret = input.proxySharedSecret?.trim() ?? ''
-  if (existing.has('PROXY_SHARED_SECRET') && !rotate.has('PROXY_SHARED_SECRET')) {
-    if (proxySecret)
-      plan.skipped.push('PROXY_SHARED_SECRET')
-  }
-  else if (proxySecret) {
-    if (proxySecret.length < PROXY_SHARED_SECRET_MIN_LENGTH) {
-      plan.errors.push(`PROXY_SHARED_SECRET must be at least ${PROXY_SHARED_SECRET_MIN_LENGTH} characters (e.g. \`openssl rand -base64 32\`).`)
-    }
-    else {
-      if (existing.has('PROXY_SHARED_SECRET'))
-        plan.notes.push('Rotating PROXY_SHARED_SECRET: redeploy Admin with the same value (PROXY_SHARED_SECRET=... pnpm deploy:admin ...), or the Worker ignores the client IP forwarded by the proxy until you do.')
-      plan.uploads.push({ name: 'PROXY_SHARED_SECRET', value: proxySecret, source: 'provided' })
-    }
-  }
-  else if (rotate.has('PROXY_SHARED_SECRET')) {
-    plan.errors.push('--rotate PROXY_SHARED_SECRET needs a value: set the PROXY_SHARED_SECRET environment variable.')
   }
 
   if (plan.errors.length > 0)

@@ -27,7 +27,7 @@ const en: typeof zh = {
       loading: "Loading..."
     },
     login: {
-      tagline: "A control plane for many persistent browser instances, backed by Cloudflare.",
+      tagline: "A self-hostable control plane for many persistent browser instances.",
       signInTitle: "Sign in to the console",
       username: "Account",
       usernameRequired: "Please enter your account",

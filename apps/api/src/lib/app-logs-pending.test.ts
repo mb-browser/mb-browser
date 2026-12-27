@@ -8,28 +8,28 @@ import {
   pruneHotAppLogs,
 } from './app-logs.js'
 import { getAppSetting } from './app-settings.js'
-import { createMockR2Bucket } from '../test/mock-r2-bucket.js'
-import { createSqliteD1 } from '../test/sqlite-d1.js'
+import { createMockObjectStore } from '../test/mock-object-store.js'
+import { createTestD1 } from '../test/sqlite-d1.js'
 
-function insertLog(d1: ReturnType<typeof createSqliteD1>, id: string, ts: string): void {
+function insertLog(d1: ReturnType<typeof createTestD1>, id: string, ts: string): void {
   d1.raw.prepare(
     `INSERT INTO app_logs (id, ts, level, name, msg, created_at) VALUES (?, ?, 'warn', 'api', ?, ?)`,
   ).run(id, ts, `msg-${id}`, ts)
 }
 
-const count = (d1: ReturnType<typeof createSqliteD1>) =>
+const count = (d1: ReturnType<typeof createTestD1>) =>
   (d1.raw.prepare('SELECT COUNT(*) AS n FROM app_logs').get() as { n: number }).n
 /** 归档后行仍在热库，只是带上 archived_at；「待归档」才是原先断言里的行数。 */
-const unarchived = (d1: ReturnType<typeof createSqliteD1>) =>
+const unarchived = (d1: ReturnType<typeof createTestD1>) =>
   (d1.raw.prepare('SELECT COUNT(*) AS n FROM app_logs WHERE archived_at IS NULL').get() as { n: number }).n
 
 describe('archivePendingAppLogMonths', () => {
   it('archives every complete month not yet archived, in order, and records the watermark', async () => {
-    const d1 = createSqliteD1()
+    const d1 = createTestD1()
     insertLog(d1, 'a', '2026-06-15T00:00:00.000Z')
     insertLog(d1, 'b', '2026-07-02T00:00:00.000Z')
     insertLog(d1, 'c', '2026-09-03T00:00:00.000Z') // 当前月，不归档
-    const bucket = createMockR2Bucket()
+    const bucket = createMockObjectStore()
 
     const result = await archivePendingAppLogMonths(d1, bucket, new Date('2026-09-16T03:00:00.000Z'))
     expect(result.ok).toBe(true)
@@ -43,9 +43,9 @@ describe('archivePendingAppLogMonths', () => {
   })
 
   it('a failed month is retried on a later day (not only on the 1st) and stops the watermark', async () => {
-    const d1 = createSqliteD1()
+    const d1 = createTestD1()
     insertLog(d1, 'a', '2026-08-10T00:00:00.000Z')
-    const bucket = createMockR2Bucket()
+    const bucket = createMockObjectStore()
     const undo = bucket.failOn('put', key => key === archiveObjectKey('2026-08'))
 
     const first = await archivePendingAppLogMonths(d1, bucket, new Date('2026-09-01T03:00:00.000Z'))
@@ -63,19 +63,19 @@ describe('archivePendingAppLogMonths', () => {
   })
 
   it('nothing to archive → watermark advances to the previous month', async () => {
-    const d1 = createSqliteD1()
-    const result = await archivePendingAppLogMonths(d1, createMockR2Bucket(), new Date('2026-09-16T03:00:00.000Z'))
+    const d1 = createTestD1()
+    const result = await archivePendingAppLogMonths(d1, createMockObjectStore(), new Date('2026-09-16T03:00:00.000Z'))
     expect(result.ok).toBe(true)
     expect(await getAppSetting(d1, APP_LOG_ARCHIVED_THROUGH_KEY)).toBe('2026-08')
   })
 })
 
 describe('pruneHotAppLogs only deletes archived rows', () => {
-  const mark = (d1: ReturnType<typeof createSqliteD1>, id: string) =>
+  const mark = (d1: ReturnType<typeof createTestD1>, id: string) =>
     d1.raw.prepare(`UPDATE app_logs SET archived_at = '2026-06-01T03:00:00.000Z' WHERE id = ?`).run(id)
 
   it('keeps rows that have not been archived even past the hot retention', async () => {
-    const d1 = createSqliteD1()
+    const d1 = createTestD1()
     insertLog(d1, 'old-archived', '2026-05-10T00:00:00.000Z')
     insertLog(d1, 'old-unarchived', '2026-06-10T00:00:00.000Z')
     insertLog(d1, 'recent', '2026-09-10T00:00:00.000Z')
@@ -88,19 +88,19 @@ describe('pruneHotAppLogs only deletes archived rows', () => {
   })
 
   it('nothing archived → deletes nothing', async () => {
-    const d1 = createSqliteD1()
+    const d1 = createTestD1()
     insertLog(d1, 'old', '2026-01-10T00:00:00.000Z')
     expect((await pruneHotAppLogs(d1, Date.parse('2026-09-16T00:00:00.000Z'))).deleted).toBe(0)
   })
 })
 
 describe('the hot store keeps 45 days across the monthly archive', () => {
-  const ids = (d1: ReturnType<typeof createSqliteD1>) =>
+  const ids = (d1: ReturnType<typeof createTestD1>) =>
     (d1.raw.prepare('SELECT id FROM app_logs ORDER BY ts').all() as Array<{ id: string }>).map(r => r.id)
 
   it('on the 1st, yesterday\'s logs are archived and still queryable; they leave only after 45 days', async () => {
-    const d1 = createSqliteD1()
-    const bucket = createMockR2Bucket()
+    const d1 = createTestD1()
+    const bucket = createMockObjectStore()
     insertLog(d1, 'aug-10', '2026-08-10T00:00:00.000Z')
     insertLog(d1, 'aug-31', '2026-08-31T23:00:00.000Z')
     insertLog(d1, 'sep-01', '2026-09-01T01:00:00.000Z')
@@ -129,10 +129,10 @@ describe('the hot store keeps 45 days across the monthly archive', () => {
 
 describe('late rows for an already archived month', () => {
   it('re-archiving merges with the existing archive instead of overwriting it', async () => {
-    const d1 = createSqliteD1()
+    const d1 = createTestD1()
     insertLog(d1, 'early-1', '2026-11-03T00:00:00.000Z')
     insertLog(d1, 'early-2', '2026-11-20T00:00:00.000Z')
-    const bucket = createMockR2Bucket()
+    const bucket = createMockObjectStore()
     const first = await archivePendingAppLogMonths(d1, bucket, new Date('2026-12-02T03:00:00.000Z'))
     expect(first.archived.map(r => r.yyyyMm)).toEqual(['2026-11'])
     expect(unarchived(d1)).toBe(0)
@@ -154,14 +154,14 @@ describe('late rows for an already archived month', () => {
 
 describe('archiveAppLogsMonth pages rows', () => {
   it('archives more rows than one page and the gzip contains them all in order', async () => {
-    const d1 = createSqliteD1()
+    const d1 = createTestD1()
     const total = 2_345
     for (let i = 0; i < total; i++) {
       const sec = String(i % 60).padStart(2, '0')
       const min = String(Math.floor(i / 60) % 60).padStart(2, '0')
       insertLog(d1, `id-${String(i).padStart(5, '0')}`, `2026-08-01T10:${min}:${sec}.000Z`)
     }
-    const bucket = createMockR2Bucket()
+    const bucket = createMockObjectStore()
     const result = await archiveAppLogsMonth(d1, bucket, '2026-08', {
       startIso: '2026-08-01T00:00:00.000Z',
       endIso: '2026-09-01T00:00:00.000Z',
@@ -180,12 +180,12 @@ describe('archiveAppLogsMonth pages rows', () => {
 
 describe('archive retry does not duplicate rows', () => {
   const RANGE = { startIso: '2026-11-01T00:00:00.000Z', endIso: '2026-12-01T00:00:00.000Z' }
-  const archivedMsgs = async (bucket: ReturnType<typeof createMockR2Bucket>) => {
+  const archivedMsgs = async (bucket: ReturnType<typeof createMockObjectStore>) => {
     const obj = await bucket.get(archiveObjectKey('2026-11'))
     return gunzipSync(Buffer.from(await obj!.arrayBuffer())).toString('utf8').trim().split('\n').map(l => JSON.parse(l).msg as string)
   }
   /** 让 app_logs 的「标记已归档」失败 n 次：模拟「R2 已写、D1 更新失败」。 */
-  function failingMarks(d1: ReturnType<typeof createSqliteD1>, times: number): D1Database {
+  function failingMarks(d1: ReturnType<typeof createTestD1>, times: number): D1Database {
     let left = times
     return new Proxy(d1, {
       get(target, prop, receiver) {
@@ -203,10 +203,10 @@ describe('archive retry does not duplicate rows', () => {
   }
 
   it('R2 written, D1 mark failed, then retried: every row appears exactly once and all rows end up marked', async () => {
-    const d1 = createSqliteD1()
+    const d1 = createTestD1()
     insertLog(d1, 'a', '2026-11-03T00:00:00.000Z')
     insertLog(d1, 'b', '2026-11-20T00:00:00.000Z')
-    const bucket = createMockR2Bucket()
+    const bucket = createMockObjectStore()
 
     const first = await archiveAppLogsMonth(failingMarks(d1, 1), bucket, '2026-11', RANGE)
     expect(first.ok).toBe(false)
@@ -221,9 +221,9 @@ describe('archive retry does not duplicate rows', () => {
   })
 
   it('a retry that also sees new late rows appends only those', async () => {
-    const d1 = createSqliteD1()
+    const d1 = createTestD1()
     insertLog(d1, 'a', '2026-11-03T00:00:00.000Z')
-    const bucket = createMockR2Bucket()
+    const bucket = createMockObjectStore()
     await archiveAppLogsMonth(failingMarks(d1, 1), bucket, '2026-11', RANGE, { pageSize: 1 })
     insertLog(d1, 'late', '2026-11-30T00:00:00.000Z')
 
@@ -234,8 +234,8 @@ describe('archive retry does not duplicate rows', () => {
   })
 
   it('archive lines in the older format (no id) are kept as they are', async () => {
-    const d1 = createSqliteD1()
-    const bucket = createMockR2Bucket()
+    const d1 = createTestD1()
+    const bucket = createMockObjectStore()
     const { gzipSync } = await import('node:zlib')
     await bucket.put(archiveObjectKey('2026-11'), gzipSync(`${JSON.stringify({ v: 2, ts: '2026-11-01T00:00:00.000Z', msg: 'msg-legacy' })}\n`))
     insertLog(d1, 'new', '2026-11-05T00:00:00.000Z')

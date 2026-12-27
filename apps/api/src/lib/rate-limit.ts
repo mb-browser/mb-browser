@@ -1,3 +1,5 @@
+import { peerIp } from './env.js'
+
 export const LOGIN_WINDOW_MS = 60_000
 export const LOGIN_MAX_ATTEMPTS = 5
 /** 同一用户名每窗口超过该次数只告警（不再拒绝）。 */
@@ -58,20 +60,21 @@ export async function bumpLoginCounter(
   nowMs: number,
   opts: { threshold: number, lockMs: number, windowMs: number },
 ): Promise<LoginCounterState> {
-  const reset = `((locked_until IS NOT NULL AND locked_until <= ?2)
-      OR (locked_until IS NULL AND ?2 - COALESCE(window_started_at, 0) >= ?5))`
+  // DO UPDATE 里引用原行的列要带表名：PostgreSQL 否则与 excluded 的同名列歧义（SQLite 两种写法都接受）
+  const reset = `((login_lockouts.locked_until IS NOT NULL AND login_lockouts.locked_until <= ?2)
+      OR (login_lockouts.locked_until IS NULL AND ?2 - COALESCE(login_lockouts.window_started_at, 0) >= ?5))`
   const row = await db
     .prepare(
       `INSERT INTO login_lockouts (username, fail_count, locked_until, window_started_at)
        VALUES (?1, 1, CASE WHEN ?3 <= 1 THEN ?2 + ?4 END, ?2)
        ON CONFLICT(username) DO UPDATE SET
-         fail_count = CASE WHEN ${reset} THEN 1 ELSE fail_count + 1 END,
+         fail_count = CASE WHEN ${reset} THEN 1 ELSE login_lockouts.fail_count + 1 END,
          locked_until = CASE
            WHEN ${reset} THEN (CASE WHEN ?3 <= 1 THEN ?2 + ?4 END)
-           WHEN locked_until IS NOT NULL THEN locked_until
-           WHEN fail_count + 1 >= ?3 THEN ?2 + ?4
+           WHEN login_lockouts.locked_until IS NOT NULL THEN login_lockouts.locked_until
+           WHEN login_lockouts.fail_count + 1 >= ?3 THEN ?2 + ?4
          END,
-         window_started_at = CASE WHEN ${reset} THEN ?2 ELSE window_started_at END
+         window_started_at = CASE WHEN ${reset} THEN ?2 ELSE login_lockouts.window_started_at END
        RETURNING fail_count AS failCount, locked_until AS lockedUntil`,
     )
     .bind(key, nowMs, opts.threshold, opts.lockMs, opts.windowMs)
@@ -101,8 +104,12 @@ export async function consumeD1Bucket(
       `INSERT INTO rate_limit_buckets (bucket_key, window_started_at, count)
        VALUES (?1, ?2, 1)
        ON CONFLICT(bucket_key) DO UPDATE SET
-         count = CASE WHEN ?2 - window_started_at >= ?3 THEN 1 ELSE MIN(count + 1, ?4 + 1) END,
-         window_started_at = CASE WHEN ?2 - window_started_at >= ?3 THEN ?2 ELSE window_started_at END
+         count = CASE
+           WHEN ?2 - rate_limit_buckets.window_started_at >= ?3 THEN 1
+           WHEN rate_limit_buckets.count + 1 > ?4 + 1 THEN ?4 + 1
+           ELSE rate_limit_buckets.count + 1
+         END,
+         window_started_at = CASE WHEN ?2 - rate_limit_buckets.window_started_at >= ?3 THEN ?2 ELSE rate_limit_buckets.window_started_at END
        RETURNING window_started_at AS windowStartedAt, count`,
     )
     .bind(bucketKey, nowMs, windowMs, limit)
@@ -127,27 +134,18 @@ export function constantTimeEqual(a: string, b: string): boolean {
   return diff === 0
 }
 
-export const PROXY_CLIENT_IP_HEADER = 'X-MB-Client-IP'
-export const PROXY_SECRET_HEADER = 'X-MB-Proxy-Secret'
-
 /**
- * Admin 的 Pages Function 转发到 Worker 是子请求，Worker 看到的 CF-Connecting-IP 可能不是真实客户端。
- * 代理把真实 IP 放在 X-MB-Client-IP 并附共享 secret；只有 secret 已配置且匹配时才采信，
- * 否则任何人都能伪造该头绕过按 IP 的限流。
+ * ADR-025：请求方 IP。对端地址由运行入口注入（`CLIENT_IP`：Worker 取 CF-Connecting-IP，
+ * Node 取 socket 地址或按 MB_TRUST_PROXY 取 X-Forwarded-For），业务代码不读任何平台专属头。
+ * Admin 与 API 同源（Worker 静态资源 / 服务端 `/admin/`），没有中间转发层要采信。
  */
-export function clientIpFromHeaders(
-  headers: { get: (name: string) => string | undefined },
-  proxySharedSecret?: string,
-): string {
-  if (proxySharedSecret) {
-    const presented = headers.get(PROXY_SECRET_HEADER)
-    const forwarded = headers.get(PROXY_CLIENT_IP_HEADER)?.trim()
-    if (presented && forwarded && constantTimeEqual(presented, proxySharedSecret))
-      return forwarded
-  }
-  return headers.get('CF-Connecting-IP')
-    ?? headers.get('X-Forwarded-For')?.split(',')[0]?.trim()
-    ?? 'local'
+export function resolveClientIp(options: { peerIp?: string | null } = {}): string {
+  return options.peerIp?.trim() || 'local'
+}
+
+/** 路由里取请求方 IP 的便捷写法。 */
+export function requestClientIp(c: { env: Env }): string {
+  return resolveClientIp({ peerIp: peerIp(c.env) })
 }
 
 function parseIpv4(value: string): number[] | null {

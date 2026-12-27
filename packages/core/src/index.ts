@@ -51,7 +51,8 @@ export {
   persistFileSettings,
 } from './settings/file-store.js'
 export { resolveMachineId } from './settings/machine-id.js'
-export { createPinnedApiBaseUrlStore } from './settings/pinned-api-base-url.js'
+export { createDesktopSettingsStore, type DesktopServerInfo, type DesktopSettingsStore } from './settings/desktop-settings-store.js'
+export { probeServer, ServerProbeError, SERVER_PROBE_TIMEOUT_MS, type ServerProbeErrorCode, type ServerProbeResult } from './settings/server-probe.js'
 export {
   CLI_SESSION_FILENAME,
   createCliSettingsStore,
@@ -217,6 +218,12 @@ export {
   type ResolveLaunchConfigFromApiOptions,
   type ResolveLaunchConfigInput,
 } from './browser/resolve-launch-config.js'
+export {
+  DEFAULT_PROXY_TEST_PROBE_URLS,
+  stopActiveProxyTests,
+  testBrowserProxyProfile,
+  type TestBrowserProxyProfileInput,
+} from './browser/proxy-test.js'
 export { GeoResolver, defaultGeoResolver, resolveGeoLookup } from './geo/geo-resolver.js'
 export { GeoLookupError, type GeoLookupErrorCode } from './geo/geo-errors.js'
 export { fetchThroughProxy, type ProxyFetchOptions } from './geo/proxy-fetch.js'

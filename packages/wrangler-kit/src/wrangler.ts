@@ -107,21 +107,6 @@ export async function putWranglerSecret(
   await spawnWranglerWithStdin(['secret', 'put', key], value, cwd)
 }
 
-export function pagesSecretPutArgs(key: string, projectName: string): string[] {
-  return ['pages', 'secret', 'put', key, '--project-name', projectName]
-}
-
-/** 创建或更新 Pages 项目的 secret（同样经 stdin）；下一次部署起生效。 */
-export async function putPagesSecret(
-  key: string,
-  value: string,
-  projectName: string,
-  cwd: string,
-  binCwd?: string,
-): Promise<void> {
-  await spawnWranglerWithStdin(pagesSecretPutArgs(key, projectName), value, cwd, binCwd)
-}
-
 /**
  * 列出 Worker 已有 secret 名称（`wrangler secret list --format json`）。
  * 值永远不会返回，只拿名称用于「已存在则跳过」。

@@ -3,7 +3,7 @@ import { createConnection, createServer, isIP } from 'node:net'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { platform } from 'node:os'
-import type { LaunchErrorCode, ProxyCoreProfileConfig, ProxyVlessNode } from '@mb-browser/shared'
+import { summarizeErrorDetail, type LaunchErrorCode, type ProxyCoreProfileConfig, type ProxyVlessNode } from '@mb-browser/shared'
 
 /**
  * ADR-021 §2：每 Browser 一个本地代理内核（mihomo）。
@@ -15,11 +15,19 @@ import type { LaunchErrorCode, ProxyCoreProfileConfig, ProxyVlessNode } from '@m
 const IS_WIN32 = platform() === 'win32'
 const READY_TIMEOUT_MS = 10_000
 const READY_POLL_MS = 100
+/** 内存里保留的内核日志行数；只用于失败时附带原因，不落盘。 */
+const LOG_BUFFER_MAX_LINES = 50
+const LOG_LINE_MAX_CHARS = 400
+/** 拼进错误信息的日志行数（完整的最后几行放在 ProxyCoreError.logTail）。 */
+const LOG_LINES_IN_MESSAGE = 3
+export const PROXY_CORE_LOG_TAIL_LINES = 10
 
 export interface ProxyCoreHandle {
   port: number
   pid: number | null
   stop: () => Promise<void>
+  /** 内核最近的日志（已压成单行、去掉 UUID 与 URL 凭据），最旧在前。 */
+  logTail: (lines?: number) => string[]
 }
 
 /** 稳定错误码，Desktop 按它给出具体文案。 */
@@ -33,10 +41,85 @@ export type ProxyCoreErrorCode = Extract<
 >
 
 export class ProxyCoreError extends Error {
-  constructor(message: string, readonly code: ProxyCoreErrorCode) {
+  /** 失败时内核最后几行日志（没有输出时为空）。 */
+  readonly logTail: string[]
+
+  constructor(message: string, readonly code: ProxyCoreErrorCode, options: { logTail?: string[] } = {}) {
     super(message)
     this.name = 'ProxyCoreError'
+    this.logTail = options.logTail ?? []
   }
+}
+
+const UUID_PATTERN = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi
+
+/**
+ * mihomo 日志形如 `time="…" level=warning msg="[TCP] dial … error: …"`；只留级别与 msg。
+ * VLESS 的 UUID 就是凭据，日志里出现一律打码；URL 里的 userinfo 由 summarizeErrorDetail 去掉。
+ */
+export function formatProxyCoreLogLine(raw: string): string | null {
+  const line = raw.trim()
+  if (!line)
+    return null
+  const msg = /msg="((?:[^"\\]|\\.)*)"/.exec(line)
+  const level = /\blevel=(\w+)/.exec(line)
+  const text = msg
+    ? `${level ? `[${level[1]}] ` : ''}${msg[1]!.replace(/\\"/g, '"')}`
+    : line
+  return summarizeErrorDetail(text.replace(UUID_PATTERN, '***'), LOG_LINE_MAX_CHARS) || null
+}
+
+/** 环形缓冲内核 stdout / stderr；按行切分，跨 chunk 的半行留到下一块。 */
+class ProxyCoreLogBuffer {
+  private readonly lines: string[] = []
+  private readonly partial = new Map<string, string>()
+
+  push(stream: string, chunk: string): void {
+    const text = (this.partial.get(stream) ?? '') + chunk
+    const parts = text.split(/\r?\n/)
+    this.partial.set(stream, parts.pop() ?? '')
+    for (const part of parts)
+      this.add(part)
+  }
+
+  tail(count = PROXY_CORE_LOG_TAIL_LINES): string[] {
+    // 进程退出时最后一行可能没有换行符，取尾部时一并带上
+    for (const [stream, rest] of this.partial) {
+      if (rest) {
+        this.add(rest)
+        this.partial.set(stream, '')
+      }
+    }
+    return this.lines.slice(-count)
+  }
+
+  private add(raw: string): void {
+    const line = formatProxyCoreLogLine(raw)
+    if (!line)
+      return
+    this.lines.push(line)
+    if (this.lines.length > LOG_BUFFER_MAX_LINES)
+      this.lines.splice(0, this.lines.length - LOG_BUFFER_MAX_LINES)
+  }
+}
+
+function withLogTail(message: string, tail: string[]): string {
+  if (tail.length === 0)
+    return message
+  return `${message}; proxy core log: ${tail.slice(-LOG_LINES_IN_MESSAGE).join(' | ')}`
+}
+
+/**
+ * 内核已就绪、后续步骤（geo 查询等）经它失败时，把内核最近日志拼进错误信息，
+ * 节点握手超时之类的真实原因只出现在内核日志里。保留原错误的类与 code。
+ */
+export function appendProxyCoreLogTail(err: unknown, handle: ProxyCoreHandle | null | undefined): unknown {
+  if (!handle || !(err instanceof Error))
+    return err
+  const tail = handle.logTail(LOG_LINES_IN_MESSAGE)
+  if (tail.length > 0)
+    err.message = withLogTail(err.message, tail)
+  return err
 }
 
 /**
@@ -456,6 +539,26 @@ function waitForExit(child: ChildProcess, timeoutMs: number): Promise<void> {
   })
 }
 
+/** 子进程 exit 后 stdio 可能还有未读完的数据；最多等 500ms。 */
+function waitForStreamsClosed(child: ChildProcess): Promise<void> {
+  const streams = [child.stdout, child.stderr].filter(stream => stream && !stream.destroyed && !stream.readableEnded)
+  if (streams.length === 0)
+    return Promise.resolve()
+  return new Promise<void>((resolve) => {
+    let pending = streams.length
+    const timer = setTimeout(resolve, 500)
+    for (const stream of streams) {
+      stream!.once('close', () => {
+        pending -= 1
+        if (pending === 0) {
+          clearTimeout(timer)
+          resolve()
+        }
+      })
+    }
+  })
+}
+
 async function terminate(child: ChildProcess, pid: number | null): Promise<void> {
   if (!pid || hasExited(child))
     return
@@ -534,10 +637,17 @@ export async function startProxyCore(input: StartProxyCoreInput): Promise<ProxyC
   const configPath = join(input.dir, 'config.json')
   await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
 
+  // 日志走管道进内存环形缓冲：启动失败、节点握手失败的真实原因只在内核日志里。
+  // 整个生命周期都持续读取，管道不会写满阻塞内核。
   const child = spawn(input.bin, [...(input.binArgs ?? []), '-f', configPath, '-d', input.dir], {
-    stdio: 'ignore',
+    stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   })
+  const logs = new ProxyCoreLogBuffer()
+  child.stdout?.setEncoding('utf8')
+  child.stderr?.setEncoding('utf8')
+  child.stdout?.on('data', (chunk: string) => logs.push('stdout', chunk))
+  child.stderr?.on('data', (chunk: string) => logs.push('stderr', chunk))
   // 用对象承载退出状态：闭包赋值不会被 TS 的控制流分析当成"永远为 null"
   const state: {
     exited: { code: number | null, signal: string | null } | null
@@ -556,11 +666,23 @@ export async function startProxyCore(input: StartProxyCoreInput): Promise<ProxyC
     if (state.spawnError) {
       await rm(input.dir, { recursive: true, force: true }).catch(() => {})
       const errno = state.spawnError.code ? ` (${state.spawnError.code})` : ''
-      throw new ProxyCoreError(`failed to start proxy core${errno}: ${state.spawnError.message}`, 'proxy_core_spawn_failed')
+      const tail = logs.tail()
+      throw new ProxyCoreError(
+        withLogTail(`failed to start proxy core${errno}: ${state.spawnError.message}`, tail),
+        'proxy_core_spawn_failed',
+        { logTail: tail },
+      )
     }
     if (state.exited) {
+      // 等 stdout/stderr 读完再取日志：exit 可能先于最后一块输出到达
+      await waitForStreamsClosed(child)
       await rm(input.dir, { recursive: true, force: true }).catch(() => {})
-      throw new ProxyCoreError(`proxy core exited before ready (code=${state.exited.code ?? 'null'} signal=${state.exited.signal ?? 'null'})`, 'proxy_core_start_failed')
+      const tail = logs.tail()
+      throw new ProxyCoreError(
+        withLogTail(`proxy core exited before ready (code=${state.exited.code ?? 'null'} signal=${state.exited.signal ?? 'null'})`, tail),
+        'proxy_core_start_failed',
+        { logTail: tail },
+      )
     }
     if (await isPortOpen(port))
       break
@@ -569,7 +691,12 @@ export async function startProxyCore(input: StartProxyCoreInput): Promise<ProxyC
   if (!(await isPortOpen(port))) {
     await terminate(child, child.pid ?? null)
     await rm(input.dir, { recursive: true, force: true }).catch(() => {})
-    throw new ProxyCoreError('proxy core did not become ready in time', 'proxy_core_start_failed')
+    const tail = logs.tail()
+    throw new ProxyCoreError(
+      withLogTail('proxy core did not become ready in time', tail),
+      'proxy_core_start_failed',
+      { logTail: tail },
+    )
   }
   // 端口就绪说明内核已读完配置（只在启动时读一次）：立即删除含节点凭据的 config.json，
   // 崩溃 / 强杀后不会在 .mb-proxy-core/<instanceId>/ 留下明文凭据
@@ -588,6 +715,7 @@ export async function startProxyCore(input: StartProxyCoreInput): Promise<ProxyC
       })()
       return stopPromise
     },
+    logTail: (lines?: number) => logs.tail(lines),
   }
 }
 

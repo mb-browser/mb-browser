@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import { API_ROUTES } from '@mb-browser/shared'
 import { describe, expect, it, vi } from 'vitest'
-import { createSqliteD1 } from '../test/sqlite-d1.js'
+import { createTestD1 } from '../test/sqlite-d1.js'
 
 vi.mock('../lib/browser-access.js', async orig => ({
   ...(await orig<typeof import('../lib/browser-access.js')>()),
@@ -12,9 +12,9 @@ const { browserPackageLicensesRouter } = await import('./browser-package-license
 
 /** 导出失败时 owner 撤销刚签发、从未激活的许可。 */
 function setup(actor = { sub: 'u1', username: 'alice', role: 'user' }) {
-  const d1 = createSqliteD1()
+  const d1 = createTestD1()
   d1.raw.prepare(`INSERT INTO users (id, username, password_hash, role, permissions, status, created_at, updated_at) VALUES ('u1','alice','x','user','[]','active','',''), ('u2','bob','x','user','[]','active','','')`).run()
-  d1.raw.prepare(`INSERT INTO browsers (id, name, r2_prefix, created_at, updated_at) VALUES ('b1','b1','browsers/b1','',''), ('b2','b2','browsers/b2','','')`).run()
+  d1.raw.prepare(`INSERT INTO browsers (id, name, storage_prefix, created_at, updated_at) VALUES ('b1','b1','browsers/b1','',''), ('b2','b2','browsers/b2','','')`).run()
   const insert = (id: string, extra: { browserId?: string, createdBy?: string, launchCount?: number, bound?: string | null, status?: string } = {}) =>
     d1.raw.prepare(
       `INSERT INTO package_licenses (id, package_id, browser_id, license_key_hash, launch_count, bound_machine_hash, status, wrapped_dek, dek_nonce, created_by_user_id)

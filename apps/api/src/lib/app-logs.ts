@@ -12,6 +12,7 @@ import {
 } from '@mb-browser/shared'
 import { apiLogger } from './logger.js'
 import { getAppSetting, setAppSetting } from './app-settings.js'
+import type { ObjectStore } from '../ports/object-store.js'
 
 export const APP_LOG_CTX_MAX_BYTES = 8192
 export const APP_LOG_ERR_MAX_BYTES = 8192
@@ -114,7 +115,7 @@ function archivedLineId(line: string): string | null {
  */
 export async function archiveAppLogsMonth(
   db: D1Database,
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   yyyyMm: string,
   range: { startIso: string, endIso: string },
   options: { pageSize?: number } = {},
@@ -265,7 +266,7 @@ export interface PendingArchiveResult {
  */
 export async function archivePendingAppLogMonths(
   db: D1Database,
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   now: Date,
 ): Promise<PendingArchiveResult> {
   const prev = previousUtcMonth(now)
@@ -320,7 +321,7 @@ export async function pruneHotAppLogs(db: D1Database, nowMs: number): Promise<{ 
 }
 
 export async function pruneColdAppLogArchives(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   now: Date,
 ): Promise<{ deleted: number }> {
   const cutoff = coldArchiveCutoffYyyyMm(now)
@@ -348,7 +349,7 @@ export async function pruneColdAppLogArchives(
 }
 
 export async function listAppLogArchives(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
 ): Promise<Array<{ yyyyMm: string, key: string, size: number }>> {
   const items: Array<{ yyyyMm: string, key: string, size: number }> = []
   let cursor: string | undefined
@@ -398,7 +399,7 @@ export function buildAppLogFilters(query: AppLogListQuery): AppLogFilterParts {
     binds.push(query.browserId)
   }
   if (query.q) {
-    clauses.push('msg LIKE ?')
+    clauses.push('LOWER(msg) LIKE LOWER(?)')
     binds.push(`%${query.q}%`)
   }
   if (query.from) {

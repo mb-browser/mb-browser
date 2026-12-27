@@ -5,6 +5,7 @@ import {
   withPreferenceDefaults,
   type ResolvedUserPreferences,
 } from '@mb-browser/shared'
+import { sqlDateTime } from './sql-time.js'
 
 export async function getUserPreferences(
   db: D1Database,
@@ -34,12 +35,12 @@ export async function patchUserPreferences(
   await db
     .prepare(
       `INSERT INTO user_preferences (user_id, data, updated_at)
-       VALUES (?, ?, datetime('now'))
+       VALUES (?, ?, ?)
        ON CONFLICT(user_id) DO UPDATE SET
          data = excluded.data,
          updated_at = excluded.updated_at`,
     )
-    .bind(userId, json)
+    .bind(userId, json, sqlDateTime())
     .run()
 
   return withPreferenceDefaults(merged)

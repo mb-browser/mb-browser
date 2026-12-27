@@ -25,7 +25,7 @@ describe('buildAppLogFilters', () => {
   it('builds level and q filters', () => {
     const { sql, binds } = buildAppLogFilters({ level: 'error', q: 'fail' })
     expect(sql).toContain('level = ?')
-    expect(sql).toContain('msg LIKE ?')
+    expect(sql).toContain('LOWER(msg) LIKE LOWER(?)')
     expect(binds).toContain('error')
     expect(binds).toContain('%fail%')
   })

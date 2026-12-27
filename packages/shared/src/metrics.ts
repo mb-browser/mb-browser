@@ -19,6 +19,6 @@ export interface AdminMetrics {
   errorCount24h: number
   topErrorEvents24h: AdminErrorEventCount[]
   syncSessionDuration: SyncSessionDurationStats
-  lastD1BackupAt: string | null
-  lastD1BackupOk: boolean | null
+  lastDbBackupAt: string | null
+  lastDbBackupOk: boolean | null
 }

@@ -34,7 +34,7 @@ const boundId = (browserId: string) => (h.d1.raw.prepare('SELECT proxy_profile_i
 const code = async (res: Response) => (await res.json() as { code?: string }).code
 const credentialAudits = () => h.d1.raw.prepare(
   `SELECT browser_id AS browserId, actor_username AS actor, details_json AS details
-   FROM browser_access_audit WHERE action = 'proxy_credentials_read' ORDER BY rowid`,
+   FROM browser_access_audit WHERE action = 'proxy_credentials_read' ORDER BY created_at, id`,
 ).all() as Array<{ browserId: string, actor: string, details: string }>
 
 beforeEach(async () => {
@@ -160,9 +160,23 @@ describe('binding a profile to a Browser', () => {
     const audits = credentialAudits()
     expect(audits).toHaveLength(1)
     expect(audits[0]).toMatchObject({ browserId: browser, actor: 'alice' })
-    expect(JSON.parse(audits[0]!.details)).toMatchObject({ source: 'proxy_profile', profileId: profileA, profileName: 'node-a', accessRole: 'owner' })
+    expect(JSON.parse(audits[0]!.details)).toMatchObject({ source: 'proxy_profile', purpose: 'launch', profileId: profileA, profileName: 'node-a', accessRole: 'owner' })
     // 审计里不出现凭据
     expect(audits[0]!.details).not.toContain('11111111-2222')
+  })
+
+  it('records the read purpose so tests can be told apart from launches', async () => {
+    const browser = h.addBrowser('alice-1', alice.sub)
+    await grant(profileA, alice)
+    expect((await bind(alice, browser, profileA)).status).toBe(200)
+
+    expect((await h.request(alice, 'GET', `/api/browsers/${browser}/proxy-profile?purpose=test`)).status).toBe(200)
+    // 未知用途按 launch 记，不影响权限
+    expect((await h.request(alice, 'GET', `/api/browsers/${browser}/proxy-profile?purpose=bogus`)).status).toBe(200)
+
+    const purposes = credentialAudits().map(a => (JSON.parse(a.details) as { purpose: string }).purpose)
+    // 同一毫秒内的两行没有可靠先后（PostgreSQL 无 rowid），按集合比较
+    expect(purposes.sort()).toEqual(['launch', 'test'])
   })
 
   it('an assignment covers only the assigned profile', async () => {
@@ -255,11 +269,13 @@ describe('use-level access to a bound Browser', () => {
     expect((await readProfile(bob, pool)).status).toBe(200)
     expect((await readProfile(bob, pool)).status).toBe(200)
 
-    const audits = credentialAudits().map(a => ({ browserId: a.browserId, actor: a.actor, ...JSON.parse(a.details) as { profileId: string, accessRole: string } }))
+    const audits = credentialAudits()
+      .map(a => ({ browserId: a.browserId, actor: a.actor, ...JSON.parse(a.details) as { profileId: string, accessRole: string } }))
+      .sort((x, y) => x.accessRole.localeCompare(y.accessRole))
     expect(audits).toMatchObject([
+      { browserId: pool, actor: 'bob', profileId: profileB, accessRole: 'pool' },
+      { browserId: pool, actor: 'bob', profileId: profileB, accessRole: 'pool' },
       { browserId: owned, actor: 'bob', profileId: profileA, accessRole: 'shared' },
-      { browserId: pool, actor: 'bob', profileId: profileB, accessRole: 'pool' },
-      { browserId: pool, actor: 'bob', profileId: profileB, accessRole: 'pool' },
     ])
   })
 

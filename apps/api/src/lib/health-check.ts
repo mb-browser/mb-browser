@@ -1,35 +1,37 @@
 import type { HealthCheckItem, PublicHealthResponse, SetupStatusResponse } from '@mb-browser/shared'
-import { getDefaultCloudflareAccount } from './cloudflare-accounts.js'
-import { getD1BackupStatus } from './d1-backup.js'
-import { isLocalDev, proxySharedSecret } from './env.js'
+import { SERVER_PRODUCT_ID } from '@mb-browser/shared'
+import { getDefaultStorageTarget } from './storage-targets.js'
+import { getDatabaseBackupStatus } from './database-backup.js'
+import { isLocalDev } from './env.js'
 import { readLicenseEnv } from './package-license-crypto.js'
-import { constantTimeEqual, PROXY_SECRET_HEADER } from './rate-limit.js'
 import { INITIAL_ADMIN_PASSWORD_MIN_LENGTH, initialAdminPasswordState } from './seed.js'
+import type { ObjectStore } from '../ports/object-store.js'
 
 const API_VERSION = '0.2.2'
 const HEALTH_PROBE_KEY = '__mb_browser_health_probe__'
 /** Setup 新鲜度阈值；不纳入公开 /health，避免本地未备时 503。 */
-const D1_BACKUP_FRESH_MS = 48 * 60 * 60 * 1000
+const DB_BACKUP_FRESH_MS = 48 * 60 * 60 * 1000
 
-async function checkD1(db: D1Database): Promise<HealthCheckItem> {
+async function checkDatabase(db: D1Database): Promise<HealthCheckItem> {
   try {
     await db.prepare('SELECT 1').first()
-    return { id: 'd1', label: 'D1 database', ok: true, messageCode: 'd1_ok' }
+    return { id: 'database', label: 'Database', ok: true, messageCode: 'database_ok' }
   }
   catch (err) {
     const message = err instanceof Error ? err.message : String(err)
-    return { id: 'd1', label: 'D1 database', ok: false, messageCode: 'd1_failed', message }
+    return { id: 'database', label: 'Database', ok: false, messageCode: 'database_failed', message }
   }
 }
 
 async function checkMigrations(db: D1Database): Promise<HealthCheckItem> {
   try {
-    await db.prepare('SELECT COUNT(*) AS n FROM cloudflare_accounts').first()
-    return { id: 'migrations', label: 'D1 migrations (cloudflare_accounts)', ok: true, messageCode: 'migrations_ok' }
+    // 探测最近一次结构性迁移（0027）建的表：表在即说明迁移已跑到这里
+    await db.prepare('SELECT COUNT(*) AS n FROM storage_targets').first()
+    return { id: 'migrations', label: 'Database migrations', ok: true, messageCode: 'migrations_ok' }
   }
   catch (err) {
     const message = err instanceof Error ? err.message : String(err)
-    return { id: 'migrations', label: 'D1 migrations (cloudflare_accounts)', ok: false, messageCode: 'migrations_failed', message: `Run migrations: ${message}` }
+    return { id: 'migrations', label: 'Database migrations', ok: false, messageCode: 'migrations_failed', message: `Run migrations: ${message}` }
   }
 }
 
@@ -62,83 +64,63 @@ export async function checkAdminUser(db: D1Database, env: Env): Promise<HealthCh
   }
 }
 
-async function checkDefaultCfAccount(db: D1Database): Promise<HealthCheckItem> {
-  const account = await getDefaultCloudflareAccount(db)
-  if (!account)
-    return { id: 'cf_default', label: 'Default Cloudflare account', ok: false, messageCode: 'cf_account_missing', message: 'Configure in Admin → Cloudflare' }
-  if (account.status !== 'active')
-    return { id: 'cf_default', label: 'Default Cloudflare account', ok: false, messageCode: 'cf_account_inactive', messageParams: { name: account.name, status: account.status }, message: `Account "${account.name}" is ${account.status}` }
-  return {
-    id: 'cf_default',
-    label: 'Default Cloudflare account',
-    ok: true,
-    messageCode: 'cf_account_ok',
-    messageParams: { name: account.name },
-    message: account.name,
-  }
+async function checkDefaultStorageTarget(db: D1Database): Promise<HealthCheckItem> {
+  const base = { id: 'storage_default', label: 'Default storage target' }
+  const target = await getDefaultStorageTarget(db)
+  if (!target)
+    return { ...base, ok: false, messageCode: 'storage_target_missing', message: 'Configure in Admin → Object storage' }
+  if (target.status !== 'active')
+    return { ...base, ok: false, messageCode: 'storage_target_inactive', messageParams: { name: target.name, status: target.status }, message: `Storage target "${target.name}" is ${target.status}` }
+  return { ...base, ok: true, messageCode: 'storage_target_ok', messageParams: { name: target.name }, message: target.name }
 }
 
-async function checkR2Binding(bucket: R2Bucket): Promise<HealthCheckItem> {
+async function checkStorage(store: ObjectStore): Promise<HealthCheckItem> {
+  const base = { id: 'storage', label: 'Object storage' }
   try {
-    await bucket.put(HEALTH_PROBE_KEY, 'ok', {
+    await store.put(HEALTH_PROBE_KEY, 'ok', {
       httpMetadata: { contentType: 'text/plain' },
     })
-    const obj = await bucket.get(HEALTH_PROBE_KEY)
-    await bucket.delete(HEALTH_PROBE_KEY)
+    const obj = await store.get(HEALTH_PROBE_KEY)
+    await store.delete(HEALTH_PROBE_KEY)
     if (!obj)
-      return { id: 'r2_binding', label: 'R2 binding (Worker)', ok: false, messageCode: 'r2_binding_read_failed', message: 'Probe write succeeded but read failed' }
-    return { id: 'r2_binding', label: 'R2 binding (Worker)', ok: true, messageCode: 'r2_binding_ok' }
+      return { ...base, ok: false, messageCode: 'storage_read_failed', message: 'Probe write succeeded but read failed' }
+    return { ...base, ok: true, messageCode: 'storage_ok' }
   }
   catch (err) {
     const message = err instanceof Error ? err.message : String(err)
-    return { id: 'r2_binding', label: 'R2 binding (Worker)', ok: false, messageCode: 'r2_binding_failed', message }
+    return { ...base, ok: false, messageCode: 'storage_failed', message }
   }
 }
 
-async function checkR2DirectReady(db: D1Database, encryptionKey?: string): Promise<HealthCheckItem> {
-  const account = await getDefaultCloudflareAccount(db)
-  if (!account)
-    return { id: 'r2_direct', label: 'Direct R2 upload ready', ok: false, messageCode: 'r2_direct_no_account', message: 'No default CF account' }
+/**
+ * 客户端上传通道。proxy 在 Node 入口是正常形态（服务端直接读写本地或自带存储）；
+ * 在 Worker 上受 CPU 与请求体限制，大量上传前应改为 direct。
+ */
+async function checkUploadPath(env: Env): Promise<HealthCheckItem> {
+  const base = { id: 'storage_upload', label: 'Client upload path' }
+  const target = await getDefaultStorageTarget(env.DB)
+  if (!target)
+    return { ...base, ok: false, messageCode: 'storage_upload_no_target', message: 'No default storage target' }
 
-  if (account.use_worker_proxy === 1) {
+  if (target.upload_mode === 'proxy') {
+    if (env.RUNTIME === 'node')
+      return { ...base, ok: true, messageCode: 'storage_upload_proxy_native', message: 'Uploads go through this server' }
     return {
-      id: 'r2_direct',
-      label: 'Direct R2 upload ready',
-      // 本地开发可接受；生产 Default 若仍是 Worker proxy，公开 /health 应为 degraded
+      ...base,
+      // 本地开发可接受；生产 Worker 上的默认目标若仍是中转，公开 /health 应为 degraded
       ok: false,
-      messageCode: 'r2_direct_worker_proxy',
-      message: 'Using Worker proxy — functional, but add a Direct R2 default account before high-volume production uploads',
+      messageCode: 'storage_upload_proxy_worker',
+      message: 'Uploads go through the Worker — functional, but switch the default target to direct upload before high-volume production use',
     }
   }
 
-  if (!account.access_key_id || !account.secret_access_key) {
-    return {
-      id: 'r2_direct',
-      label: 'Direct R2 upload ready',
-      ok: false,
-      messageCode: 'r2_direct_missing_keys',
-      message: 'Set R2 access key + secret on default CF account',
-    }
-  }
-
-  if (!encryptionKey) {
-    return {
-      id: 'r2_direct',
-      label: 'Direct R2 upload ready',
-      ok: false,
-      messageCode: 'r2_direct_no_encryption',
-      message: 'CONFIG_ENCRYPTION_KEY not configured',
-    }
-  }
-
-  return {
-    id: 'r2_direct',
-    label: 'Direct R2 upload ready',
-    ok: true,
-    messageCode: 'r2_direct_ok',
-    messageParams: { name: account.name },
-    message: `Presigned upload via "${account.name}"`,
-  }
+  if (!target.endpoint)
+    return { ...base, ok: false, messageCode: 'storage_upload_missing_endpoint', message: 'Set the S3 endpoint on the default storage target' }
+  if (!target.access_key_id || !target.secret_access_key)
+    return { ...base, ok: false, messageCode: 'storage_upload_missing_keys', message: 'Set the access key and secret on the default storage target' }
+  if (!env.CONFIG_ENCRYPTION_KEY)
+    return { ...base, ok: false, messageCode: 'storage_upload_no_encryption', message: 'CONFIG_ENCRYPTION_KEY is required to decrypt storage credentials' }
+  return { ...base, ok: true, messageCode: 'storage_upload_direct', messageParams: { name: target.name }, message: `Presigned upload via "${target.name}"` }
 }
 
 export function checkJwtSecret(env: Env): HealthCheckItem {
@@ -167,82 +149,47 @@ export function checkLicenseSecrets(env: Env): HealthCheckItem {
 
 function checkEncryptionKey(key?: string): HealthCheckItem {
   if (!key)
-    return { id: 'encryption_key', label: 'CONFIG_ENCRYPTION_KEY', ok: false, messageCode: 'encryption_key_missing', message: 'Required for encrypted R2 credentials' }
+    return { id: 'encryption_key', label: 'CONFIG_ENCRYPTION_KEY', ok: false, messageCode: 'encryption_key_missing', message: 'Required for encrypted storage credentials' }
   if (key.includes('change-me'))
     return { id: 'encryption_key', label: 'CONFIG_ENCRYPTION_KEY', ok: false, messageCode: 'encryption_key_placeholder', message: 'Replace dev placeholder before production' }
   return { id: 'encryption_key', label: 'CONFIG_ENCRYPTION_KEY', ok: true, messageCode: 'encryption_key_ok' }
 }
 
-async function checkD1Backup(db: D1Database, nowMs: number = Date.now()): Promise<HealthCheckItem> {
-  const { lastAt, lastOk } = await getD1BackupStatus(db)
+async function checkDatabaseBackup(env: Env, nowMs: number = Date.now()): Promise<HealthCheckItem> {
+  const base = { id: 'db_backup', label: 'Database backup freshness' }
+  if (env.DB_BACKUP?.managedExternally)
+    return { ...base, ok: true, messageCode: 'backup_external', message: 'Backups are managed outside this server (e.g. pg_dump / provider snapshots)' }
+  const { lastAt, lastOk } = await getDatabaseBackupStatus(env.DB)
   if (!lastAt || lastOk !== true) {
     return {
-      id: 'd1_backup',
-      label: 'D1 backup freshness',
+      ...base,
       ok: false,
       messageCode: lastAt ? 'backup_failed' : 'backup_missing',
       messageParams: lastAt ? { at: lastAt } : undefined,
       message: lastAt
         ? 'Last backup failed or incomplete'
-        : 'No backup recorded yet (run Cron or Admin → Setup → Run backup now)',
+        : 'No backup recorded yet (wait for the daily task or Admin → Setup → Run backup now)',
     }
   }
   const atMs = Date.parse(lastAt)
-  if (!Number.isFinite(atMs) || nowMs - atMs > D1_BACKUP_FRESH_MS) {
-    return {
-      id: 'd1_backup',
-      label: 'D1 backup freshness',
-      ok: false,
-      messageCode: 'backup_stale',
-      messageParams: { at: lastAt },
-      message: `Last backup older than 48h (${lastAt})`,
-    }
-  }
-  return {
-    id: 'd1_backup',
-    label: 'D1 backup freshness',
-    ok: true,
-    messageCode: 'backup_ok',
-    messageParams: { at: lastAt },
-    message: lastAt,
-  }
+  if (!Number.isFinite(atMs) || nowMs - atMs > DB_BACKUP_FRESH_MS)
+    return { ...base, ok: false, messageCode: 'backup_stale', messageParams: { at: lastAt }, message: `Last backup older than 48h (${lastAt})` }
+  return { ...base, ok: true, messageCode: 'backup_ok', messageParams: { at: lastAt }, message: lastAt }
 }
 
 export async function runSetupChecks(env: Env): Promise<HealthCheckItem[]> {
   const checks = await Promise.all([
-    checkD1(env.DB),
+    checkDatabase(env.DB),
     checkMigrations(env.DB),
-    checkR2Binding(env.BROWSERS_BUCKET),
-    checkDefaultCfAccount(env.DB),
-    checkR2DirectReady(env.DB, env.CONFIG_ENCRYPTION_KEY),
+    checkStorage(env.STORAGE),
+    checkDefaultStorageTarget(env.DB),
+    checkUploadPath(env),
     checkAdminUser(env.DB, env),
     checkEncryptionKey(env.CONFIG_ENCRYPTION_KEY),
     checkJwtSecret(env),
     checkLicenseSecrets(env),
   ])
   return checks
-}
-
-/**
- * Admin 经 Pages 同源代理访问时，提示代理 secret 是否两端一致。
- * 只是提示：缺了它登录照常可用，只是所有经 Admin 登录的人可能共用一个限流桶。
- * 直连 Worker 的请求不适用，返回 null。
- */
-export function checkProxySecret(
-  env: Env,
-  headers: { get: (name: string) => string | undefined },
-): HealthCheckItem | null {
-  // x-forwarded-host 由 Pages Function 写入；它只用来决定要不要显示这条提示，不参与任何鉴权
-  if (!headers.get('x-forwarded-host'))
-    return null
-  const base = { id: 'proxy_secret', label: 'Admin proxy client IP (PROXY_SHARED_SECRET)' }
-  const secret = proxySharedSecret(env)
-  if (!secret)
-    return { ...base, ok: false, messageCode: 'proxy_secret_worker_missing', message: 'PROXY_SHARED_SECRET is not set on the Worker; sign-ins through Admin may share one rate-limit bucket' }
-  const presented = headers.get(PROXY_SECRET_HEADER)
-  if (!presented || !constantTimeEqual(presented, secret))
-    return { ...base, ok: false, messageCode: 'proxy_secret_pages_mismatch', message: 'PROXY_SHARED_SECRET on Pages is missing or differs from the Worker; redeploy Admin with the same value' }
-  return { ...base, ok: true, messageCode: 'proxy_secret_ok' }
 }
 
 /**
@@ -262,10 +209,10 @@ async function isPackageLicensingUnused(env: Env): Promise<boolean> {
 }
 
 /** 公开 /health 里可见的检查项：只有基础设施连通性，决定是否 503。 */
-const PUBLIC_HEALTH_CHECK_IDS = ['d1', 'r2_binding', 'migrations']
+const PUBLIC_HEALTH_CHECK_IDS = ['database', 'storage', 'migrations']
 
 export async function buildPublicHealth(env: Env): Promise<PublicHealthResponse> {
-  // 不含 d1_backup：本地从未备份时只影响 Setup，不把 /health 打成 503
+  // 不含 db_backup：本地从未备份时只影响 Setup，不把 /health 打成 503
   const setupChecks = await runSetupChecks(env)
   const critical = setupChecks.filter(c => PUBLIC_HEALTH_CHECK_IDS.includes(c.id))
   const allCriticalOk = critical.every(c => c.ok)
@@ -284,19 +231,13 @@ export async function buildPublicHealth(env: Env): Promise<PublicHealthResponse>
   for (const item of critical)
     checks[item.id] = item.ok
 
-  return { status, version: API_VERSION, checks }
+  return { product: SERVER_PRODUCT_ID, status, version: API_VERSION, checks }
 }
 
-export async function buildSetupStatus(
-  env: Env,
-  headers?: { get: (name: string) => string | undefined },
-): Promise<SetupStatusResponse> {
+export async function buildSetupStatus(env: Env): Promise<SetupStatusResponse> {
   const checks = await runSetupChecks(env)
-  checks.push(await checkD1Backup(env.DB))
-  const proxyCheck = headers ? checkProxySecret(env, headers) : null
-  if (proxyCheck)
-    checks.push(proxyCheck)
-  const required = ['d1', 'migrations', 'r2_binding', 'cf_default', 'admin_user', 'jwt_secret']
+  checks.push(await checkDatabaseBackup(env))
+  const required = ['database', 'migrations', 'storage', 'storage_default', 'admin_user', 'jwt_secret']
   const ready = required.every(id => checks.find(c => c.id === id)?.ok)
 
   return {

@@ -248,7 +248,7 @@ describe('heartbeat binding', () => {
 
   it('an instance cannot move to another browser', async () => {
     const { heartbeat, d1 } = setup()
-    d1.raw.prepare(`INSERT INTO browsers (id, name, r2_prefix, created_at, updated_at) VALUES ('b2', 'b2', 'browsers/b2', '', '')`).run()
+    d1.raw.prepare(`INSERT INTO browsers (id, name, storage_prefix, created_at, updated_at) VALUES ('b2', 'b2', 'browsers/b2', '', '')`).run()
     expect((await heartbeat('inst-a', 'u1')).status).toBe(200)
     expect((await heartbeat('inst-a', 'u1', 'b2')).status).toBe(403)
   })

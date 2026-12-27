@@ -1,5 +1,6 @@
 import type { BrowserSyncVersion } from '@mb-browser/shared'
 import { readSyncHead, syncObjectsPrefix, syncVersionKey, syncVersionsPrefix } from './sync-keys.js'
+import type { ObjectStore, StoredObject } from '../ports/object-store.js'
 
 const MAX_VERSION_JSON_RETAINED = 150
 /** 对象最小存活期：已上传、尚未被 push 引用的对象不能被 GC 抢先删掉。 */
@@ -18,7 +19,7 @@ interface ListedKey {
  * 版本的新旧以写入时记下的 createdAt 为准。
  * 键名按大小写不敏感匹配——经 S3 API 改写（运维脚本）后，自定义 metadata 的键会变成小写。
  */
-function createdAtMs(item: R2Object): number {
+function createdAtMs(item: StoredObject): number {
   for (const [name, value] of Object.entries(item.customMetadata ?? {})) {
     if (name.toLowerCase() !== 'createdat')
       continue
@@ -29,7 +30,7 @@ function createdAtMs(item: R2Object): number {
   return item.uploaded.getTime()
 }
 
-async function listAllKeys(bucket: R2Bucket, prefix: string, options: { withCreatedAt?: boolean } = {}): Promise<ListedKey[]> {
+async function listAllKeys(bucket: ObjectStore, prefix: string, options: { withCreatedAt?: boolean } = {}): Promise<ListedKey[]> {
   const keys: ListedKey[] = []
   let cursor: string | undefined
 
@@ -55,7 +56,7 @@ function hashFromObjectKey(key: string): string | null {
   return hash && /^[a-f0-9]{64}$/.test(hash) ? hash : null
 }
 
-async function readVersion(bucket: R2Bucket, key: string): Promise<BrowserSyncVersion | null> {
+async function readVersion(bucket: ObjectStore, key: string): Promise<BrowserSyncVersion | null> {
   const obj = await bucket.get(key)
   if (!obj)
     return null
@@ -67,7 +68,7 @@ async function readVersion(bucket: R2Bucket, key: string): Promise<BrowserSyncVe
  * version id 是随机 UUID，不能按 key 字典序判断新旧。prune 与对象 GC 共用此函数。
  */
 export async function computeRetainedVersionKeys(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   browserId: string,
 ): Promise<{ all: ListedKey[], retained: Set<string> }> {
   const all = await listAllKeys(bucket, syncVersionsPrefix(browserId), { withCreatedAt: true })
@@ -92,7 +93,7 @@ export async function computeRetainedVersionKeys(
 }
 
 export async function collectReferencedHashes(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   browserId: string,
   retainedKeys?: Set<string>,
 ): Promise<Set<string>> {
@@ -109,7 +110,7 @@ export async function collectReferencedHashes(
 }
 
 export async function gcOrphanSyncObjects(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   browserId: string,
   nowMs: number = Date.now(),
 ): Promise<{ deleted: number, retained: number }> {
@@ -131,7 +132,7 @@ export async function gcOrphanSyncObjects(
 }
 
 export async function pruneOldVersionManifests(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   browserId: string,
 ): Promise<number> {
   const { all, retained } = await computeRetainedVersionKeys(bucket, browserId)

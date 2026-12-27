@@ -37,7 +37,7 @@ async function fetchPackageBytes(
   ext: BrowserExtensionSummary,
 ): Promise<Uint8Array> {
   const presigned = creds.objects[ext.sha256]
-  if (creds.mode === 'presigned' && presigned?.url) {
+  if (creds.mode === 'direct' && presigned?.url) {
     const res = await fetch(presigned.url)
     if (!res.ok)
       throw new Error(`extension download failed: ${res.status} ${res.statusText}`)

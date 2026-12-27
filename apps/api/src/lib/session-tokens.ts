@@ -6,6 +6,7 @@ import { hashToken } from './password.js'
 import type { SessionRow } from './session.js'
 import { isTrialExpired } from './trial.js'
 import { isUserActive, rolePermissions, type UserRow } from './users.js'
+import { sqlDateTime } from './sql-time.js'
 
 /**
  * 建立 / 续期会话前的账号状态检查（口令登录、refresh、OAuth exchange 共用）。
@@ -64,8 +65,8 @@ export async function issueSessionTokens(user: UserRow, env: Env, session: Sessi
     // 已轮换且过期的墓碑可以删（过期后 JWT 本身验签即失败，不再需要它判重放）
     env.DB.prepare(
       `DELETE FROM refresh_tokens
-       WHERE session_id = ? AND rotated_at IS NOT NULL AND expires_at <= datetime('now')`,
-    ).bind(session.id),
+       WHERE session_id = ? AND rotated_at IS NOT NULL AND expires_at <= ?`,
+    ).bind(session.id, sqlDateTime()),
   ])
 
   return {

@@ -25,6 +25,13 @@ export interface AppSettings {
   diagnosticsUpload?: boolean
   /** 用户点了「忽略此版本」的客户端版本；不比它新的发布不再提示。 */
   dismissedUpdateVersion?: string
+  /**
+   * ADR-025：Desktop 用户选择的自建服务器（规范化后的地址）；缺省用构建期地址。
+   * 只有 Desktop 读写，CLI 用自己的 apiBaseUrl。
+   */
+  serverUrl?: string
+  /** 当前令牌签发方的地址；与 Desktop 当前服务器不一致时令牌视为不存在，不会被带去别的服务器。 */
+  sessionApiBaseUrl?: string
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {

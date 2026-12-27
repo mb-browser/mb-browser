@@ -69,7 +69,7 @@ browserSyncRouter.get('/:id/sync/status', async (c) => {
   if (!browser)
     return c.json({ error: 'Browser not found' }, 404)
 
-  const status = await buildBrowserSyncStatus(c.env.BROWSERS_BUCKET, browserId)
+  const status = await buildBrowserSyncStatus(c.env.STORAGE, browserId)
   return c.json(status)
 })
 
@@ -104,7 +104,7 @@ browserSyncRouter.post('/:id/sync/fail', async (c) => {
 
 browserSyncRouter.get('/:id/sync/head', async (c) => {
   const browserId = c.req.param('id')
-  const head = await readSyncHead(c.env.BROWSERS_BUCKET, browserId)
+  const head = await readSyncHead(c.env.STORAGE, browserId)
   if (!head)
     return c.json({ error: 'Sync head not found' }, 404)
   return c.json(head)
@@ -113,7 +113,7 @@ browserSyncRouter.get('/:id/sync/head', async (c) => {
 browserSyncRouter.get('/:id/sync/versions/:versionId', async (c) => {
   const browserId = c.req.param('id')
   const versionId = c.req.param('versionId')
-  const obj = await c.env.BROWSERS_BUCKET.get(`browsers/${browserId}/sync/versions/${versionId}.json`)
+  const obj = await c.env.STORAGE.get(`browsers/${browserId}/sync/versions/${versionId}.json`)
   if (!obj)
     return c.json({ error: 'Version not found' }, 404)
   return c.json(await obj.json() as BrowserSyncVersion)
@@ -125,7 +125,7 @@ browserSyncRouter.get('/:id/sync/objects/:hash', async (c) => {
   if (!/^[a-f0-9]{64}$/i.test(hash))
     return c.json({ error: 'Invalid object hash' }, 400)
 
-  const obj = await c.env.BROWSERS_BUCKET.get(syncObjectKey(browserId, hash.toLowerCase()))
+  const obj = await c.env.STORAGE.get(syncObjectKey(browserId, hash.toLowerCase()))
   if (!obj)
     return c.json({ error: 'Object not found' }, 404)
 
@@ -167,7 +167,7 @@ browserSyncRouter.put('/:id/sync/objects/:hash', async (c) => {
     return c.json({ error: 'Hash mismatch' }, 400)
 
   // D1：已存在也重新 put，刷新 uploaded，避免复用一个即将被 GC 回收的孤儿对象
-  await c.env.BROWSERS_BUCKET.put(syncObjectKey(browserId, hash), body, {
+  await c.env.STORAGE.put(syncObjectKey(browserId, hash), body, {
     httpMetadata: { contentType: 'application/octet-stream' },
   })
 
@@ -186,7 +186,7 @@ browserSyncRouter.put('/:id/sync/bundle-staging/:versionId', async (c) => {
   if (denied)
     return denied
   const body = await c.req.arrayBuffer()
-  await c.env.BROWSERS_BUCKET.put(bundleStagingKey(browserId, versionId), body, {
+  await c.env.STORAGE.put(bundleStagingKey(browserId, versionId), body, {
     httpMetadata: { contentType: 'application/gzip' },
   })
   return c.json({ ok: true, size: body.byteLength })
@@ -212,7 +212,7 @@ browserSyncRouter.put('/:id/sync/storage-state-staging/:versionId', async (c) =>
   catch {
     return apiError(c, 400, 'invalid_body', 'storage state must be JSON')
   }
-  await c.env.BROWSERS_BUCKET.put(storageStateStagingKey(browserId, versionId), body, {
+  await c.env.STORAGE.put(storageStateStagingKey(browserId, versionId), body, {
     httpMetadata: { contentType: 'application/json' },
   })
   return c.json({ ok: true })
@@ -241,7 +241,7 @@ async function runPostPushTasks(
   },
 ): Promise<void> {
   const { browserId, instanceId, version, force, previousHead, promotedBundleSize } = ctx
-  const bucket = env.BROWSERS_BUCKET
+  const bucket = env.STORAGE
 
   await step('sync_log', browserId, async () => {
     await insertSyncLog(env.DB, browserId, instanceId, 'upload', `sync_${version.type}_v${version.version}`)
@@ -303,7 +303,7 @@ async function runPostPushTasks(
 browserSyncRouter.post('/:id/sync/push', async (c) => {
   const browserId = c.req.param('id')
   const instanceId = c.req.header('X-Instance-Id') ?? 'unknown'
-  const bucket = c.env.BROWSERS_BUCKET
+  const bucket = c.env.STORAGE
 
   // 路径 / hash / size / version id 的运行时校验，防止推送含 ../ 的版本记录
   const parsed = validateSyncPushPayload(await parseJsonObject<object>(c), browserId)

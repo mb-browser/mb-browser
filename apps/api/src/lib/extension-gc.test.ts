@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { gcOrphanExtensions } from './extension-gc.js'
+import type { ObjectStore } from '../ports/object-store.js'
 
 const HOUR = 60 * 60 * 1000
 const DAY = 24 * HOUR
@@ -55,7 +56,7 @@ describe('gcOrphanExtensions', () => {
     bucket.put(`extensions/${shaB}.zip`, new Date(now - 2 * DAY)) // 无引用、旧
     bucket.put(`extensions/${shaC}.zip`, new Date(now - 10 * 60 * 1000)) // 无引用、刚写入
 
-    const result = await gcOrphanExtensions(bucket as unknown as R2Bucket, fakeDb([shaA]), now)
+    const result = await gcOrphanExtensions(bucket as unknown as ObjectStore, fakeDb([shaA]), now)
     expect(result.finalDeleted).toBe(1)
     expect(bucket.deleted).toEqual([`extensions/${shaB}.zip`])
     expect(result.retainedFinal).toBe(2)
@@ -68,7 +69,7 @@ describe('gcOrphanExtensions', () => {
     bucket.put(`extensions-staging/b1/${shaB}.zip`, new Date(now - 2 * DAY)) // 残留
     bucket.put(`extensions-staging/b1/${shaC}.zip`, new Date(now - HOUR)) // 最近
 
-    const result = await gcOrphanExtensions(bucket as unknown as R2Bucket, fakeDb([shaA]), now)
+    const result = await gcOrphanExtensions(bucket as unknown as ObjectStore, fakeDb([shaA]), now)
     expect(result.stagingDeleted).toBe(1)
     expect(bucket.deleted).toEqual([`extensions-staging/b1/${shaB}.zip`])
     expect(bucket.objects.has('extensions/not-a-sha.zip')).toBe(true)
@@ -86,7 +87,7 @@ describe('gcOrphanExtensions', () => {
     bucket.list = (options: { prefix: string, cursor?: string, limit?: number }) =>
       originalList({ ...options, limit: 2 })
 
-    const result = await gcOrphanExtensions(bucket as unknown as R2Bucket, fakeDb([]), now)
+    const result = await gcOrphanExtensions(bucket as unknown as ObjectStore, fakeDb([]), now)
     expect(result.scannedFinal).toBe(5)
     expect(result.finalDeleted).toBe(5)
   })

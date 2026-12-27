@@ -39,7 +39,7 @@
 | electron-builder 从 GitHub 下载超时/重置 | 如需镜像可设置 `ELECTRON_MIRROR` |
 | 24.04 **桌面安装器**对 autoinstall 支持不全：`ssh.install-server` 被忽略、late-commands 的 apt 中途被打断（装完自动重启的时机切进去了） | SSH 后补：`dpkg --configure -a` → `apt install openssh-server` → `ssh-keygen -A`（host key 缺失会让 sshd 起不来）→ `systemctl enable --now ssh` |
 | 公钥注入：late-commands 未生效 | 用密码登录注入一次公钥（如 `ssh-copy-id`），之后全转密钥 |
-| **桌面端启动时强制覆写 `settings.json` 的 `apiBaseUrl` 为构建期地址**（dev = `127.0.0.1:8787`，登录页不可改，`settings-store.ts` 设计如此） | 预写 token 后在 VM 里起 **SSH 反向隧道**：宿主 `ssh -f -N -R 127.0.0.1:8787:127.0.0.1:8787 <user>@<vm-ip>`——客户端连「本机 8787」实际直达宿主 API，两端共用同一 D1 |
+| **桌面端忽略 `settings.json` 里 CLI 的 `apiBaseUrl`，默认连构建期地址**（dev = `127.0.0.1:8787`）。也可以在登录页把服务器改成宿主的 LAN 地址（ADR-025），但预写的 token 会因签发方不符而失效 | 预写 token 后在 VM 里起 **SSH 反向隧道**：宿主 `ssh -f -N -R 127.0.0.1:8787:127.0.0.1:8787 <user>@<vm-ip>`——客户端连「本机 8787」实际直达宿主 API，两端共用同一 D1 |
 | SSH 会话内启动 GUI：无 DISPLAY/XAUTHORITY | 从 `Xwayland` 进程 environ 提取（`pgrep -x Xwayland` → `/proc/<pid>/environ`）；SSH 非登录 shell 记得把 Node 所在的 `<node-bin>` 目录加进 PATH |
 | `pkill -f "dev.mjs"` 会杀掉携带同名参数的 SSH 会话自身（exit 255 自杀） | pkill 模式避免与远程命令字符串自匹配 |
 

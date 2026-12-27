@@ -1,5 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createAuthRouteHarness, type AuthRouteHarness } from '../test/auth-route-harness.js'
+import { parseSqlDateTime, sqlDateTime } from '../lib/sql-time.js'
+
+const MIN = 60_000
+const HOUR = 60 * MIN
+const DAY = 24 * HOUR
+/** 相对现在的 SQL 时间文本（与 sessions / refresh_tokens 列的格式一致）。 */
+const at = (offsetMs: number) => sqlDateTime(Date.now() + offsetMs)
+const setSessionTimes = (createdOffset: number, expiresOffset: number) =>
+  h.d1.raw.prepare('UPDATE sessions SET created_at = ?, expires_at = ?').run(at(createdOffset), at(expiresOffset))
+const sessionTimes = () => {
+  const row = h.d1.raw.prepare('SELECT created_at AS createdAt, expires_at AS expiresAt FROM sessions').get() as { createdAt: string, expiresAt: string }
+  return { created: parseSqlDateTime(row.createdAt), expires: parseSqlDateTime(row.expiresAt) }
+}
 
 // 失败延迟 400ms 会拖慢限流用例；验密函数包一层 spy 以断言「用户不存在也跑 PBKDF2」
 vi.mock('../lib/rate-limit.js', async (importOriginal) => {
@@ -41,22 +54,22 @@ describe('sliding session expiry', () => {
   it('refresh extends the session past its initial TTL', async () => {
     const t = await tokens(await h.login('alice', 'Correct-Horse-1'))
     // 登录 3 小时前、会话 30 秒后到期（初始 TTL 7200s 即将用完）
-    h.d1.raw.prepare(`UPDATE sessions SET created_at = datetime('now', '-3 hours'), expires_at = datetime('now', '+30 seconds')`).run()
+    setSessionTimes(-3 * HOUR, 30_000)
     const next = await tokens(await h.refresh(t.refreshToken))
-    const row = h.d1.raw.prepare(`SELECT expires_at > datetime('now', '+7000 seconds') AS extended FROM sessions`).get() as { extended: number }
-    expect(row.extended).toBe(1)
+    expect(sessionTimes().expires).toBeGreaterThan(Date.now() + 7000_000)
     expect((await me(next.accessToken)).status).toBe(200)
   })
 
   it('never extends beyond created_at + the absolute cap; past it refresh is 401', async () => {
     const t = await tokens(await h.login('alice', 'Correct-Horse-1'))
     // 绝对上限默认 30 天：创建于 30 天前 + 10 分钟 → 延长后的到期时间不超过 created_at + 30 天
-    h.d1.raw.prepare(`UPDATE sessions SET created_at = datetime('now', '-30 days', '+10 minutes'), expires_at = datetime('now', '+30 seconds')`).run()
+    setSessionTimes(-30 * DAY + 10 * MIN, 30_000)
     const next = await tokens(await h.refresh(t.refreshToken))
-    const capped = h.d1.raw.prepare(`SELECT expires_at <= datetime(created_at, '+30 days') AS ok, expires_at < datetime('now', '+11 minutes') AS short FROM sessions`).get() as { ok: number, short: number }
-    expect(capped).toEqual({ ok: 1, short: 1 })
+    const capped = sessionTimes()
+    expect(capped.expires).toBeLessThanOrEqual(capped.created + 30 * DAY)
+    expect(capped.expires).toBeLessThan(Date.now() + 11 * MIN)
 
-    h.d1.raw.prepare(`UPDATE sessions SET created_at = datetime('now', '-31 days'), expires_at = datetime('now', '+30 seconds')`).run()
+    setSessionTimes(-31 * DAY, 30_000)
     const res = await h.refresh(next.refreshToken)
     expect(res.status).toBe(401)
     expect(await res.json()).toMatchObject({ code: 'session_expired' })
@@ -65,7 +78,7 @@ describe('sliding session expiry', () => {
   it('the absolute cap is an app setting', async () => {
     h.d1.raw.prepare(`INSERT INTO app_settings (key, value, updated_at) VALUES ('session_max_age_seconds', '86400', '')`).run()
     const t = await tokens(await h.login('alice', 'Correct-Horse-1'))
-    h.d1.raw.prepare(`UPDATE sessions SET created_at = datetime('now', '-25 hours'), expires_at = datetime('now', '+30 seconds')`).run()
+    setSessionTimes(-25 * HOUR, 30_000)
     expect((await h.refresh(t.refreshToken)).status).toBe(401)
   })
 })
@@ -89,7 +102,7 @@ describe('atomic refresh rotation and replay detection', () => {
     expect((await me(next.accessToken)).status).toBe(200)
 
     // 宽限期外的重放（宽限期内的重复见下一组用例）
-    h.d1.raw.prepare(`UPDATE refresh_tokens SET rotated_at = datetime('now', '-1 minute') WHERE rotated_at IS NOT NULL`).run()
+    h.d1.raw.prepare('UPDATE refresh_tokens SET rotated_at = ? WHERE rotated_at IS NOT NULL').run(at(-MIN))
     const replay = await h.refresh(t.refreshToken)
     expect(replay.status).toBe(401)
     expect((await me(next.accessToken)).status).toBe(401)
@@ -259,7 +272,7 @@ describe('logout revokes the server session with just the access token', () => {
 
 describe('a lost refresh response must not sign the client out', () => {
   const ageRotation = (seconds: number) =>
-    h.d1.raw.prepare(`UPDATE refresh_tokens SET rotated_at = datetime('now', ?) WHERE rotated_at IS NOT NULL`).run(`-${seconds} seconds`)
+    h.d1.raw.prepare('UPDATE refresh_tokens SET rotated_at = ? WHERE rotated_at IS NOT NULL').run(at(-seconds * 1000))
 
   it('retrying the consumed token 5 seconds later returns a fresh pair for the same session', async () => {
     const t = await tokens(await h.login('alice', 'Correct-Horse-1'))

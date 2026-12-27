@@ -5,19 +5,19 @@ import {
   RUNTIME_RETENTION_DAYS_KEY,
   pruneRuntimeTables,
 } from './runtime-retention.js'
-import { createSqliteD1, type SqliteD1 } from '../test/sqlite-d1.js'
+import { createTestD1, type TestD1 } from '../test/sqlite-d1.js'
 
 const DAY = 24 * 60 * 60 * 1000
 const NOW = Date.parse('2026-09-16T03:00:00.000Z')
 const iso = (ms: number) => new Date(ms).toISOString()
 
-function setup(): SqliteD1 {
-  const d1 = createSqliteD1()
-  d1.raw.prepare(`INSERT INTO browsers (id, name, r2_prefix, created_at, updated_at) VALUES ('b1','b1','browsers/b1','','')`).run()
+function setup(): TestD1 {
+  const d1 = createTestD1()
+  d1.raw.prepare(`INSERT INTO browsers (id, name, storage_prefix, created_at, updated_at) VALUES ('b1','b1','browsers/b1','','')`).run()
   return d1
 }
 
-function insertInstance(d1: SqliteD1, id: string, status: string, heartbeatMs: number, updatedMs = heartbeatMs): void {
+function insertInstance(d1: TestD1, id: string, status: string, heartbeatMs: number, updatedMs = heartbeatMs): void {
   d1.raw.prepare(
     `INSERT INTO instances (id, browser_id, machine_id, platform, status, last_heartbeat_at, created_at, updated_at)
      VALUES (?, 'b1', 'm', 'linux', ?, ?, ?, ?)`,

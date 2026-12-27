@@ -22,11 +22,12 @@ Each browser environment's full state lives in the cloud. A local desktop contro
 | Admin | `apps/admin` | Tags, browser metadata and config, ownership and shared pool, message inbox, instance monitoring, readiness checks |
 | Desktop | `apps/desktop` | Browser list, start/stop, sync, config, share / transfer / messages |
 | Standalone | `apps/standalone` | Thin Windows shell for a single exported browser, with no login and no sync (ADR-022) |
-| API | `apps/api` | Hono Worker: auth, API, presigned URLs |
+| API | `apps/api` | Hono app (runtime-neutral): auth, API, presigned URLs |
+| Server | `apps/server` | Self-hosted Node entry: SQLite or PostgreSQL, local storage, serves Admin at `/admin/` (ADR-025) |
 | Core | `packages/core` | Single source of truth for sync, browser lifecycle and `ApiClient` |
 | CLI | `packages/cli` | The `mb-browser` terminal client |
 | Shared | `packages/shared` | Types and API contract |
-| Wrangler kit | `packages/wrangler-kit` | Wrangler bootstrap helpers |
+| Wrangler kit | `packages/wrangler-kit` | Wrangler bootstrap helpers (Cloudflare deployment) |
 
 See [ARCHITECTURE.md](./ARCHITECTURE.md) for the architecture and [docs/adr/](./docs/adr/README.md) for design decisions.
 
@@ -37,7 +38,7 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for the architecture and [docs/adr/](./
   - Windows x64
   - Ubuntu x64 / arm64
 - Node.js ≥ 22.23 and pnpm ≥ 9. Some Node releases between 22.5 and 22.22 cannot bind numbered `node:sqlite` placeholders. `pnpm check:runtime` checks for this.
-- A Cloudflare account, for deployment only. Local development runs against a local Worker with a seeded local account.
+- Self-hosting: Docker, or Node.js on the server. A Cloudflare account is only needed for the Cloudflare deployment. Local development runs against a local server with a seeded local storage target.
 
 ## Quick start
 
@@ -48,8 +49,17 @@ pnpm migrate:local
 pnpm dev:desktop       # Electron + local API
 pnpm build:cli && pnpm cli api test
 
-pnpm cf:bootstrap      # first deployment: create D1 / R2
 ```
+
+Self-host with Docker (SQLite by default, PostgreSQL optional):
+
+```bash
+cp deploy/.env.example deploy/.env    # fill in the secrets
+docker compose -f deploy/compose.yaml up -d --build
+# Admin: http://<host>:8787/admin/   Desktop server URL: http://<host>:8787
+```
+
+See [docs/deployment.md](./docs/deployment.md) for the Node and Cloudflare deployments.
 
 Run unit tests with `pnpm test`. It runs the packages serially, the same way CI does.
 

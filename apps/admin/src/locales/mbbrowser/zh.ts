@@ -76,9 +76,11 @@ export default {
         proxy_profile_not_found: "代理档案不存在",
         proxy_profile_invalid: "代理档案配置不合法",
         proxy_profile_not_granted: "该代理档案没有分配给你，请联系管理员",
-        cloudflare_account_not_found: "Cloudflare 账号不存在",
-        cloudflare_account_required: "请填写名称、Account ID 和 Bucket",
-        cloudflare_r2_prefix_invalid: "R2 前缀只能包含字母、数字、.、_、- 和 /，且不能有空段、. 或 .. 段",
+        storage_target_not_found: "存储目标不存在",
+        storage_target_required: "请填写名称和 Bucket",
+        storage_prefix_invalid: "前缀只能包含字母、数字、.、_、- 和 /，且不能有空段、. 或 .. 段",
+        storage_endpoint_invalid: "Endpoint 必须是不带查询串、片段或凭据的 http(s) 地址",
+        storage_direct_incomplete: "预签名直传需要 Endpoint、Access Key ID 和 Secret Access Key",
         token_ttl_required: "请填写令牌有效期",
         snapshot_max_required: "请填写快照保留数",
         ids_required: "请选择至少一个 Browser",
@@ -134,7 +136,7 @@ export default {
       instances: "实例监控",
       metrics: "运行指标",
       logs: "日志",
-      cloudflare: "Cloudflare",
+      storage: "对象存储",
       geoTemplates: "地理模板",
       proxyProfiles: "代理档案",
       packageLicenses: "导出许可",
@@ -203,7 +205,7 @@ export default {
     browsers: {
       title: "浏览器",
       description:
-        "共享浏览器配置。云存储统一使用单一主 R2 账号（系统配置 → Cloudflare）。",
+        "共享浏览器配置。浏览器数据存放在默认存储目标（系统配置 → 对象存储）。",
       newBrowserName: "新浏览器名称",
       create: "创建",
       loadFailed: "加载浏览器失败",
@@ -370,6 +372,7 @@ export default {
         force_takeover: "强制接管"
       },
       deletedBrowser: "已删除",
+      proxyTestRead: "测试",
       noEntries: "暂无操作记录",
       loadFailed: "加载操作日志失败",
       viewDetails: "查看",
@@ -701,57 +704,59 @@ export default {
         id: "快照 ID"
       }
     },
-    cloudflare: {
-      title: "Cloudflare 账号",
+    storage: {
+      title: "对象存储",
       description:
-        "主 R2 元数据与凭据（服务端保存）。客户端通过 API 拉取配置并直传到 R2。",
-      addAccount: "新增账号",
-      loadFailed: "加载账号失败",
-      updated: "账号已更新",
-      created: "账号已创建",
+        "存储目标决定客户端如何读写浏览器数据：经服务器中转，或用 S3 兼容凭据预签名直传（大文件不经服务器）。服务器自身使用的存储由部署方式决定。",
+      addTarget: "新增存储目标",
+      loadFailed: "加载存储目标失败",
+      updated: "存储目标已更新",
+      created: "存储目标已创建",
       deleteConfirm: "删除“{name}”？",
       table: {
         name: "名称",
-        accountId: "Account ID",
         bucket: "Bucket",
         prefix: "前缀",
+        endpoint: "Endpoint",
         default: "默认",
-        mode: "模式",
+        mode: "上传方式",
         status: "状态"
       },
       mode: {
-        workerProxy: "Worker 代理",
-        directR2: "直连 R2"
+        proxy: "经服务器中转",
+        direct: "预签名直传"
       },
       statuses: {
         active: "启用",
         disabled: "禁用"
       },
       dialog: {
-        addTitle: "新增 Cloudflare 账号",
-        editTitle: "编辑 Cloudflare 账号",
+        addTitle: "新增存储目标",
+        editTitle: "编辑存储目标",
         name: "名称",
-        namePlaceholder: "主 CF 账号",
-        accountId: "Account ID",
-        accountIdPlaceholder: "Cloudflare account ID",
-        r2Bucket: "R2 Bucket",
-        r2BucketPlaceholder: "mb-browsers",
-        r2Endpoint: "R2 Endpoint",
-        r2EndpointPlaceholder: "https://<account_id>.r2.cloudflarestorage.com",
-        r2Prefix: "R2 前缀",
-        r2PrefixPlaceholder: "browsers/",
+        namePlaceholder: "生产存储",
+        uploadMode: "上传方式",
+        proxyHint: "客户端经本服务器读写；自建部署的常规选择，无需填写凭据。",
+        directHint: "客户端用预签名 URL 直接读写桶，需要 Endpoint 与访问密钥；桶必须与服务器使用的存储是同一个。",
+        bucket: "Bucket",
+        bucketPlaceholder: "mb-browsers",
+        prefix: "前缀",
+        prefixPlaceholder: "browsers/",
+        endpoint: "Endpoint",
+        endpointPlaceholder: "https://<account_id>.r2.cloudflarestorage.com",
+        region: "区域",
+        regionPlaceholder: "auto",
         accessKeyId: "Access Key ID",
-        accessKeyIdPlaceholder: "R2 API token access key",
+        accessKeyIdPlaceholder: "S3 兼容访问密钥 ID",
         secretAccessKey: "Secret Access Key",
-        secretAccessKeyPlaceholder: "留空则保持不变",
-        default: "默认",
-        workerProxy: "Worker 代理",
-        workerProxyHint: "本地开发可通过 Worker R2 绑定兜底"
+        secretAccessKeyPlaceholder: "S3 兼容访问密钥",
+        keepCredentials: "已设置，留空保持不变",
+        default: "默认"
       }
     },
     setup: {
       title: "系统配置",
-      description: "上线前检查 API、D1、R2 与 Cloudflare 配置。",
+      description: "上线前检查 API、数据库、对象存储与密钥配置。",
       loadFailed: "加载系统状态失败",
       saveFailed: "保存会话设置失败",
       saved: "会话设置已保存",
@@ -760,21 +765,34 @@ export default {
       alertReadyWithWarnings: "核心系统已就绪，{count} 项待处理",
       alertIncomplete: "配置未完成",
       checkLabels: {
-        d1: "D1 数据库",
-        migrations: "D1 迁移 (cloudflare_accounts)",
-        r2_binding: "R2 绑定 (Worker)",
-        cf_default: "默认 Cloudflare 账号",
-        r2_direct: "Direct R2 上传",
+        database: "数据库",
+        migrations: "数据库迁移",
+        storage: "对象存储（服务器）",
+        storage_default: "默认存储目标",
+        storage_upload: "客户端上传通道",
+        db_backup: "数据库备份新鲜度",
         admin_user: "管理员账号",
         encryption_key: "CONFIG_ENCRYPTION_KEY",
         jwt_secret: "JWT_SECRET",
         license_secrets: "导出包许可密钥",
-        proxy_secret: "Admin 代理客户端 IP（PROXY_SHARED_SECRET）",
-        d1_backup: "D1 备份新鲜度"
       },
       checkMessages: {
-        d1_ok: "连接正常",
-        d1_failed: "数据库连接失败",
+        database_ok: "连接正常",
+        database_failed: "数据库连接失败",
+        storage_target_missing: "请在 Admin → 对象存储 配置",
+        storage_target_inactive: "存储目标「{name}」状态为 {status}",
+        storage_target_ok: "{name}",
+        storage_ok: "读写正常",
+        storage_read_failed: "写入成功但读取失败",
+        storage_failed: "对象存储不可用",
+        storage_upload_no_target: "没有默认存储目标",
+        storage_upload_proxy_native: "经本服务器中转（自建部署的常规形态）",
+        storage_upload_proxy_worker: "当前经 Worker 中转；高并发生产上传前建议把默认存储目标改为预签名直传",
+        storage_upload_missing_endpoint: "请为默认存储目标设置 Endpoint",
+        storage_upload_missing_keys: "请为默认存储目标设置 Access Key / Secret",
+        storage_upload_no_encryption: "未配置 CONFIG_ENCRYPTION_KEY",
+        storage_upload_direct: "通过「{name}」预签名直传",
+        backup_external: "由数据库自身的备份方案负责（如 pg_dump / 托管快照）",
         migrations_ok: "迁移表可读",
         migrations_failed: "迁移未完成或表缺失",
         admin_user_ok: "{count} 个用户",
@@ -782,17 +800,6 @@ export default {
         admin_user_no_initial_password: "尚无用户且未配置 INITIAL_ADMIN_PASSWORD，请先上传该 secret 再登录",
         admin_user_initial_password_too_short: "INITIAL_ADMIN_PASSWORD 少于 {min} 位，未创建管理员；请换成更长的口令后重新上传该 secret",
         admin_user_failed: "读取用户失败",
-        cf_account_missing: "请在 Admin → Cloudflare 配置",
-        cf_account_inactive: "账号「{name}」状态为 {status}",
-        cf_account_ok: "{name}",
-        r2_binding_ok: "读写正常",
-        r2_binding_read_failed: "写入成功但读取失败",
-        r2_binding_failed: "R2 绑定不可用",
-        r2_direct_no_account: "没有默认 Cloudflare 账号",
-        r2_direct_worker_proxy: "当前使用 Worker proxy；高并发生产上传前建议配置 Direct R2",
-        r2_direct_missing_keys: "请为默认 Cloudflare 账号设置 R2 Access Key/Secret",
-        r2_direct_no_encryption: "未配置 CONFIG_ENCRYPTION_KEY",
-        r2_direct_ok: "通过「{name}」预签名上传",
         encryption_key_ok: "已配置",
         encryption_key_missing: "未配置",
         encryption_key_placeholder: "仍在使用开发占位值",
@@ -802,11 +809,8 @@ export default {
         jwt_secret_dev_default: "本地开发：使用内置开发密钥",
         license_secrets_ok: "已配置",
         license_secrets_missing: "缺少：{names}",
-        proxy_secret_ok: "已配置，两端一致",
-        proxy_secret_worker_missing: "Worker 未配置 PROXY_SHARED_SECRET：经 Admin 登录的用户可能共用同一个限流桶（不影响使用）",
-        proxy_secret_pages_mismatch: "Pages 未配置 PROXY_SHARED_SECRET 或与 Worker 不一致：请用同一个值重新部署 Admin",
         backup_ok: "{at}",
-        backup_missing: "尚无备份记录（运行 Cron 或点「立即备份」）",
+        backup_missing: "尚无备份记录（等待每日任务或点「立即备份」）",
         backup_failed: "最近一次备份失败或不完整（{at}）",
         backup_stale: "最近备份超过 48 小时（{at}）"
       },
@@ -829,10 +833,10 @@ export default {
         ttlHint: "最大 {maxHours} 小时。每个用户仅允许一个活动会话，新登录会使旧 token 失效（admin 和 client 都会失效）。"
       },
       backup: {
-        title: "D1 备份",
+        title: "数据库备份",
         description:
-          "每日 Cron 将元数据表导出到 R2（backups/d1/）。含 password_hash，ACL 与浏览器数据桶相同。",
-        lastLabel: "最近 D1 备份：",
+          "每日计划任务把数据库备份到对象存储：自建 SQLite 为整库快照（backups/sqlite/），Cloudflare D1 为表级导出（backups/d1/）；PostgreSQL 由数据库自身工具备份（pg_dump / 托管快照）。会话、令牌等运行时数据不备份；含 password_hash，访问权限应与浏览器数据相同。",
+        lastLabel: "最近备份：",
         never: "从未备份",
         ok: "成功",
         failed: "失败",
@@ -870,10 +874,10 @@ export default {
       },
       nextSteps: {
         title: "检查失败后的下一步",
-        d1: "D1 / migrations: {cmd}",
-        cloudflare: "Cloudflare 账号：Admin → Cloudflare",
+        database: "数据库 / 迁移：自建服务端启动时自动迁移；Cloudflare 部署用 {cmd}",
+        storage: "存储目标：Admin → 对象存储",
         secrets: "生产环境密钥：见 {doc}",
-        directR2: "直连 R2 测试：{cmd}"
+        directUpload: "预签名直传测试：{cmd}"
       }
     },
     instances: {
@@ -920,7 +924,7 @@ export default {
     },
     metrics: {
       title: "运行指标",
-      description: "活跃实例、心跳超时、同步失败与 D1 备份状态的最小聚合。",
+      description: "活跃实例、心跳超时、同步失败与数据库备份状态的最小聚合。",
       viewErrorLogs: "查看近 24h 错误日志",
       loadFailed: "加载指标失败",
       table: {
@@ -935,8 +939,8 @@ export default {
         syncSessionP50: "同步会话时长 P50",
         syncSessionP95: "同步会话时长 P95",
         syncSessionCount: "同步会话样本数",
-        lastD1BackupAt: "最近 D1 备份时间",
-        lastD1BackupOk: "最近 D1 备份是否成功"
+        lastDbBackupAt: "最近数据库备份时间",
+        lastDbBackupOk: "最近数据库备份是否成功"
       },
       topErrors: {
         title: "高频错误（24 小时）",
@@ -946,8 +950,8 @@ export default {
       }
     },
     logs: {
-      title: "Worker 日志",
-      description: "浏览 API Worker 持久化的最近 warn/error（及可选 info）日志。",
+      title: "服务端日志",
+      description: "浏览 API 服务端持久化的最近 warn/error（及可选 info）日志。",
       loadFailed: "加载日志失败",
       loadMore: "加载更多",
       viewCtx: "查看",
@@ -996,7 +1000,7 @@ export default {
       },
       archives: {
         title: "归档",
-        description: "按月 R2 归档（jsonl.gz）。热库约保留 45 天；冷归档 12 个月。",
+        description: "按月归档到对象存储（jsonl.gz）。热库约保留 45 天；冷归档 12 个月。",
         loadFailed: "加载归档失败",
         downloadFailed: "下载归档失败",
         download: "下载",
@@ -1010,7 +1014,7 @@ export default {
       },
       clientLogs: {
         title: "客户端诊断包",
-        description: "用户显式同意后，Desktop 在崩溃时自动上传的日志 zip（R2，保留 30 天，不含 profile / cookies / token）。",
+        description: "用户显式同意后，Desktop 在崩溃时自动上传的日志 zip（对象存储，保留 30 天，不含 profile / cookies / token）。",
         loadFailed: "加载诊断包失败",
         downloadFailed: "下载诊断包失败",
         uploadedAt: "上传时间",

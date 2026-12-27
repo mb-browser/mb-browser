@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import {
   ApiHttpError,
   SessionExpiredError,
+  ServerProbeError,
   SessionLoginError,
   SyncConflictError,
   SyncIntegrityError,
@@ -41,6 +42,9 @@ export function toIpcError(err: unknown, traceId?: string): IpcErrorInfo {
       traceId,
     }
   }
+  // 自建服务器地址校验失败：server_<原因>，renderer 映射为可行动的提示
+  if (err instanceof ServerProbeError)
+    return { code: `server_${err.code}`, message: err.message, traceId }
   if (err instanceof SyncPullFailedError || err instanceof SyncLockLostError || err instanceof StartCancelledError)
     return { code: err.code, message: err.message, traceId }
   // 拉取未完成、本机为空时拒绝上传——带 code 才透传，其余完整性错误仍按 unknown 上报

@@ -51,7 +51,7 @@ export async function countConsecutiveSyncFailures(
      WHERE browser_id = ?
        AND (action = 'sync_fail'
             OR (action = 'upload' AND (detail LIKE 'sync_full_v%' OR detail LIKE 'sync_delta_v%')))
-     ORDER BY created_at DESC, rowid DESC
+     ORDER BY created_at DESC, id DESC
      LIMIT ?`,
   ).bind(browserId, CONSECUTIVE_SCAN_LIMIT).all<{ action: string }>()
 

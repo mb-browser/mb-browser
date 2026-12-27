@@ -1,5 +1,5 @@
 import { Hono } from 'hono'
-import { LOG_EVENTS, type UpdateBrowserConfigInput } from '@mb-browser/shared'
+import { LOG_EVENTS, type ProxyCredentialsReadPurpose, type UpdateBrowserConfigInput } from '@mb-browser/shared'
 import { requireBrowserAccess } from '../lib/browser-access.js'
 import { requestLog } from '../lib/request-log.js'
 import { recordBrowserAccessAudit } from '../lib/browser-audit.js'
@@ -71,8 +71,11 @@ browserConfigRouter.get('/:id/proxy-profile', async (c) => {
   const profile = await readProxyProfileForBrowser(c.env.DB, browserId, configEncryptionKey(c.env))
   if (!profile)
     return c.json({ error: 'No proxy profile bound' }, 404)
+  // 用途只用于审计区分（启动 / 测试），不影响权限；未知值按 launch 记
+  const purpose: ProxyCredentialsReadPurpose = c.req.query('purpose') === 'test' ? 'test' : 'launch'
   await auditProxyCredentialsRead(c.env.DB, actor!, browserId, {
     source: 'proxy_profile',
+    purpose,
     profileId: profile.id,
     profileName: profile.name,
     accessRole: guard.access.role,

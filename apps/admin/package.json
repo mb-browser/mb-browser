@@ -12,7 +12,7 @@
     "preview": "vite preview",
     "preview:build": "pnpm build && vite preview",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p functions/tsconfig.json && vue-tsc --noEmit --skipLibCheck",
+    "typecheck": "tsc --noEmit && vue-tsc --noEmit --skipLibCheck",
     "svgo": "svgo -f . -r",
     "clean:cache": "rimraf .eslintcache && rimraf node_modules",
     "lint:eslint": "eslint --cache --max-warnings 0  \"{src,build}/**/*.{vue,js,ts,tsx}\" --fix",

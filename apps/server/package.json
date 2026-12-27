@@ -1,0 +1,33 @@
+{
+  "name": "@mb-browser/server",
+  "version": "0.2.2",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "description": "Self-hosted Node entry for the MB Browser API (ADR-025)",
+  "scripts": {
+    "dev": "tsx watch src/dev.ts",
+    "build": "node build.mjs",
+    "start": "node dist/main.js",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.2.0",
+    "@mb-browser/api": "workspace:*",
+    "@mb-browser/shared": "workspace:*",
+    "aws4fetch": "catalog:",
+    "hono": "catalog:",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "@electric-sql/pglite-socket": "^0.3.5",
+    "@types/node": "catalog:",
+    "@types/pg": "^8.23.1",
+    "esbuild": "^0.28.2",
+    "tsx": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

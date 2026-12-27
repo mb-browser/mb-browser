@@ -88,8 +88,8 @@ async function fakeApi(record: BrowserSyncVersion) {
     },
     // bundle 为准的 head 要求 bundle 标记的版本就是 head
     getSyncStatus: async () => ({ bundleVersion: record.version }),
-    requestDownloadCredentials: async () => ({ mode: 'worker_proxy', objects: {} }),
-    requestUploadCredentials: async () => ({ mode: 'worker_proxy', objects: {} }),
+    requestDownloadCredentials: async () => ({ mode: 'proxy', objects: {} }),
+    requestUploadCredentials: async () => ({ mode: 'proxy', objects: {} }),
     downloadBundle: async () => bundle.buffer.slice(bundle.byteOffset, bundle.byteOffset + bundle.byteLength),
     uploadBundle: async () => {},
     uploadBundleStaging: async () => ({ ok: true, size: 0 }),

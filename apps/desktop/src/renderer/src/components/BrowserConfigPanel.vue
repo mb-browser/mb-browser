@@ -1,7 +1,15 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { BrowserConfigPublic, BrowserConfigAuditEntry, BrowserGeoMode, ProxyProfileSummary, UpdateBrowserConfigInput } from '@mb-browser/shared'
+import type {
+  BrowserConfigAuditEntry,
+  BrowserConfigPublic,
+  BrowserGeoMode,
+  ProxyProfileSummary,
+  ProxyProfileTestResult,
+  ProxyTestStageResult,
+  UpdateBrowserConfigInput,
+} from '@mb-browser/shared'
 import { useBrowserStore } from '../stores/browser'
 import { formatDateTime } from '../utils/datetime'
 
@@ -72,6 +80,69 @@ const legacyProxyOpen = ref(true)
 const boundProfile = computed(() => proxyProfiles.value.find(profile => profile.id === form.proxyProfileId) ?? null)
 /** 绑定档案优先于 legacy proxy_* 字段（ADR-021），避免两套设置互相矛盾。 */
 const legacyProxyDisabled = computed(() => Boolean(props.disabled || form.proxyProfileId))
+
+/**
+ * 测试走「该 Browser 已保存的绑定档案」：凭据经启动同款接口读取并写审计，
+ * 下拉里改了但没保存的选择测不了，提示先保存。
+ */
+const proxyTesting = ref(false)
+const proxyTestResult = ref<ProxyProfileTestResult | null>(null)
+const proxyTestError = ref<string | null>(null)
+const savedProfileId = computed(() => loadedConfig.value?.proxyProfile?.id ?? '')
+const proxyTestNeedsSave = computed(() => Boolean(form.proxyProfileId) && form.proxyProfileId !== savedProfileId.value)
+const canTestProxy = computed(() => Boolean(props.browserId && savedProfileId.value && !proxyTestNeedsSave.value && !proxyTesting.value))
+
+async function testProxy(): Promise<void> {
+  if (!props.browserId || !canTestProxy.value)
+    return
+  const browserId = props.browserId
+  proxyTesting.value = true
+  proxyTestResult.value = null
+  proxyTestError.value = null
+  try {
+    const result = await store.testProxyProfile(browserId)
+    // 测试期间切换了 Browser 或改了下拉选择：结果已不对应当前界面，丢弃
+    if (props.browserId === browserId && form.proxyProfileId === result.profileId)
+      proxyTestResult.value = result
+  }
+  catch (err) {
+    if (props.browserId === browserId)
+      proxyTestError.value = err instanceof Error ? err.message : String(err)
+  }
+  finally {
+    proxyTesting.value = false
+  }
+}
+
+const PROXY_STAGE_ICON: Record<ProxyTestStageResult['status'], string> = {
+  ok: 'i-carbon-checkmark-filled text-panel-success',
+  failed: 'i-carbon-error-filled text-panel-danger',
+  skipped: 'i-carbon-subtract text-panel-muted',
+  not_run: 'i-carbon-circle-dash text-panel-muted',
+}
+
+/** 失败阶段的处理建议：节点域名解析失败、endpoint 档案各有专门说明。 */
+function proxyFailureHint(result: Extract<ProxyProfileTestResult, { ok: false }>): string {
+  if (result.code === 'proxy_core_dns_failed')
+    return t('browser.config.proxyTest.hint.node_dns')
+  if (result.failedStage === 'node_connect' && result.kind === 'endpoint')
+    return t('browser.config.proxyTest.hint.node_connect_endpoint')
+  return t(`browser.config.proxyTest.hint.${result.failedStage}`)
+}
+
+function egressLocation(egress: Extract<ProxyProfileTestResult, { ok: true }>['egress']): string {
+  return [egress.countryCode, egress.city].filter(Boolean).join(' · ') || '—'
+}
+
+watch(
+  () => [props.browserId, form.proxyProfileId],
+  () => {
+    if (proxyTesting.value)
+      return
+    proxyTestResult.value = null
+    proxyTestError.value = null
+  },
+)
 
 function profileOptionLabel(profile: ProxyProfileSummary): string {
   const detail = profile.kind === 'core'
@@ -539,19 +610,34 @@ defineExpose({
             >
           </label>
 
-          <label class="mb-field">
-            <span class="mb-field-label">{{ t('browser.config.proxyProfile') }}</span>
-            <select
-              v-model="form.proxyProfileId"
-              :class="inputClass"
-              :disabled="disabled"
-              data-testid="proxy-profile-select"
-            >
-              <option value="">{{ t('browser.config.proxyProfileNone') }}</option>
-              <option v-for="profile in proxyProfiles" :key="profile.id" :value="profile.id">
-                {{ profileOptionLabel(profile) }}
-              </option>
-            </select>
+          <div class="mb-field">
+            <label class="mb-field-label" for="browser-config-proxy-profile">{{ t('browser.config.proxyProfile') }}</label>
+            <div class="flex items-center gap-2">
+              <select
+                id="browser-config-proxy-profile"
+                v-model="form.proxyProfileId"
+                :class="inputClass"
+                class="min-w-0 flex-1"
+                :disabled="disabled"
+                data-testid="proxy-profile-select"
+              >
+                <option value="">{{ t('browser.config.proxyProfileNone') }}</option>
+                <option v-for="profile in proxyProfiles" :key="profile.id" :value="profile.id">
+                  {{ profileOptionLabel(profile) }}
+                </option>
+              </select>
+              <button
+                v-if="browserId && form.proxyProfileId"
+                type="button"
+                class="mb-btn mb-btn--sm shrink-0"
+                data-testid="proxy-profile-test"
+                :disabled="!canTestProxy"
+                :title="proxyTestNeedsSave ? t('browser.config.proxyTest.saveFirst') : t('browser.config.proxyTest.tooltip')"
+                @click="testProxy"
+              >
+                {{ proxyTesting ? t('browser.config.proxyTest.running') : t('browser.config.proxyTest.button') }}
+              </button>
+            </div>
             <span class="mb-field-hint">{{ t('browser.config.proxyProfileHint') }}</span>
             <span
               v-if="boundProfile?.kind === 'core'"
@@ -559,7 +645,75 @@ defineExpose({
             >
               {{ t('browser.config.proxyProfileCoreHint') }}
             </span>
-          </label>
+            <span v-if="proxyTestNeedsSave" class="mb-field-hint" data-testid="proxy-profile-test-save-first">
+              {{ t('browser.config.proxyTest.saveFirst') }}
+            </span>
+            <span v-if="proxyTesting" class="mb-field-hint">
+              {{ t('browser.config.proxyTest.runningHint') }}
+            </span>
+
+            <p v-if="proxyTestError" class="mb-alert mb-alert--danger text-xs" data-testid="proxy-profile-test-error">
+              {{ proxyTestError }}
+            </p>
+            <div
+              v-else-if="proxyTestResult"
+              class="mb-alert text-xs"
+              :class="proxyTestResult.ok ? 'mb-alert--success' : 'mb-alert--danger'"
+              data-testid="proxy-profile-test-result"
+              :data-ok="proxyTestResult.ok"
+              :data-failed-stage="proxyTestResult.ok ? undefined : proxyTestResult.failedStage"
+            >
+              <template v-if="proxyTestResult.ok">
+                <p class="font-medium">
+                  {{ t('browser.config.proxyTest.passed') }}
+                </p>
+                <dl class="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+                  <dt>{{ t('browser.config.proxyTest.egressIp') }}</dt>
+                  <dd class="mb-mono">
+                    {{ proxyTestResult.egress.ip ?? '—' }}
+                  </dd>
+                  <dt>{{ t('browser.config.proxyTest.country') }}</dt>
+                  <dd>{{ egressLocation(proxyTestResult.egress) }}</dd>
+                  <dt>{{ t('browser.config.proxyTest.timezone') }}</dt>
+                  <dd>{{ proxyTestResult.egress.timezone ?? t('browser.config.proxyTest.timezoneUnknown') }}</dd>
+                  <dt>{{ t('browser.config.proxyTest.latency') }}</dt>
+                  <dd>{{ t('browser.config.proxyTest.latencyValue', { ms: proxyTestResult.latencyMs }) }}</dd>
+                </dl>
+              </template>
+              <template v-else>
+                <p class="font-medium">
+                  {{ t('browser.config.proxyTest.failedAt', { stage: t(`browser.config.proxyTest.stage.${proxyTestResult.failedStage}`) }) }}
+                </p>
+                <p class="mt-1">
+                  {{ proxyFailureHint(proxyTestResult) }}
+                </p>
+                <p v-if="proxyTestResult.detail" class="mb-mono mt-1 break-all">
+                  {{ proxyTestResult.detail }}
+                </p>
+                <details v-if="proxyTestResult.logTail.length > 0" class="mt-1">
+                  <summary class="cursor-pointer">
+                    {{ t('browser.config.proxyTest.logTail', { count: proxyTestResult.logTail.length }) }}
+                  </summary>
+                  <pre class="mb-mono mt-1 whitespace-pre-wrap break-all" data-testid="proxy-profile-test-log">{{ proxyTestResult.logTail.join('\n') }}</pre>
+                </details>
+              </template>
+              <ol class="mt-2 space-y-0.5">
+                <li
+                  v-for="stage in proxyTestResult.stages"
+                  :key="stage.stage"
+                  class="flex items-center gap-1.5"
+                >
+                  <i :class="PROXY_STAGE_ICON[stage.status]" aria-hidden="true" />
+                  <span>{{ t(`browser.config.proxyTest.stage.${stage.stage}`) }}</span>
+                  <span class="text-panel-muted">
+                    {{ stage.status === 'ok' && stage.durationMs != null
+                      ? t('browser.config.proxyTest.latencyValue', { ms: stage.durationMs })
+                      : t(`browser.config.proxyTest.status.${stage.status}`) }}
+                  </span>
+                </li>
+              </ol>
+            </div>
+          </div>
 
           <details
             class="mb-disclosure"

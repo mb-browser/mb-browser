@@ -50,8 +50,8 @@ async function cryptoCheck(dir, secretsFile = `${dir}/secrets-before.json`) {
   const rows = []
   if (cf) {
     rows.push(
-      { name: 'cloudflare_accounts.access_key_id', value: cf.access_key_id, expected: 'drill-access-key-id' },
-      { name: 'cloudflare_accounts.secret_access_key', value: cf.secret_access_key, expected: 'drill-secret-access-key' },
+      { name: 'storage_targets.access_key_id', value: cf.access_key_id, expected: 'drill-access-key-id' },
+      { name: 'storage_targets.secret_access_key', value: cf.secret_access_key, expected: 'drill-secret-access-key' },
     )
   }
   if (br) {

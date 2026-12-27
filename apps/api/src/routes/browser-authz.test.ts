@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createActorRouteHarness } from '../test/actor-route-harness.js'
-import { createMockR2Bucket } from '../test/mock-r2-bucket.js'
+import { createMockObjectStore } from '../test/mock-object-store.js'
 import { browserCloneRouter } from './browser-clone.js'
 import { browserConfigRouter } from './browser-config.js'
 import { browserCredentialsRouter } from './browser-credentials.js'
@@ -61,7 +61,7 @@ function createHarness() {
     app.route('/api/browsers', browserCloneRouter)
   })
   // 与真实环境对齐：部分子路由会读写 R2
-  ;(harness.env as unknown as { BROWSERS_BUCKET: unknown }).BROWSERS_BUCKET = createMockR2Bucket()
+  ;(harness.env as unknown as { STORAGE: unknown }).STORAGE = createMockObjectStore()
   return harness
 }
 

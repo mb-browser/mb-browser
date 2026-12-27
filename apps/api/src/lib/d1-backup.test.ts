@@ -8,7 +8,7 @@ import {
   pruneD1Backups,
   runD1Backup,
 } from './d1-backup.js'
-import { createMockR2Bucket } from '../test/mock-r2-bucket.js'
+import { createMockObjectStore } from '../test/mock-object-store.js'
 import { pagedDb } from '../test/paged-d1.js'
 
 describe('d1 backup prefix', () => {
@@ -70,7 +70,7 @@ describe('d1 backup table coverage', () => {
 
 describe('pruneD1Backups', () => {
   it('deletes objects under expired valid prefixes only', async () => {
-    const bucket = createMockR2Bucket()
+    const bucket = createMockObjectStore()
     await bucket.put('backups/d1/2026-08-01T00-00-00-000Z/manifest.json', '{}')
     await bucket.put('backups/d1/2026-08-01T00-00-00-000Z/users.json', '[]')
     await bucket.put('backups/d1/2026-09-10T00-00-00-000Z/manifest.json', '{}')
@@ -89,14 +89,14 @@ describe('pruneD1Backups', () => {
 
 describe('runD1Backup success', () => {
   it('dumps every whitelisted table and records restore order', async () => {
-    const bucket = createMockR2Bucket()
+    const bucket = createMockObjectStore()
     const rowsByTable: Record<string, unknown[]> = Object.fromEntries(
       D1_BACKUP_TABLES.map(table => [table, [{ id: `${table}-1` }]]),
     )
     const db = pagedDb(rowsByTable as Record<string, Array<Record<string, unknown>>>)
 
     const now = new Date('2026-09-16T05:00:00.000Z')
-    const result = await runD1Backup({ DB: db, BROWSERS_BUCKET: bucket }, now)
+    const result = await runD1Backup({ DB: db, STORAGE: bucket }, now)
     expect(result.ok).toBe(true)
     expect(result.tables).toEqual([...D1_BACKUP_TABLES])
 
@@ -121,7 +121,7 @@ describe('runD1Backup success', () => {
 
 describe('runD1Backup failure cleanup', () => {
   it('writes ok:false manifest and prunes partial table dumps', async () => {
-    const bucket = createMockR2Bucket()
+    const bucket = createMockObjectStore()
     let selects = 0
     const db = {
       prepare: (sql: string) => {
@@ -148,7 +148,7 @@ describe('runD1Backup failure cleanup', () => {
     } as unknown as D1Database
 
     const now = new Date('2026-09-16T04:00:00.000Z')
-    const result = await runD1Backup({ DB: db, BROWSERS_BUCKET: bucket }, now)
+    const result = await runD1Backup({ DB: db, STORAGE: bucket }, now)
 
     expect(result.ok).toBe(false)
     expect(result.error).toContain('boom')

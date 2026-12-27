@@ -107,8 +107,10 @@ function runAndWait(command, args) {
   })
 }
 
+// ADR-025：本地开发默认跑 Node 自建服务端（SQLite + 本地目录，数据在 apps/server/.data）；
+// Cloudflare Worker 形态用 `pnpm dev:api` 单独起。
 function startApi() {
-  const child = spawn('pnpm', ['--filter', '@mb-browser/api', 'dev'], {
+  const child = spawn('pnpm', ['--filter', '@mb-browser/server', 'dev'], {
     cwd: root,
     stdio: 'inherit',
     shell: process.platform === 'win32',
@@ -169,7 +171,7 @@ async function main() {
 
   if (useRemoteApi) {
     console.log(`[dev:desktop] using remote API from .env.development: ${configuredApi}`)
-    console.log('[dev:desktop] skipping local Worker (shell-only mode)')
+    console.log('[dev:desktop] skipping local server (shell-only mode)')
   }
   else if (await isApiHealthy()) {
     console.log('[dev:desktop] API already running on http://127.0.0.1:8787')
@@ -178,10 +180,10 @@ async function main() {
     const occupied = await probeApi()
     if (occupied === 'wrong') {
       console.error('[dev:desktop] http://127.0.0.1:8787 is occupied by another app (not mb-browser-api).')
-      console.error('[dev:desktop] Free the port (e.g. stop another local wrangler dev server) then retry.')
+      console.error('[dev:desktop] Free the port (e.g. stop `pnpm dev:api` or another local server) then retry.')
       process.exit(1)
     }
-    console.log('[dev:desktop] starting local API (pnpm --filter @mb-browser/api dev)…')
+    console.log('[dev:desktop] starting local server (pnpm --filter @mb-browser/server dev)…')
     apiProcess = startApi()
     startedApi = true
     const ready = await waitForApi()

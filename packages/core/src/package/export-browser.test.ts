@@ -65,7 +65,7 @@ function fakeApi(calls: ApiCalls = { lock: 0, create: 0, abandon: [] }): ApiClie
       name: 'Test Browser',
       userAgent: null,
       fingerprintSeed: null,
-      r2Prefix: '',
+      storagePrefix: '',
       notes: null,
       groupId: null,
       groupName: null,

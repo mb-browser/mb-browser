@@ -5,6 +5,7 @@ import { apiLogger } from './logger.js'
 import { replaceBundleIfHead } from './bundle-staging.js'
 import { tarGzipStream, type TarStreamEntry } from './tar-gzip.js'
 import { materializeStagingKey, readSyncHead, syncObjectKey, syncVersionKey } from './sync-keys.js'
+import type { MultipartUpload, ObjectStore, UploadedPart } from '../ports/object-store.js'
 
 /** Worker 物化硬上限（与 core FORCE_FULL_BEFORE_MATERIALIZE_BYTES=80MiB 配对） */
 export { SERVER_MATERIALIZE_MAX_BYTES } from '@mb-browser/shared'
@@ -37,7 +38,7 @@ export interface MaterializeOptions {
 
 /** 把字节流写到 `key`：不足一片直接 put，否则走分片上传。返回写入的总字节数。 */
 async function uploadStream(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   key: string,
   stream: ReadableStream<Uint8Array>,
   partBytes: number,
@@ -45,8 +46,8 @@ async function uploadStream(
   const httpMetadata = { contentType: 'application/gzip' }
   const reader = stream.getReader()
   const buffer = new Uint8Array(partBytes)
-  const parts: R2UploadedPart[] = []
-  let upload: R2MultipartUpload | null = null
+  const parts: UploadedPart[] = []
+  let upload: MultipartUpload | null = null
   let filled = 0
   let total = 0
   try {
@@ -86,7 +87,7 @@ async function uploadStream(
 }
 
 export async function materializeBundleFromVersion(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   browserId: string,
   version: BrowserSyncVersion,
   env?: Env,
@@ -161,7 +162,7 @@ export async function materializeBundleFromVersion(
 }
 
 export async function materializeFromHead(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   browserId: string,
   versionId: string,
   env?: Env,

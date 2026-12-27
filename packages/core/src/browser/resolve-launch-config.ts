@@ -222,6 +222,18 @@ export interface ResolveAutoGeoForProxyOptions {
   timeoutMs?: number
 }
 
+/** Browser 配置里指定的 geo 模板；没指定时用服务端默认模板。 */
+export async function resolveBrowserGeoTemplate(
+  api: ApiClient,
+  browserId: string,
+): Promise<{ browserConfig: Awaited<ReturnType<ApiClient['getBrowserConfig']>>, template: GeoLookupTemplate }> {
+  const browserConfig = await api.getBrowserConfig(browserId)
+  const template = browserConfig.geoLookupTemplateId
+    ? await api.getGeoLookupTemplate(browserConfig.geoLookupTemplateId)
+    : await api.resolveGeoLookupTemplate(null)
+  return { browserConfig, template }
+}
+
 /**
  * ADR-021：用最终生效的代理重新解析 auto_lookup 的时区/locale。
  * 失败即抛错（调用方据此中止启动，避免用错误地理指纹直连）。
@@ -229,10 +241,7 @@ export interface ResolveAutoGeoForProxyOptions {
 export async function resolveAutoGeoForProxy(
   options: ResolveAutoGeoForProxyOptions,
 ): Promise<{ timezone?: string, locale?: string, countryCode: string | null }> {
-  const browserConfig = await options.api.getBrowserConfig(options.browserId)
-  const template = browserConfig.geoLookupTemplateId
-    ? await options.api.getGeoLookupTemplate(browserConfig.geoLookupTemplateId)
-    : await options.api.resolveGeoLookupTemplate(null)
+  const { browserConfig, template } = await resolveBrowserGeoTemplate(options.api, options.browserId)
   const lookup = await resolveGeoLookupWithFallback(template, options.proxy, {
     fetchImpl: options.fetchImpl,
     timeoutMs: options.timeoutMs,

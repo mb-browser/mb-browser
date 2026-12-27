@@ -41,7 +41,6 @@ pnpm cf:put-secrets                                   # 重跑：全部跳过
 pnpm cf:put-secrets --rotate JWT_SECRET               # 只轮换 JWT（全体重新登录）
 pnpm cf:put-license-secrets                           # 首次：生成三件套，写 ~/.mb-browser/secrets/*.env
 pnpm cf:put-license-secrets --rotate LICENSE_KEK --yes   # 非交互轮换 KEK（导出包全部失效，慎用）
-PROXY_SHARED_SECRET=... pnpm cf:put-secrets           # 可选：Admin 代理透传真实客户端 IP（见下文）
 ```
 
 轮换 `LICENSE_SIGNING_PRIVATE_KEY` 同样需要确认：已发布的壳内置的是旧公钥，轮换后所有已发出的导出包验签失败，必须用新公钥重新构建并分发。
@@ -49,22 +48,6 @@ PROXY_SHARED_SECRET=... pnpm cf:put-secrets           # 可选：Admin 代理透
 ---
 
 > **缺失时 fail-closed**：生产（`ENVIRONMENT` 未设置或非 `local`）缺 `JWT_SECRET` → 登录与鉴权接口 503 `server_misconfigured`；缺 `CONFIG_ENCRYPTION_KEY` → 写入加密字段 503，不再存明文。另有可选 secret `INITIAL_ADMIN_PASSWORD`：空库时用于创建首个 `admin`，`INITIAL_ADMIN_PASSWORD=... pnpm cf:put-secrets` 上传；至少 12 位，过短时脚本拒绝上传、Worker 也不会用它创建管理员。
-
-## PROXY_SHARED_SECRET
-
-可选。Admin 默认经 Pages Functions 同源代理访问 Worker；Worker 在这条路径上看到的 `CF-Connecting-IP` 可能不是用户的真实地址。配置后，Pages Function 把真实客户端 IP 放进 `X-MB-Client-IP` 并附上这个 secret，Worker 核对一致才采信，用作登录限流键。
-
-- **两端必须是同一个值**：Worker secret 与 Pages 项目 secret 各存一份。Worker secret 无法读回，所以值由你生成并保管，两条命令传同一个：
-
-  ```bash
-  export PROXY_SHARED_SECRET="$(openssl rand -base64 32)"   # 至少 24 个字符；存进密码管理器
-  pnpm cf:put-secrets                                        # 写入 Worker（已存在则跳过，--rotate PROXY_SHARED_SECRET 覆盖）
-  pnpm deploy:admin "https://<your-worker>.<your-subdomain>.workers.dev"   # 写入 Pages 项目并重新部署 Admin
-  ```
-
-- **未配置**：行为与之前相同，登录不受影响；只是经 Admin 登录的人可能共用一个限流桶。Admin → Setup 会显示 `proxy_secret` 提示项（不阻断）。
-- **泄露的后果**：持有者可以直连 Worker 并伪造任意客户端 IP，从而绕过按 IP 的登录限流与 (用户名, IP) 锁定。不涉及数据访问权限。泄露后两端一起轮换。
-- **轮换**：`PROXY_SHARED_SECRET=<新值> pnpm cf:put-secrets --rotate PROXY_SHARED_SECRET`，随后用同一个值重跑 `pnpm deploy:admin`。两步之间 Worker 会忽略代理透传的 IP（退回原逻辑），不会拒绝请求。
 
 ## GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET（可选，ADR-023）
 
@@ -78,7 +61,7 @@ PROXY_SHARED_SECRET=... pnpm cf:put-secrets           # 可选：Admin 代理透
   pnpm --filter @mb-browser/api exec wrangler secret put GITHUB_CLIENT_SECRET
   ```
 
-- **Admin 回跳来源**：Admin 端的 GitHub 登录还需要 Worker 变量 `ADMIN_ORIGIN`（不是 secret，写在 `wrangler.jsonc` 的 `vars`，逗号分隔多个来源，例如 `https://admin.example.com`）。未配置时只有 Desktop 能用 GitHub 登录；`ENVIRONMENT=local` 时额外允许 `http://localhost:*` / `http://127.0.0.1:*`。
+- **Admin 回跳来源**：Admin 端的 GitHub 登录还需要 Worker 变量 `ADMIN_ORIGIN`（不是 secret，写在 `wrangler.jsonc` 的 `vars`）。Admin 与 API 同源，值就是服务器自己的公开来源（如 `https://<your-worker>.<your-subdomain>.workers.dev` 或自定义域名，逗号分隔多个），Admin 回跳地址为 `<服务器>/admin/`。未配置时只有 Desktop 能用 GitHub 登录；`ENVIRONMENT=local` 时额外允许 `http://localhost:*` / `http://127.0.0.1:*`。
 - **泄露的后果**：持有 client secret 的人可以冒充本部署向 GitHub 换取授权码对应的 token，但授权码只发给登记的回调地址（Worker）。不涉及本系统的账号或数据。泄露后在 GitHub 上重新生成 secret 并重新上传。
 - **GitHub 返回的 access token 不落库**：Worker 用它读一次用户资料后即丢弃。
 
@@ -148,11 +131,11 @@ pnpm exec wrangler secret put CONFIG_ENCRYPTION_KEY
 
 ### 做什么？
 
-在 Admin → **Cloudflare** 保存 R2 账户时，Access Key ID 与 Secret Access Key 不以明文存入 D1，而是：
+在 Admin → **对象存储** 保存存储目标时，Access Key ID 与 Secret Access Key 不以明文存入 D1，而是：
 
 1. Worker 收到 Admin 提交的明文凭证（HTTPS）。
 2. 使用 `CONFIG_ENCRYPTION_KEY` 做 **AES-GCM** 加密（见 `apps/api/src/lib/secret-crypto.ts`）。
-3. 密文以 `enc:v1:...` 格式写入 `cloudflare_accounts` 表。
+3. 密文以 `enc:v1:...` 格式写入 `storage_targets` 表。
 4. 客户端请求直连 R2（presigned URL）时，Worker 解密后再签名上传/下载。
 
 ### 谁接触得到？
@@ -202,7 +185,7 @@ pnpm exec wrangler secret put CONFIG_ENCRYPTION_KEY
 
 ### 轮换注意
 
-仅更换 secret **不够**。旧密文无法用新密钥解密。脚本轮换需 `pnpm cf:put-secrets --rotate CONFIG_ENCRYPTION_KEY`，并输入 `ROTATE` 确认（或加 `--yes`）。轮换后必须在 Admin → Cloudflare **逐个重新保存**各账户的 R2 凭证（触发重新加密）。详见 [setup-guide.md §14](./setup-guide.md#轮换-config_encryption_key-后-presign-失败)。
+仅更换 secret **不够**。旧密文无法用新密钥解密。脚本轮换需 `pnpm cf:put-secrets --rotate CONFIG_ENCRYPTION_KEY`，并输入 `ROTATE` 确认（或加 `--yes`）。轮换后必须在 Admin → 对象存储 **逐个重新保存**各存储目标的 R2 凭证（触发重新加密）。详见 [setup-guide.md §14](./setup-guide.md#轮换-config_encryption_key-后-presign-失败)。
 
 **恶意篡改 / 怀疑泄露**（须撤销 R2 Token、轮换 `JWT_SECRET`、按入侵流程处理）：见 [runbooks/config-encryption-key-compromise.md](./runbooks/config-encryption-key-compromise.md)。
 
@@ -223,7 +206,7 @@ pnpm cf:put-secrets
 
 # 4. Admin
 #    - 登录并修改默认 admin 密码
-#    - Cloudflare 页录入 R2 凭证（此时用生产 CONFIG_ENCRYPTION_KEY 加密）
+#    - 对象存储页录入 R2 凭证（此时用生产 CONFIG_ENCRYPTION_KEY 加密）
 #    - Setup 确认 CONFIG_ENCRYPTION_KEY 为 OK
 ```
 

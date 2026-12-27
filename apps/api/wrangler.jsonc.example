@@ -6,7 +6,10 @@
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
   "name": "mb-browser-api",
-  "main": "src/index.ts",
+  "main": "src/worker.ts",
+  // Admin 静态页挂在 /admin/（目录里是 admin/index.html 等）；同源访问 API，不需要 Pages。
+  // 由 scripts/build-admin.mjs 生成；`pnpm deploy:api` 会先构建它。其余路径不匹配资源，交给 Worker。
+  "assets": { "directory": "../admin/dist-mounted" },
   "compatibility_date": "2026-05-01",
   "compatibility_flags": ["nodejs_compat"],
   "observability": {

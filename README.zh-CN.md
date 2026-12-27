@@ -75,8 +75,8 @@ pnpm cf:bootstrap      # 首次部署：创建 D1/R2
 | `pnpm dev:api` | 仅 Worker 本地开发 |
 | `pnpm dev:admin` | Admin 开发 |
 | `pnpm migrate:local` / `migrate:remote` | D1 迁移 |
-| `pnpm deploy:api` | 部署 Worker |
-| `pnpm deploy:admin "https://<your-worker>.workers.dev" "<your-pages-project>"` | 构建并部署 Admin 到 Cloudflare Pages |
+| `pnpm deploy:api` | 构建 Admin 并部署 Worker（Admin 随 Worker 发布在 `https://<your-worker>.workers.dev/admin/`） |
+| `pnpm build:admin` | 构建同源挂载在 `/admin/` 的 Admin（自建与 Cloudflare 共用） |
 | `pnpm cf:put-secrets` | 上传 Worker 生产密钥 |
 | `pnpm build:desktop` · `pnpm run pack:mac` | 构建 Desktop；`pack:mac` 产出 macOS `.dmg`/`.zip`（见 [desktop-macos.md](./docs/desktop-macos.md)） |
 | `pnpm run pack:win` | Windows NSIS 安装包（见 [desktop-windows.md](./docs/desktop-windows.md)） |

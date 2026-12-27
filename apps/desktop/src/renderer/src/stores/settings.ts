@@ -2,7 +2,7 @@ import { ref } from 'vue'
 import { defineStore } from 'pinia'
 import type { AppLocale } from '@mb-browser/shared'
 import { resolveLocale } from '@mb-browser/shared'
-import type { ClientConfig } from '@mb-browser/shared'
+import type { ClientConfig, RuntimeEnvironmentStatus } from '@mb-browser/shared'
 import { getDesktopLocale, setDesktopLocale } from '../plugins/i18n'
 import { reportRendererError } from '../renderer-log'
 
@@ -21,6 +21,31 @@ export const useSettingsStore = defineStore('settings', () => {
   const clientConfig = ref<ClientConfig | null>(null)
   const clientConfigLoading = ref(false)
   const clientConfigError = ref<string | null>(null)
+
+  const runtimeStatus = ref<RuntimeEnvironmentStatus | null>(null)
+  const runtimeStatusLoading = ref(false)
+  const runtimeStatusError = ref<string | null>(null)
+
+  /** 本机代理内核 / 浏览器内核检测；首次校验会对大文件算 sha256，可能需要几秒。 */
+  async function loadRuntimeStatus(): Promise<void> {
+    if (!window.mbBrowser?.getRuntimeStatus || runtimeStatusLoading.value)
+      return
+    runtimeStatusLoading.value = true
+    runtimeStatusError.value = null
+    try {
+      const result = await window.mbBrowser.getRuntimeStatus()
+      if (result.ok)
+        runtimeStatus.value = result.data
+      else
+        runtimeStatusError.value = result.error.message
+    }
+    catch (e) {
+      runtimeStatusError.value = e instanceof Error ? e.message : String(e)
+    }
+    finally {
+      runtimeStatusLoading.value = false
+    }
+  }
 
   async function loadClientConfig() {
     if (!window.mbBrowser)
@@ -138,5 +163,9 @@ export const useSettingsStore = defineStore('settings', () => {
     setLaunchAtLogin,
     setDiagnosticsUpload,
     loadClientConfig,
+    runtimeStatus,
+    runtimeStatusLoading,
+    runtimeStatusError,
+    loadRuntimeStatus,
   }
 })

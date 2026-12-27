@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import { describe, expect, it, vi } from 'vitest'
-import { createMockR2Bucket } from '../test/mock-r2-bucket.js'
+import { createMockObjectStore } from '../test/mock-object-store.js'
 
 vi.mock('../lib/browser-access.js', async (orig) => ({
   ...(await orig<typeof import('../lib/browser-access.js')>()),
@@ -12,7 +12,7 @@ vi.mock('../lib/browser-access.js', async (orig) => ({
 const { browsersRouter } = await import('./browsers.js')
 
 function setup() {
-  const bucket = createMockR2Bucket()
+  const bucket = createMockObjectStore()
   const app = new Hono<{ Bindings: Env, Variables: { authUser: { sub: string, username: string, role: string } } }>()
   app.use('*', async (c, next) => {
     c.set('authUser', { sub: 'u1', username: 'alice', role: 'user' })
@@ -24,7 +24,7 @@ function setup() {
     first: async () => ({ name: 'B' }),
     run: async () => ({ meta: { changes: 1 } }),
   }
-  const env = { DB: { prepare: () => stmt }, BROWSERS_BUCKET: bucket } as unknown as Env
+  const env = { DB: { prepare: () => stmt }, STORAGE: bucket } as unknown as Env
   const pending: Promise<unknown>[] = []
   const ctx = { waitUntil: (p: Promise<unknown>) => { pending.push(p) }, passThroughOnException: () => {} } as unknown as ExecutionContext
   const del = () => app.request('/api/browsers/b1', { method: 'DELETE' }, env, ctx)

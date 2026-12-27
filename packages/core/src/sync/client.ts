@@ -2,7 +2,7 @@ import { bundleStagingObjectName, storageStateStagingObjectName } from '@mb-brow
 import type { BrowserDataObjectName } from '@mb-browser/shared'
 import { ApiHttpError, type ApiClient } from '../api/client.js'
 import { openFileBlob } from './file-blob.js'
-import { downloadFromPresignedUrl, R2ObjectNotFoundError, uploadToPresignedUrl } from './r2-uploader.js'
+import { downloadFromPresignedUrl, R2ObjectNotFoundError, uploadToPresignedUrl } from './presigned-transfer.js'
 
 export interface SyncClientOptions {
   api: ApiClient
@@ -27,7 +27,7 @@ export class SyncClient {
     const creds = await this.api.requestUploadCredentials(browserId, [objectName], this.instanceId)
     const json = JSON.stringify(data)
 
-    if (creds.mode === 'worker_proxy') {
+    if (creds.mode === 'proxy') {
       await this.api.uploadStorageState(browserId, data, this.instanceId)
       return
     }
@@ -51,7 +51,7 @@ export class SyncClient {
     const objectName = storageStateStagingObjectName(versionId)
     const signal = options?.signal
     const creds = await this.api.requestUploadCredentials(browserId, [objectName], this.instanceId, { signal })
-    if (creds.mode === 'worker_proxy') {
+    if (creds.mode === 'proxy') {
       await this.api.uploadStorageStateStaging(browserId, versionId, data, this.instanceId, { signal })
       return
     }
@@ -70,7 +70,7 @@ export class SyncClient {
     const objectName: BrowserDataObjectName = 'storage-state.json'
     const creds = await this.api.requestDownloadCredentials(browserId, [objectName], this.instanceId)
 
-    if (creds.mode === 'worker_proxy')
+    if (creds.mode === 'proxy')
       return this.api.downloadStorageState(browserId, this.instanceId)
 
     const presigned = creds.objects[objectName]
@@ -95,7 +95,7 @@ export class SyncClient {
     const blob = await openFileBlob(tarPath, 'application/gzip')
     const creds = await this.api.requestUploadCredentials(browserId, [objectName], this.instanceId)
 
-    if (creds.mode === 'worker_proxy') {
+    if (creds.mode === 'proxy') {
       await this.api.uploadBundle(browserId, blob, this.instanceId)
       return
     }
@@ -133,7 +133,7 @@ export class SyncClient {
       throw err
     }
 
-    if (creds.mode === 'worker_proxy') {
+    if (creds.mode === 'proxy') {
       try {
         await this.api.uploadBundleStaging(browserId, versionId, blob, this.instanceId, { signal })
       }
@@ -164,7 +164,7 @@ export class SyncClient {
     const creds = await this.api.requestDownloadCredentials(browserId, [objectName], this.instanceId)
 
     let data: ArrayBuffer | null = null
-    if (creds.mode === 'worker_proxy') {
+    if (creds.mode === 'proxy') {
       data = await this.api.downloadBundle(browserId, this.instanceId)
     }
     else {

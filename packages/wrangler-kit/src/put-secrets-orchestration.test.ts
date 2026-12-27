@@ -193,19 +193,4 @@ describe('putSecrets orchestration', () => {
     expect(result.ok).toBe(false)
     expect(f.calls).toEqual(['whoami', 'list'])
   })
-
-  it('PROXY_SHARED_SECRET from the environment is uploaded with the rest', async () => {
-    const f = fakeDeps({ existing: ['JWT_SECRET', 'CONFIG_ENCRYPTION_KEY'] })
-    const secret = 's'.repeat(40)
-    const result = await putSecrets(emptyCwd(), options({ proxySharedSecret: secret }).opts, f.deps)
-    expect(result.ok).toBe(true)
-    expect(f.uploaded).toEqual({ PROXY_SHARED_SECRET: secret })
-    expect(result.messages.join('\n')).not.toContain(secret)
-  })
-
-  it('without PROXY_SHARED_SECRET the result says how to set it', async () => {
-    const f = fakeDeps({ existing: ['JWT_SECRET', 'CONFIG_ENCRYPTION_KEY'] })
-    const result = await putSecrets(emptyCwd(), options().opts, f.deps)
-    expect(result.messages.join('\n')).toMatch(/PROXY_SHARED_SECRET: skipped/)
-  })
 })

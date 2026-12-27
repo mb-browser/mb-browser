@@ -1,5 +1,5 @@
 import type { GeoLookupTemplate, ParsedGeoLookup, ResolvedLaunchProxy } from '@mb-browser/shared'
-import { isValidIanaTimezone, parseGeoLookupResponse, summarizeErrorDetail } from '@mb-browser/shared'
+import { describeErrorChain, isValidIanaTimezone, parseGeoLookupResponse, summarizeErrorDetail } from '@mb-browser/shared'
 import { DEFAULT_GEO_FALLBACK_TEMPLATES } from './fallback-templates.js'
 import { GeoLookupError } from './geo-errors.js'
 import { fetchThroughProxy, type ProxyFetchOptions } from './proxy-fetch.js'
@@ -75,7 +75,8 @@ export class GeoResolver {
           : 'response has no timezone')
       }
       catch (error) {
-        failures.push(`${template.name}: ${error instanceof Error ? error.message : String(error)}`)
+        // 带上 cause：经代理失败时 undici 只说 `fetch failed`，CONNECT 502 / 连接重置等原因在 cause 里
+        failures.push(`${template.name}: ${describeErrorChain(error)}`)
         throw error
       }
     })
@@ -105,7 +106,7 @@ export async function resolveGeoLookup(
   catch (error) {
     if (error instanceof GeoLookupError)
       throw error
-    throw new GeoLookupError(error instanceof Error ? error.message : String(error), 'geo_lookup_failed', { cause: error })
+    throw new GeoLookupError(describeErrorChain(error), 'geo_lookup_failed', { cause: error })
   }
 }
 

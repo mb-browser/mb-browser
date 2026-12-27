@@ -270,11 +270,11 @@ Admin 配 R2 ──► CONFIG_ENCRYPTION_KEY 加密 ──► 存入 D1 ──�
 
 | 检查项 | 含义 |
 |--------|------|
-| D1 database | D1 已绑定且可读写 |
-| D1 migrations | 表结构迁移已应用（含 `users`、`cloudflare_accounts` 等） |
-| R2 binding | Worker 已绑定 R2 桶 |
-| Cloudflare account | 已配置默认 Cloudflare 账户 |
-| R2 upload ready | 具备直连 R2 上传条件（凭证、加密密钥等） |
+| 数据库（`database`） | D1 已绑定且可读写 |
+| 数据库迁移（`migrations`） | 表结构迁移已应用（含 `users`、`storage_targets` 等） |
+| 对象存储（`storage`） | Worker 已绑定 R2 桶且可读写 |
+| 默认存储目标（`storage_default`） | 已配置并启用默认存储目标 |
+| 客户端上传通道（`storage_upload`） | 默认存储目标为预签名直传且 Endpoint、密钥、加密密钥齐全；Worker 上仍为经服务器中转时为 not ok |
 | Admin user exists | 至少 1 个可登录用户 |
 | CONFIG_ENCRYPTION_KEY | 生产是否已替换 dev 占位符（**本地 FAIL 可忽略**） |
 
@@ -282,26 +282,26 @@ Admin 配 R2 ──► CONFIG_ENCRYPTION_KEY 加密 ──► 存入 D1 ──�
 
 同一页面下方的 **Session & Token** 可配置 access/refresh token 有效期（最长 24 小时），并说明**会话模型**（见 [§8.9](#89-session--token会话与设备)）。
 
-### 8.2 Cloudflare（平台 R2 — 生产就绪，一次性）
+### 8.2 对象存储（平台 R2 — 生产就绪，一次性）
 
-路径：**MB Browser → Cloudflare**
+路径：**MB Browser → 对象存储**（路由 `/mbbrowser/storage`）
 
-> **不是日常 Browser 管理。** 此处录入的是**平台级** R2 直连凭证（部署后在 Admin 做一次生产就绪配置）。所有 Browser 共享默认 R2；**无** per-Browser CF 绑定（[product.md](./product.md)、[ADR-008](./adr/008-browser-metadata-single-r2.md)）。
+> **不是日常 Browser 管理。** 此处录入的是**平台级** R2 直传凭证（一条存储目标）（部署后在 Admin 做一次生产就绪配置）。所有 Browser 共享默认 R2；**无** per-Browser CF 绑定（[product.md](./product.md)、[ADR-008](./adr/008-browser-metadata-single-r2.md)）。
 
 | 字段 | 说明 |
 |------|------|
-| Name | 显示名称 |
-| Account ID | Cloudflare 账号 ID（资源已在部署阶段创建） |
-| R2 Bucket | 桶名，如 `mb-browsers` |
-| R2 Endpoint | 可选，默认 `https://<account_id>.r2.cloudflarestorage.com` |
-| R2 Prefix | 对象前缀，默认 `browsers/` |
-| Access Key ID / Secret | R2 S3 兼容 API 凭证 |
-| Default | 是否为默认主账号 |
-| Worker Proxy | 本地开发可开启；**生产必须关闭** |
+| 名称 | 显示名称 |
+| 上传方式 | 经服务器中转 / 预签名直传；Worker 生产环境**须用预签名直传** |
+| Bucket | 桶名，如 `mb-browsers` |
+| 前缀 | 对象前缀，默认 `browsers/` |
+| Endpoint | S3 兼容地址，R2 为 `https://<account_id>.r2.cloudflarestorage.com`；预签名直传必填 |
+| 区域 | 默认 `auto` |
+| Access Key ID / Secret | R2 S3 兼容 API 凭证；预签名直传必填 |
+| 默认 | 是否为默认存储目标 |
 
-**本地开发**：预置 `Local Dev (Worker proxy)`，上传经 Worker 代理，无需 R2 密钥。
+**本地开发**：预置 `Local (server proxy)`（`local-default`），上传经服务器中转，无需 R2 密钥。
 
-**生产环境**：填入真实 R2 凭证 → **关闭 Worker Proxy** → 设为 **Default**。
+**生产环境**：新增存储目标，上传方式选**预签名直传**，填 Endpoint 与 R2 凭证 → 设为**默认**。
 
 完整分步指引（主账号、R2 Token 创建、验证清单）：**[runbooks/production-cloudflare-r2-setup.md](./runbooks/production-cloudflare-r2-setup.md)**。
 
@@ -358,7 +358,7 @@ Admin 维护 geo lookup URL 与 field map；Desktop 启动时经代理探测（[
 
 试用配额（Browser 数、存储、试用天数、导出 / 代理开关、待审批上限、GitHub 账号最少注册天数）在 **Setup → 试用账号** 修改。
 
-Admin 的 GitHub 登录（可选）：Worker 需配置 `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`，并把 Worker 变量 `ADMIN_ORIGIN` 设为 Admin 站点来源（如 `https://admin.example.com`）；GitHub OAuth App 的回调地址填 Worker 的 `/api/auth/oauth/github/callback`，不是 Admin 地址（见 [secrets.md](./secrets.md#github_client_id--github_client_secret可选adr-023)）。Admin 仍只允许 `admin` 角色：管理员先用口令登录，在右上角用户菜单 → **登录方式** 绑定 GitHub，之后才能在登录页用 GitHub 登录。
+Admin 的 GitHub 登录（可选）：Worker 需配置 `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`，并把 Worker 变量 `ADMIN_ORIGIN` 设为服务器自己的公开来源（Admin 与 API 同源，如 `https://mb.example.com`；Admin 回跳地址为 `<服务器>/admin/`）；GitHub OAuth App 的回调地址填 `<服务器>/api/auth/oauth/github/callback`，不是 Admin 地址（见 [secrets.md](./secrets.md#github_client_id--github_client_secret可选adr-023)）。Admin 仍只允许 `admin` 角色：管理员先用口令登录，在右上角用户菜单 → **登录方式** 绑定 GitHub，之后才能在登录页用 GitHub 登录。
 
 权限模型：
 
@@ -407,6 +407,7 @@ node scripts/fetch-proxy-core.mjs --all                  # 三端全量
 
 - 代理内核 DNS：默认 `https://doh.pub/dns-query,https://dns.alidns.com/dns-query,https://1.1.1.1/dns-query`；`MB_PROXY_DNS_SERVERS`（目标域名）与 `MB_PROXY_SERVER_DNS_SERVERS`（节点 hostname）可覆盖，逗号分隔，只接受 `https://`/`tls://`。域名型节点启动前会做一次 https DoH A 记录预检，失败即中止。
 - geo 查询：默认模板 ipinfo；客户端会与内置 `ipinfo` / `ipwho.is` / `ipapi.co` / `freeipapi` 并发，先到先用；`MB_GEO_FALLBACK=off` 可关闭兜底（多 provider 会看到节点出口 IP）。
+- 排障：Desktop → 设置 → **本机运行环境** 显示代理内核 / 浏览器内核的文件与校验状态；配置面板代理档案旁的 **测试** 会临时起内核，经节点查出口 IP / 国家 / 时区 / 延迟，失败时说明卡在「内核文件 / 内核启动 / 连接节点 / 出口查询」哪一步并附内核日志。连通探测并发访问 gstatic / Cloudflare / Apple 三个地址，任一可达即算连通。测试只测已保存的绑定档案，每次写一条「读取代理凭据」审计（`purpose=test`，Admin 操作日志带「测试」标签）。回归用例：`apps/desktop/e2e/runtime-diagnostics.spec.ts`（不需要真实节点）。
 - WebRTC 回归：`pnpm check:cloak-webrtc`（需已安装 CloakBrowser；期望 0 ICE 候选）。
 - 扩展 + 代理组合：同一个 Browser 可同时绑定扩展与代理。生产迁移后建议冒烟一次（扩展 content script 标记 + 出口国家）。
 
@@ -416,7 +417,12 @@ node scripts/fetch-proxy-core.mjs --all                  # 三端全量
 
 ### 9.1 登录
 
-登录页仅 **用户名 + 密码**。Worker URL 是构建期地址（`VITE_API_BASE_URL`，本地默认 `http://127.0.0.1:8787`），不读 `~/.mb-browser/settings.json` 里的 `apiBaseUrl`（那是 CLI 的配置），也不在登录页展示。
+登录页是 **用户名 + 密码**，下方显示当前连接的 **服务器**。
+- 默认是构建期地址（`VITE_API_BASE_URL`，本地默认 `http://127.0.0.1:8787`）。
+- 连接自建服务端时点「更改」，填写地址后先「检查」，再「切换到此服务器」；设置抽屉的「服务器」一节有同样的入口和「恢复默认」。
+- 切换会退出当前账号，有运行中的 Browser 时要先停止。
+- 公网地址必须用 `https://`，局域网和本机地址可以用 `http://`。
+- Desktop 不读 `~/.mb-browser/settings.json` 里的 `apiBaseUrl`，那是 CLI 的配置。
 
 | 字段 | 本地值 |
 |------|--------|
@@ -449,14 +455,14 @@ API 配置了 `GITHUB_CLIENT_ID` 与 `GITHUB_CLIENT_SECRET`（见 [secrets.md](.
 
 ### 9.2 Settings — API Connection
 
-登录后在 **Settings** 修改 Worker URL。**Test Connection** 调用公开 `GET /health`（无需登录）；保存后会自动刷新 Cloudflare 配置（需已登录）。
+登录后在 **Settings** 修改 Worker URL。**Test Connection** 调用公开 `GET /health`（无需登录）；保存后会自动刷新对象存储配置（需已登录）。
 
-### 9.3 Cloudflare (from API)
+### 9.3 对象存储（来自服务器）
 
-展示 Worker 下发的**非敏感**主 CF 元数据：
+展示服务器下发的**非敏感**默认存储目标元数据：
 
-- 账号名、Account ID、Bucket、Prefix
-- 上传模式：Worker proxy（本地）或 Direct R2（生产）
+- 存储目标名、Bucket、前缀
+- 上传模式：经服务器中转（本地）或直传对象存储（生产）
 
 ### 9.4 启动 Browser
 
@@ -472,7 +478,7 @@ API 配置了 `GITHUB_CLIENT_ID` 与 `GITHUB_CLIENT_SECRET`（见 [secrets.md](.
 
 ```text
 1. Desktop 启动
-   └─► GET /api/client/config          # 拉主 CF 元数据
+   └─► GET /api/client/config          # 拉默认存储目标元数据
 
 2. Browser 停止 / 定时同步
    └─► POST /api/browsers/:id/upload-credentials   # 获取 presigned PUT URL
@@ -484,7 +490,7 @@ API 配置了 `GITHUB_CLIENT_ID` 与 `GITHUB_CLIENT_SECRET`（见 [secrets.md](.
    └─► GET <presigned-url>                         # 从 R2 拉 storage state
 ```
 
-本地 **Worker Proxy** 模式跳过 presigned，仍走 Worker 的 `/api/browsers/:id/storage-state` 等代理路由。
+本地 **经服务器中转**（`proxy`）模式跳过 presigned，走 `/api/browsers/:id/storage-state` 等中转路由。
 
 详见 [ADR-004](./adr/004-master-cf-direct-r2.md)。
 
@@ -504,19 +510,19 @@ curl -s http://127.0.0.1:8787/health
 ### 11.2 Admin 验证
 
 1. 登录 Admin
-2. **Setup** 页：D1、migrations、R2 binding、cf_default 为 OK
+2. **Setup** 页：`database`、`migrations`、`storage`、`storage_default` 为 OK
 3. **Browsers** 页：创建一条 Browser
 4. **Instances** 页：Desktop 运行后有记录
 
-### 11.3 R2 直传验证（生产或已配置 Direct R2 账号）
+### 11.3 R2 直传验证（生产或默认存储目标为预签名直传）
 
 ```bash
 # API 需运行中
 API_BASE_URL=http://127.0.0.1:8787 API_PASSWORD=IgNDM84KjGxrcWyT pnpm test:r2
 ```
 
-- 本地 Worker Proxy 模式：输出 `SKIP`（正常）
-- Direct R2 模式：输出 `PASS`
+- 本地经服务器中转模式：输出 `SKIP`（正常）
+- 预签名直传模式：输出 `PASS`
 
 ### 11.4 构建验证
 
@@ -544,28 +550,25 @@ pnpm deploy:check
 # 3. 应用远程迁移
 pnpm migrate:remote
 
-# 4. 部署 Worker（wrangler.jsonc 不含 JWT/CONFIG vars）
+# 4. 构建 Admin 并部署 Worker（Admin 随 Worker 发布在 /admin/；wrangler.jsonc 不含 JWT/CONFIG vars）
 pnpm deploy:api
 
 # 5. 设置生产密钥（deploy 之后；CONFIG_ENCRYPTION_KEY 交互输入或从 stdin 读，不走 argv）
 openssl rand -base64 32   # 自行保管
 pnpm cf:put-secrets
 
-# 6. 部署 Admin（Pages 项目名必填：第二个参数、MB_ADMIN_PAGES_PROJECT 或 apps/admin/wrangler.toml 的 name）
-pnpm deploy:admin "https://<your-worker>.workers.dev" "<your-pages-project>"
-
-# 7. 验证 API
+# 6. 验证 API
 curl -s https://<your-worker>.workers.dev/health
 
-# 8. Admin 控制台：Setup + Cloudflare（平台 R2 直连凭证，非 per-Browser）
-#    MB Browser → Cloudflare → 关闭 Worker Proxy → Default
+# 7. Admin 控制台 https://<your-worker>.workers.dev/admin/：Setup + 对象存储（平台 R2 直传凭证，非 per-Browser）
+#    MB Browser → 对象存储 → 新增目标（预签名直传）→ 默认
 
-# 9. 客户端配置（Desktop Settings 或 pnpm cli，见 development.md）
+# 8. 客户端配置（Desktop Settings 或 pnpm cli，见 development.md）
 pnpm build:cli
 pnpm cli settings set apiBaseUrl https://<your-worker>.workers.dev
 API_PASSWORD=<password> pnpm cli login <username>
 
-# 10. R2 直传 E2E
+# 9. R2 直传 E2E
 API_BASE_URL=https://<your-worker>.workers.dev API_PASSWORD=<password> pnpm test:r2
 ```
 
@@ -573,7 +576,7 @@ API_BASE_URL=https://<your-worker>.workers.dev API_PASSWORD=<password> pnpm test
 
 - [ ] 设置 `INITIAL_ADMIN_PASSWORD` secret（生产空库只用它创建 admin，无默认口令）
 - [ ] 两个 Wrangler secret（`JWT_SECRET`、`CONFIG_ENCRYPTION_KEY`）已设置且非 `change-me` 占位符（缺失时 API fail-closed 返回 503）
-- [ ] Admin → Cloudflare：录入生产 R2 凭证（平台级），**关闭 Worker Proxy**
+- [ ] Admin → 对象存储：录入生产 R2 凭证（平台级），上传方式为**预签名直传**
 - [ ] Admin → Setup 关键检查项通过
 - [ ] `pnpm test:r2` 在生产环境 PASS
 
@@ -640,22 +643,22 @@ printf '%s' 'Electron.app/Contents/MacOS/Electron' > "$ELECTRON_PKG/path.txt"
 
 ### `pnpm test:r2` 一直 SKIP
 
-默认本地账号为 **Worker Proxy** 模式。要在本地测 Direct R2：
+默认本地存储目标为 **经服务器中转** 模式。要在本地测预签名直传：
 
-1. Admin → Cloudflare → 新增账号并填入 R2 凭证
-2. 关闭 Worker Proxy，设为 Default
+1. Admin → 对象存储 → 新增存储目标，上传方式选预签名直传，填 Endpoint 与 R2 凭证
+2. 设为默认
 3. 重新运行 `pnpm test:r2`
 
 ### 生产 `health` 返回 `degraded`
 
-公开的 `/health` 只给总体状态与 D1 / R2 / 迁移的连通性。明细用管理员登录 Admin → Setup 查看（或带 JWT 请求 `GET /api/setup/status`）：
+公开的 `/health` 只给总体状态与数据库 / 对象存储 / 迁移的连通性（`database` / `storage` / `migrations`）。明细用管理员登录 Admin → Setup 查看（或带 JWT 请求 `GET /api/setup/status`）：
 
 - `encryption_key: false` → 未设置 `CONFIG_ENCRYPTION_KEY` 或仍为 dev 占位符
-- `r2_direct: false` → 默认 CF 账号未配置 R2 凭证或仍开启 Worker Proxy
+- `storage_upload: false` → 默认存储目标缺 Endpoint / R2 凭证，或在 Worker 上仍为经服务器中转
 
 ### 轮换 `CONFIG_ENCRYPTION_KEY` 后 presign 失败
 
-密钥轮换后需在 Admin → Cloudflare **重新保存**各账号的 R2 凭证（会重新加密）。详见 [secrets.md](./secrets.md#config_encryption_key)。
+密钥轮换后需在 Admin → 对象存储 **重新保存**各存储目标的 R2 凭证（会重新加密）。详见 [secrets.md](./secrets.md#config_encryption_key)。
 
 若为 **非授权修改或怀疑密钥/D1 已泄露**，按事件响应处理（含撤销 R2 Token、轮换 `JWT_SECRET`）：[runbooks/config-encryption-key-compromise.md](./runbooks/config-encryption-key-compromise.md)。
 

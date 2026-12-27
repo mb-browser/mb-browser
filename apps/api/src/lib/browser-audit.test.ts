@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createSqliteD1, seedUserAndBrowser, type SqliteD1 } from '../test/sqlite-d1.js'
+import { createTestD1, seedUserAndBrowser, type TestD1 } from '../test/sqlite-d1.js'
 import {
   listAdminOperationsAudit,
   listAdminOperationsAuditPage,
@@ -60,7 +60,7 @@ describe('rowToBrowserAccessAudit', () => {
   })
 })
 
-function insertRow(d1: SqliteD1, table: string, row: Record<string, unknown>): void {
+function insertRow(d1: TestD1, table: string, row: Record<string, unknown>): void {
   const cols = Object.keys(row)
   d1.raw.prepare(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`)
     .run(...cols.map(col => row[col] as string | number | null))
@@ -84,8 +84,8 @@ function auditDb(tables: {
   metadata?: Array<Record<string, unknown>>
   config?: Array<Record<string, unknown>>
   sync?: Array<Record<string, unknown>>
-} = {}): SqliteD1 {
-  const d1 = createSqliteD1()
+} = {}): TestD1 {
+  const d1 = createTestD1()
   seedUserAndBrowser(d1, { userId: 'u1', browserId: 'b1' })
   seedUserAndBrowser(d1, { userId: 'u1', browserId: 'b2' })
   for (const row of tables.access ?? [])
@@ -166,7 +166,7 @@ describe('listAdminOperationsAudit', () => {
 
 describe('filters are applied in SQL, not after a per-table LIMIT', () => {
   /** b2 有 300 条较新的同步日志，b1 只有一条更早的。 */
-  function busyDb(): SqliteD1 {
+  function busyDb(): TestD1 {
     const rows = [syncRow({ id: 'old-b1', action: 'sync_fail', created_at: '2026-11-01T00:00:00.000Z' })]
     for (let i = 0; i < 300; i++) {
       rows.push(syncRow({

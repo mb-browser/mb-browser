@@ -28,14 +28,9 @@
 - `POST /refresh-token`：先验签，再按 **会话（`sid`）30 次/分钟** 计数；伪造 / 畸形 token 不消耗任何会话的额度。
 - 畸形 JWT（非 base64url 签名、段数不对、非 JSON payload）一律按无效 token 返回 401，不再 500。
 
-**Admin 经 Pages Function 转发时的客户端 IP**：Worker 用 `CF-Connecting-IP`（缺省回退 `X-Forwarded-For` 首段）作为限流键。Admin 请求经 Pages Functions 代理到 Worker 属于子请求，Worker 看到的 `CF-Connecting-IP` 可能是固定地址而不是用户 IP，那样所有经 Admin 登录的人会共用一个 IP 桶与同一组 (用户名, IP) 计数。实现不依赖平台的实际行为：
+**客户端 IP**：限流键只来自运行入口注入的对端 IP（`env.CLIENT_IP`，ADR-025）。Worker 入口取 `CF-Connecting-IP`；自建 Node 入口取 socket 地址，只有设置了 `MB_TRUST_PROXY=n` 才取 `X-Forwarded-For` 倒数第 n 项，客户端自带的转发头默认不采信。业务代码不直接读任何转发头。Admin 与 API 同源、由同一个服务端直接响应，中间没有转发层，所以经 Admin 登录看到的也是用户的真实对端 IP。
 
-- Pages Function 先删除请求里客户端自带的 `X-MB-Client-IP` / `X-MB-Proxy-Secret`，再在配置了 `PROXY_SHARED_SECRET` 时把自己收到的 `CF-Connecting-IP` 写入 `X-MB-Client-IP`，并附 `X-MB-Proxy-Secret`。
-- Worker 只在自己也配置了 `PROXY_SHARED_SECRET`、且请求头里的值**常量时间比较**相等时才采用 `X-MB-Client-IP`；否则沿用原逻辑。直连 Worker 的客户端伪造这两个头无效。
-- 两端任一未配置时行为与之前相同（不透传）。Admin → Setup 在「请求经代理到达但 secret 缺失或不一致」时显示 `proxy_secret` 提示项，不阻断就绪。
-- `PROXY_SHARED_SECRET` 等同于「可以替任意请求声明客户端 IP」的凭据，按 secret 保管；配置方法见 [secrets.md](./secrets.md#proxy_shared_secret)。
-- 目前只有登录接口采用透传的 IP；导出包许可接口（`/api/package-licenses/*`）仍直接读 `CF-Connecting-IP`，它由导出包直连 Worker 调用，不经 Admin 代理。
-- **确认平台实际行为**：Worker 经 Pages 子请求收到的 `CF-Connecting-IP` 取决于平台。部署后可先不配 secret，分别经 Admin 同源代理与直连 Worker 用不同用户名各做一次错误密码登录，比较 `login_lockouts.username` 中 `|` 之后记录的 IP：两者不同（或为 `local`）说明子请求丢失了真实 IP，需要配置 `PROXY_SHARED_SECRET`；配置后再测一次，并确认直连时伪造 `X-MB-Client-IP` 无效。
+- 登录、OAuth 和导出包许可接口（`/api/package-licenses/*`）都经 `requestClientIp` 取 IP，规则一致。
 
 **分享 / 转交的用户名查询**：`POST /api/browsers/:id/shares` 与 `…/transfer` 按用户名找目标。目标是管理员、已停用或不存在时返回同一个 `400 user_not_found`，不能用来识别谁是管理员；「有没有这个普通用户」无法从响应上隐藏（成功即存在），因此每个调用方每分钟最多 30 次查询，超出 `429 rate_limited`。
 
@@ -58,7 +53,7 @@
   - 快照（`snapshots/`）不计入，它们由全局快照保留数（`snapshotMaxCount`，至少 5）约束，最坏情况约为配额 × (1 + 保留数)；
   - 只被历史版本（最多保留 150 个版本记录）引用的 sync 对象不计入，GC 只回收不被保留版本引用的对象；
   - 扩展包（`extensions/<sha256>.zip`）全局共享，不计入任何人；
-  - 字节在提交（push）时才被拦：客户端可以先经预签名 URL 或 worker_proxy 上传超额的对象与暂存 bundle，被拒的提交会删除本版本暂存 bundle，但已上传的 sync 对象要等 24 小时后的 GC（下一次成功提交触发）或孤儿清扫才回收；
+  - 字节在提交（push）时才被拦：客户端可以先经预签名 URL 或 proxy 模式（经服务端中转）上传超额的对象与暂存 bundle，被拒的提交会删除本版本暂存 bundle，但已上传的 sync 对象要等 24 小时后的 GC（下一次成功提交触发）或孤儿清扫才回收；
   - 每次试用账号提交都要 list 其名下全部 Browser 的对象，成本与对象数成正比，只适合试用规模（默认 2 个 Browser）。
 
 ### 口令规则
@@ -89,7 +84,7 @@
 
 ### CONFIG_ENCRYPTION_KEY
 
-加密 D1 中静态存储的 R2 API 凭证、代理口令与代理档案。仅 Worker 使用。生产未配置时**拒绝写入**这些加密字段（503 `server_misconfigured`），不再静默存明文；历史明文值仍可读。本地开发未配置时使用开发默认 key。生产就绪时在 Admin → Cloudflare **一次性**录入平台 R2 凭证；轮换 `CONFIG_ENCRYPTION_KEY` 后须重新保存。见 [secrets.md](./secrets.md)。
+加密 D1 中静态存储的 R2 API 凭证、代理口令与代理档案。仅 Worker 使用。生产未配置时**拒绝写入**这些加密字段（503 `server_misconfigured`），不再静默存明文；历史明文值仍可读。本地开发未配置时使用开发默认 key。生产就绪时在 Admin → 对象存储 **一次性**录入平台 R2 凭证；轮换 `CONFIG_ENCRYPTION_KEY` 后须重新保存。见 [secrets.md](./secrets.md)。
 
 ### D1 → R2 元数据备份
 
@@ -120,7 +115,14 @@ Worker Cron（`0 3 * * *`）将 D1 白名单表导出为 JSON，写入同一 R2 
 | 用户登录 → JWT 存入本机（Desktop：`~/.mb-browser/settings.json`；CLI：`~/.mb-browser/cli-session.json`） | 提交真实令牌 |
 | `mb-browser login <user>`（CLI） | 共享全局 API 令牌 |
 
-CLI 设置存于 `~/.mb-browser/settings.json`，CLI 会话（access / refresh token）单独存于 `~/.mb-browser/cli-session.json`，不与 Desktop 共用— 共享机器上请限制这两个文件的权限。Desktop 不读该文件里的 `apiBaseUrl`（只用构建期地址），CLI 改它不会把 Desktop 的请求或 refresh token 带去别的地址；CLI 的 `apiBaseUrl` 变更时会清掉 CLI 自己的会话。
+CLI 设置存于 `~/.mb-browser/settings.json`，CLI 会话（access / refresh token）单独存于 `~/.mb-browser/cli-session.json`，不与 Desktop 共用— 共享机器上请限制这两个文件的权限。Desktop 不读该文件里的 `apiBaseUrl`，CLI 改它不会把 Desktop 的请求或 refresh token 带去别的地址；CLI 的 `apiBaseUrl` 变更时会清掉 CLI 自己的会话。
+
+**Desktop 连接自建服务器（ADR-025）**：
+- Desktop 连接的服务器是构建期地址，或用户在登录页 / 设置里选择的地址（存为 `serverUrl`，只有 Desktop 读写）。
+- 切换前主进程会请求新地址的 `/health`，必须返回本产品标识 `product: "mb-browser"`。
+- 地址必须是 `https://`；只有环回、私有网段、链路本地和 `.local` 主机名允许 `http://`，界面会给出明文警告。
+- 切换会先尽力撤销旧服务器上的会话，再清空本机令牌；有运行中的 Browser 时拒绝切换。
+- 令牌落盘时记下签发方（`sessionApiBaseUrl`）。之后只要当前服务器与签发方不一致，Desktop 就把令牌当作不存在，不会把它发给别的服务器。这覆盖了两种情况：有人直接改了 `serverUrl`，以及不同构建共用同一份 settings.json。
 
 客户端对 401 的处理：只清「发出该请求时所用 access token」对应的本地会话，盘上已是另一组 token 时不动。本地保存的到期时间按本机时钟换算（收到 token 的时刻 + `exp - iat`），不拿服务端绝对时间比本机时钟。
 
@@ -136,8 +138,9 @@ CLI 设置存于 `~/.mb-browser/settings.json`，CLI 会话（access / refresh t
 - 把档案绑到 Browser：对 Browser 有 manage 权限，并且是管理员或已被分配该档案；否则 `403 proxy_profile_not_granted`。管理员不受分配限制。
 - 档案一旦绑在 Browser 上，对该 Browser 有 use 权限的人（owner、被分享者、共享池用户）启动时都能拿到完整配置——客户端要在本机运行代理内核，这是固有前提。**所以把一个绑了档案的 Browser 分享出去，等于把节点凭据交给对方。**
 - 撤销分配**不解绑**：已绑定的 Browser 仍可启动，也能照常保存其他配置；该用户不能再把这个档案绑到别的 Browser，解绑后也绑不回来。要收回某个 Browser 的出口，由管理员解绑或换档案；要让已经拿到的凭据失效，只能在节点侧更换凭据。
-- 每次下发明文凭据都记审计：`GET /api/browsers/:id/proxy-profile` 成功返回、`GET /api/browsers/:id/launch-secrets` 返回非空口令时，先写一条 `browser_access_audit`（`proxy_credentials_read`：操作人、时间、Browser、档案 id 与名称、访问角色、实例 id），写失败则不返回凭据。Admin → 操作日志按动作「读取代理凭据」查看。一次启动产生两条（解析启动配置与起内核各读一次）。凭据本身不进审计与日志。
+- 每次下发明文凭据都记审计：`GET /api/browsers/:id/proxy-profile` 成功返回、`GET /api/browsers/:id/launch-secrets` 返回非空口令时，先写一条 `browser_access_audit`（`proxy_credentials_read`：操作人、时间、Browser、档案 id 与名称、访问角色、实例 id），写失败则不返回凭据。Admin → 操作日志按动作「读取代理凭据」查看。一次启动产生两条（解析启动配置与起内核各读一次）；Desktop 配置面板每次「测试」代理档案也读一次、记一条，`details.purpose = test`，操作日志里带「测试」标签。凭据本身不进审计与日志。
 - 管理员经 `GET /api/proxy-profiles/:id` 读取完整配置（编辑用）不记这类审计。
+- 代理内核日志平时只在进程内存里保留最近 50 行（每行去掉 UUID 与 URL 凭据），不单独落盘；启动或测试失败时最后几行随错误信息写进应用日志，因此也会出现在诊断包里。
 - 未解决：能拿到凭据的人可以把它带走。每人一份凭据（节点侧子账号）或自建中继是后续选项。
 
 **代理节点（ADR-021）**：只支持手动单节点设置（`vless://` 或单个 `proxies:` YAML），不做订阅导入/自动更新。节点配置中的 UUID/Reality key/密码加密存 D1；节点运营方可以看到该 Browser 的流量与目标域名，必须使用可信节点。代理起不来/端口不通即启动失败，不静默直连；CloakBrowser 的 WebRTC 构建级禁用是主保护，`--force-webrtc-ip-handling-policy` 仅纵深。
@@ -185,22 +188,21 @@ Desktop 诊断包上传（`POST /api/client/logs`，默认关闭）：
 - `shell:show-item-in-folder` 只打开本进程导出过的产物路径，renderer 传入的其他路径一律拒绝。
 - Desktop 不在后台访问任何外部站点。
 
-## Admin 站点（Cloudflare Pages）
+## Admin 站点
 
 ### 会话存储与失效处理
 
-- access / refresh token 只存 `localStorage`（键 `user-info`）。原先还写一份非 HttpOnly 的 `authorized-token` cookie，已移除：它不比 `localStorage` 安全，却会随每个同源请求发给 Pages。cookie 里只剩登录标记 `multiple-tabs`（`SameSite=Strict`，HTTPS 下带 `Secure`）。
-- token 对页面脚本可读，XSS 即可取走；这一层靠下面的 CSP 与「业务页不使用 `v-html`」兜底。改成 HttpOnly cookie 需要 Pages Functions 参与签发与刷新，尚未实现。
+- access / refresh token 只存 `localStorage`（键 `user-info`）。原先还写一份非 HttpOnly 的 `authorized-token` cookie，已移除：它不比 `localStorage` 安全，却会随每个同源请求发给服务端。cookie 里只剩登录标记 `multiple-tabs`（`SameSite=Strict`，HTTPS 下带 `Secure`）。
+- token 对页面脚本可读，XSS 即可取走；这一层靠下面的 CSP 与「业务页不使用 `v-html`」兜底。改成 HttpOnly cookie 需要服务端参与签发与刷新，尚未实现。
 - 任何请求返回 401（或 core 抛出 `SessionExpiredError`）时统一清本地会话并回登录页，并发的 401 只处理一次。`password_incorrect` / `invalid_credentials` 这两个 401 是口令错误，不触发登出。
 - `/refresh-token` 被服务端拒绝（4xx）时清本地会话；断网、超时、5xx、429 属瞬时失败：access token 未过期就继续用，已过期则让当次请求失败而不登出。判定逻辑是 `packages/shared/src/admin-session.ts` 的纯函数，有单测。
-- Pages Functions 代理转发前删除 `Cookie` 头：Worker 只认 `Authorization: Bearer`，不读 cookie。
 
-### 响应头（`apps/admin/public/_headers`）
+### 响应头
 
-`_headers` 只作用于 Pages 的静态资源；`/api/*`、`/login`、`/refresh-token`、`/health` 由 Functions 代理，响应不经过它。
+唯一来源是 `packages/shared/src/admin-headers.ts`（`ADMIN_SECURITY_HEADERS`），两种运行时都只作用于 `/admin/` 下的 Admin 静态文件：自建服务端由 `apps/server/src/admin-static.ts` 附加；Cloudflare 由 `pnpm build:admin` 写成 `apps/admin/dist-mounted/_headers`，Worker 静态资源按它返回。`/api/*`、`/login`、`/refresh-token`、`/health` 的响应不带这组头。
 
 ```text
-Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://*.workers.dev https://api.iconify.design https://api.simplesvg.com https://api.unisvg.com; worker-src 'self' blob:; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://api.iconify.design https://api.simplesvg.com https://api.unisvg.com; worker-src 'self' blob:; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'
 X-Content-Type-Options: nosniff
 X-Frame-Options: DENY
 Referrer-Policy: strict-origin-when-cross-origin
@@ -208,11 +210,11 @@ Referrer-Policy: strict-origin-when-cross-origin
 
 | 指令 | 依据 |
 |------|------|
-| `script-src 'self'` | `index.html` 只有一个 `<script type="module" src>`，构建产物都在 `/static/js/`；`VITE_CDN=false`，不从 CDN 取脚本；没有内联脚本。构建产物里没有 `eval(` / `new Function(`；仅有的两处 `Function(...)` 是 lodash 取全局对象与 `function-bind` 的兜底分支，浏览器里走不到（可在构建产物中搜索 `eval(` / `Function(` 自行核对），所以不需要 `'unsafe-eval'` |
+| `script-src 'self'` | `index.html` 只有一个 `<script type="module" src>`，构建产物都在 `/admin/static/js/`；`VITE_CDN=false`，不从 CDN 取脚本；没有内联脚本。构建产物里没有 `eval(` / `new Function(`；仅有的两处 `Function(...)` 是 lodash 取全局对象与 `function-bind` 的兜底分支，浏览器里走不到（可在构建产物中搜索 `eval(` / `Function(` 自行核对），所以不需要 `'unsafe-eval'` |
 | `style-src 'self' 'unsafe-inline'` | `index.html` 的首屏加载动画是内联 `<style>`；Element Plus / ECharts / 主题切换在运行时写内联样式 |
 | `img-src 'self' data: blob: https:` | 图标与图表用 `data:`；用户头像字段 `avatar` 可以是任意外链，故放开 `https:`（**有意放宽**；确认不使用外链头像后可收紧为 `'self' data: blob:`） |
 | `font-src 'self' data:` | 字体随构建产物发布，部分以 `data:` 内联 |
-| `connect-src 'self' https://*.workers.dev` + 三个 Iconify 主机 | 菜单图标写成 `ep:monitor` 这类字符串，`useRenderIcon` 对带冒号的名字走 `IconifyIconOnline`，运行时向 `api.iconify.design`（备用 `api.simplesvg.com`、`api.unisvg.com`）取图标数据；去掉这三个主机菜单图标会消失。要消除这项第三方请求，需把路由图标改成离线注册（未做）。默认同源代理模式下其余请求只需要 `'self'`。`SAME_ORIGIN_PROXY=0` 的直连模式下浏览器直接请求 Worker，故放开 `*.workers.dev`（**有意放宽**）。只用同源代理的部署应收紧为 `'self'`；直连到自定义域名的部署需要把该域名加进来，否则请求会被 CSP 拦下 |
+| `connect-src 'self'` + 三个 Iconify 主机 | 菜单图标写成 `ep:monitor` 这类字符串，`useRenderIcon` 对带冒号的名字走 `IconifyIconOnline`，运行时向 `api.iconify.design`（备用 `api.simplesvg.com`、`api.unisvg.com`）取图标数据；去掉这三个主机菜单图标会消失。要消除这项第三方请求，需把路由图标改成离线注册（未做）。Admin 与 API 同源，其余请求只需要 `'self'`；原先为直连 Worker 放开的 `https://*.workers.dev` 已移除 |
 | `worker-src 'self' blob:` | 当前业务页不创建 Worker；为依赖库保留（**拿不准，取宽**） |
 | `frame-src 'self'` | 布局保留了 pure-admin 的 iframe 路由能力（`meta.frameSrc`），当前菜单没有使用外链 iframe |
 | `frame-ancestors 'none'` + `X-Frame-Options: DENY` | Admin 不允许被任何页面嵌入（防点击劫持） |

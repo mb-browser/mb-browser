@@ -1,7 +1,7 @@
 #!/usr/bin/env tsx
 /**
  * E2E：通过 Worker API 使用预签名 URL 直连上传 R2。
- * 需要 API 已运行，且默认 CF 账号 use_worker_proxy=false 并配置 R2 凭证。
+ * 需要 API 已运行，且默认存储目标为预签名直传（upload_mode=direct）并配置了凭证。
  *
  * Usage:
  *   API_BASE_URL=http://127.0.0.1:8787 API_PASSWORD=IgNDM84KjGxrcWyT pnpm test:r2
@@ -40,20 +40,20 @@ async function main() {
   token = session.accessToken
   console.log(`[test:r2] signed in as ${username}`)
 
-  const config = await request<{ defaultAccount: { useWorkerProxy: boolean, name: string } | null }>(
+  const config = await request<{ storage: { uploadMode: 'direct' | 'proxy', name: string } | null }>(
     '/api/client/config',
     { headers: headers() },
   )
 
-  const account = config.defaultAccount
-  if (!account) {
-    console.error('[test:r2] FAIL: no default Cloudflare account')
+  const target = config.storage
+  if (!target) {
+    console.error('[test:r2] FAIL: no default storage target')
     process.exit(1)
   }
 
-  if (account.useWorkerProxy) {
-    console.log(`[test:r2] SKIP: default account "${account.name}" uses Worker proxy (local dev mode)`)
-    console.log('[test:r2] Configure a Direct R2 account in Admin → Cloudflare to run full test')
+  if (target.uploadMode === 'proxy') {
+    console.log(`[test:r2] SKIP: default storage target "${target.name}" uploads through the server`)
+    console.log('[test:r2] Set a presigned-direct storage target as default in Admin → Object storage to run the full test')
     process.exit(0)
   }
 
@@ -75,8 +75,8 @@ async function main() {
       body: JSON.stringify({ objects: ['storage-state.json'] }),
     })
 
-    if (creds.mode !== 'presigned')
-      throw new Error(`Expected presigned mode, got ${creds.mode}`)
+    if (creds.mode !== 'direct')
+      throw new Error(`Expected direct mode, got ${creds.mode}`)
 
     const presigned = creds.objects['storage-state.json']
     if (!presigned?.url)

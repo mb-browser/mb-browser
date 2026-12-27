@@ -1,3 +1,5 @@
+import { parseSqlDateTime, sqlDateTime } from './sql-time.js'
+
 export type ClientType = 'desktop' | 'cli' | 'admin' | 'api'
 export type SessionAudience = 'admin' | 'client'
 
@@ -21,14 +23,11 @@ export interface CreateSessionInput {
   ttlSeconds: number
 }
 
-function sqliteDateTime(ms: number): string {
-  return new Date(ms).toISOString().replace('T', ' ').slice(0, 19)
-}
 
 /** 新登录替换同一 user + clientType + machineId 的旧会话；其它会话不受影响。 */
 export async function createSession(db: D1Database, input: CreateSessionInput): Promise<SessionRow> {
   const id = crypto.randomUUID()
-  const expiresAt = sqliteDateTime(Date.now() + input.ttlSeconds * 1000)
+  const expiresAt = sqlDateTime(Date.now() + input.ttlSeconds * 1000)
   const keyBinds = [input.userId, input.clientType, input.machineId] as const
 
   await db.batch([
@@ -54,8 +53,8 @@ export async function createSession(db: D1Database, input: CreateSessionInput): 
     clientType: input.clientType,
     machineId: input.machineId,
     audience: input.audience,
-    createdAt: sqliteDateTime(Date.now()),
-    lastSeenAt: sqliteDateTime(Date.now()),
+    createdAt: sqlDateTime(),
+    lastSeenAt: sqlDateTime(),
     expiresAt,
     revokedAt: null,
   }
@@ -73,18 +72,18 @@ export async function getActiveSession(db: D1Database, sessionId: string): Promi
             expires_at AS expiresAt,
             revoked_at AS revokedAt
      FROM sessions
-     WHERE id = ? AND revoked_at IS NULL AND expires_at > datetime('now')`,
+     WHERE id = ? AND revoked_at IS NULL AND expires_at > ?`,
   )
-    .bind(sessionId)
+    .bind(sessionId, sqlDateTime())
     .first<SessionRow>()
 }
 
 /** 每 5 分钟最多刷新一次 last_seen_at，避免每个请求都写 D1。 */
 export async function touchSession(db: D1Database, sessionId: string): Promise<void> {
   await db.prepare(
-    `UPDATE sessions SET last_seen_at = datetime('now')
-     WHERE id = ? AND last_seen_at < datetime('now', '-5 minutes')`,
-  ).bind(sessionId).run()
+    `UPDATE sessions SET last_seen_at = ?
+     WHERE id = ? AND last_seen_at < ?`,
+  ).bind(sqlDateTime(), sessionId, sqlDateTime(Date.now() - 5 * 60 * 1000)).run()
 }
 
 /**
@@ -97,14 +96,23 @@ export async function extendSession(
   ttlSeconds: number,
   maxAgeSeconds: number,
 ): Promise<boolean> {
+  // 绝对上限由 created_at 推出：先读 created_at 在应用里算，再带条件写回（期间被撤销则不命中）
+  const session = await db.prepare('SELECT created_at AS createdAt FROM sessions WHERE id = ? AND revoked_at IS NULL')
+    .bind(sessionId)
+    .first<{ createdAt: string }>()
+  if (!session)
+    return false
+  const now = Date.now()
+  const hardLimit = parseSqlDateTime(session.createdAt) + Math.floor(maxAgeSeconds) * 1000
+  if (!Number.isFinite(hardLimit) || hardLimit <= now)
+    return false
+  const expiresAt = sqlDateTime(Math.min(now + Math.floor(ttlSeconds) * 1000, hardLimit))
   const row = await db.prepare(
-    `UPDATE sessions
-     SET expires_at = MIN(datetime('now', ?), datetime(created_at, ?))
+    `UPDATE sessions SET expires_at = ?
      WHERE id = ? AND revoked_at IS NULL
-       AND datetime(created_at, ?) > datetime('now')
      RETURNING expires_at AS expiresAt`,
   )
-    .bind(`+${Math.floor(ttlSeconds)} seconds`, `+${Math.floor(maxAgeSeconds)} seconds`, sessionId, `+${Math.floor(maxAgeSeconds)} seconds`)
+    .bind(expiresAt, sessionId)
     .first<{ expiresAt: string }>()
   return row !== null
 }
@@ -113,9 +121,9 @@ export async function revokeSession(db: D1Database, sessionId: string): Promise<
   await db.batch([
     db.prepare('DELETE FROM refresh_tokens WHERE session_id = ?').bind(sessionId),
     db.prepare(
-      `UPDATE sessions SET revoked_at = datetime('now')
+      `UPDATE sessions SET revoked_at = ?
        WHERE id = ? AND revoked_at IS NULL`,
-    ).bind(sessionId),
+    ).bind(sqlDateTime(), sessionId),
   ])
 }
 

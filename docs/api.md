@@ -82,8 +82,8 @@
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| GET | `/health` | 公开健康检查（`healthy` / `degraded` / `unhealthy`）；`checks` 只含 `d1` / `r2_binding` / `migrations`，各密钥与管理员的明细只在 `/api/setup/status` |
-| GET | `/api/setup/status` | 完整搭建检查清单（仅 admin；含 `d1_backup` 新鲜度） |
+| GET | `/health` | 公开健康检查（`healthy` / `degraded` / `unhealthy`）；带产品标识 `product: "mb-browser"`，Desktop 切换服务器时据此确认对端；`checks` 只含 `database` / `storage` / `migrations`，各密钥与管理员的明细只在 `/api/setup/status` |
+| GET | `/api/setup/status` | 完整搭建检查清单（仅 admin；含 `db_backup` 新鲜度） |
 | POST | `/api/admin/ops/d1-backup` | 手动 D1→R2 备份（仅 admin） |
 | GET | `/api/admin/ops/d1-backup/status` | 最近备份时间与成败（仅 admin） |
 | GET | `/api/admin/metrics` | 运行指标聚合（仅 admin；活跃实例 / stale 心跳 / sync fail / 备份 / 24h error / Top error events / 同步会话 p50/p95） |
@@ -116,11 +116,11 @@
 | DELETE | `/api/browsers/:id/shares/:userId` | 取消分享（owner / admin） |
 | POST | `/api/browsers/:id/messages` | 给 Admin 留言（有 use 权限即可） |
 | GET | `/api/browsers/:id/extensions` | 扩展登记列表（use 权限；ADR-020） |
-| POST | `/api/browsers/:id/extensions/upload-credentials` | 申请 staging 上传凭证（manage；`{ originalSha256, sizeBytes }`，≤32 MiB；presigned 或 worker_proxy） |
-| PUT | `/api/browsers/:id/extensions/staging/:originalSha256` | worker_proxy 模式上传 zip 字节（manage） |
+| POST | `/api/browsers/:id/extensions/upload-credentials` | 申请 staging 上传凭证（manage；`{ originalSha256, sizeBytes }`，≤32 MiB；`mode` 为 `direct` 或 `proxy`） |
+| PUT | `/api/browsers/:id/extensions/staging/:originalSha256` | proxy 模式（经服务端中转）上传 zip 字节（manage） |
 | POST | `/api/browsers/:id/extensions/commit` | 规范化登记（manage；`{ originalSha256 }`）：MV3 校验、key 注入、写 `extensions/<sha256>.zip`、D1 登记，幂等 |
 | POST | `/api/browsers/:id/extensions/download-credentials` | 下载凭证（use；`{ sha256s }`，仅限该 Browser 已登记包） |
-| GET | `/api/browsers/:id/extensions/content/:sha256` | worker_proxy 模式读取扩展包字节（use） |
+| GET | `/api/browsers/:id/extensions/content/:sha256` | proxy 模式（经服务端中转）读取扩展包字节（use） |
 | DELETE | `/api/browsers/:id/extensions/:extensionId` | 删除登记（manage；R2 对象保留给清理任务） |
 | GET | `/api/proxy-profiles` | 代理档案列表（ADR-021 脱敏视图，不含密钥）。admin 得到全部；其他用户只得到**分配给自己的** |
 | POST | `/api/proxy-profiles` | 新建代理档案（仅 admin；`endpoint` 或 `core`，配置加密落库） |
@@ -130,7 +130,7 @@
 | PUT | `/api/proxy-profiles/:id/grants/:userId` | 把档案分配给用户（仅 admin；无请求体；幂等，重复分配返回原记录）。返回 `{ ok: true, grant }`。档案不存在 `404 proxy_profile_not_found`；用户不存在 `404 user_not_found`；目标是 admin `400 invalid_target` |
 | DELETE | `/api/proxy-profiles/:id/grants/:userId` | 撤销分配（仅 admin）。返回 `{ ok: true, removed }`。已绑定该档案的 Browser 不受影响 |
 | PUT | `/api/browsers/:id/browser-config` | `proxyProfileId`：绑定/解绑代理档案（manage；ADR-021）。把它改成**另一个**档案时，非 admin 必须已被分配该档案，否则 `403 proxy_profile_not_granted`（档案不存在时同一结果）；原值不变或置 `null` 不校验分配 |
-| GET | `/api/browsers/:id/proxy-profile` | 启动链读取绑定档案的**完整配置**（use；含 VLESS 链接/凭据，响应体不得落地日志）。不要求调用方被分配该档案；每次成功返回写一条 `proxy_credentials_read` 审计 |
+| GET | `/api/browsers/:id/proxy-profile` | 启动链读取绑定档案的**完整配置**（use；含 VLESS 链接/凭据，响应体不得落地日志）。不要求调用方被分配该档案；每次成功返回写一条 `proxy_credentials_read` 审计。可选 `?purpose=test`（Desktop「测试代理档案」）只写进审计 `details.purpose`，缺省或未知值记 `launch`，不影响权限 |
 | GET | `/api/browsers/:id/launch-secrets` | 启动链读取 legacy 代理口令 `{ browserId, proxyPassword }`（use）。`proxyPassword` 非空时写一条 `proxy_credentials_read` 审计 |
 | POST | `/api/package-licenses/activate` | 导出包启动授权（**公开**；license key 自证；返回签名令牌 + 机器包装 DEK；ADR-022）。可选 `legacyMachineHashes: string[]`（≤ 4）：绑定值命中其中之一时改绑到 `machineHash`（指纹迁移）。许可密钥缺失或不可用时 503 `server_misconfigured`，不绑定机器、不扣次数；扣次之后服务端自身出错会退回本次扣减 |
 | POST | `/api/browsers/:id/package-licenses` | owner/admin 为自己可管理的 Browser 签发导出许可（响应一次性包含 `licenseKey` 与 `dek`，不得落地日志；许可密钥未配置时 503 `server_misconfigured`） |
@@ -168,12 +168,12 @@
 | POST | `/api/browsers/:id/takeover/:requestId/force` | 强制接管：发起方 + 持有者 stale，或 Admin |
 | POST | `/api/browsers/:id/sync/push?force=1` | 冲突处置「保留本机」：仅 full，跳过 parent 校验并记 `conflict_overwrite`；仍需持锁、仍走 head CAS |
 | GET/PUT | `/api/browsers/:id/storage-state` | R2 存储的 storage state。`PUT` 立即生效、不随版本走，用于运行期间的周期抓取，**只接受当前持锁者**（`X-Instance-Id` 持有未过期锁且锁用户为调用者，否则 `409 lock_not_held`；不隐式获取锁——丢锁后的迟到写入正是要挡住的）；Stop 时随 push 一起提交的那一份走 `PUT sync/storage-state-staging/:versionId` |
-| GET | `/api/browsers/:id/bundle` | 下载 Browser 数据包（gzip，worker_proxy 模式）。响应头 `x-amz-meta-syncversion` 是这份 bundle 对应的同步版本（直连模式下预签名 GET 由 R2 以同名头返回 `customMetadata.syncVersion`）。**`PUT` / `POST` 已删除**：正式 bundle 只由服务端写入（提升 push 的暂存、物化、恢复、克隆），且只在 head 仍是该版本时才写 |
+| GET | `/api/browsers/:id/bundle` | 下载 Browser 数据包（gzip，proxy 模式）。响应头 `x-amz-meta-syncversion` 是这份 bundle 对应的同步版本（direct 模式下预签名 GET 由存储 以同名头返回 `customMetadata.syncVersion`）。**`PUT` / `POST` 已删除**：正式 bundle 只由服务端写入（提升 push 的暂存、物化、恢复、克隆），且只在 head 仍是该版本时才写 |
 | GET/PUT | `/api/browsers/:id/manifest` | Manifest 元数据 |
-| GET | `/api/client/config` | 客户端 CF 元数据（无密钥） |
+| GET | `/api/client/config` | 客户端元数据（无密钥）：`{ version, storage: { name, bucket, prefix, uploadMode } \| null }` |
 | POST | `/api/client/crash` | Desktop 崩溃上报（JWT；写 `app_logs`，按用户限流） |
-| GET/POST/PUT/DELETE | `/api/admin/cloudflare-accounts` | 主 CF 账号（仅 JWT admin）。`r2Prefix` 只允许 `[A-Za-z0-9._/-]`，且不含空段 / `.` / `..` / 前导 `/`，否则 `400 cloudflare_r2_prefix_invalid`；`PUT` 原样回传未改动的旧值不校验 |
-| POST | `/api/browsers/:id/upload-credentials` | 预签名 PUT URL（或 `worker_proxy`）；`objects` 只接受 `storage-state.json` / `manifest.json`，外加至多一个 `bundle-staging/<uuid>.tar.gz`与至多一个 `storage-state-staging/<uuid>.json`组成的不重复非空数组，否则 400 `invalid_body`；**不再签发正式 `bundle.tar.gz` 的上传 URL**；含暂存名时要求 `X-Instance-Id` 持锁（`409 lock_not_held`；无人持锁时隐式获取）；含 `storage-state.json` 时要求严格持锁（不隐式获取，与 `PUT storage-state` 一致） |
+| GET/POST/PUT/DELETE | `/api/admin/storage-targets` | 对象存储目标（仅 JWT admin）。字段 `name`、`bucket`、`endpoint`、`region`、`prefix`、`uploadMode`（`direct` / `proxy`）、`accessKeyId`、`secretAccessKey`、`isDefault`、`status`；响应不回传密钥，只给 `hasCredentials`。`prefix` 只允许 `[A-Za-z0-9._/-]`，且不含空段 / `.` / `..` / 前导 `/`，否则 `400 storage_prefix_invalid`（`PUT` 原样回传未改动的旧值不校验）；`endpoint` 须为不带 query / fragment / 凭据的 http(s) URL，否则 `400 storage_endpoint_invalid`；`direct` 模式缺 endpoint 或任一密钥 → `400 storage_direct_incomplete`；缺 `name` / `bucket` → `400 storage_target_required`；不存在 → `404 storage_target_not_found` |
+| POST | `/api/browsers/:id/upload-credentials` | 预签名 PUT URL（`mode: direct`，或 `proxy` 经服务端中转）；响应含 `bucket`、`prefix`、`objects`；`objects` 只接受 `storage-state.json` / `manifest.json`，外加至多一个 `bundle-staging/<uuid>.tar.gz`与至多一个 `storage-state-staging/<uuid>.json`组成的不重复非空数组，否则 400 `invalid_body`；**不再签发正式 `bundle.tar.gz` 的上传 URL**；含暂存名时要求 `X-Instance-Id` 持锁（`409 lock_not_held`；无人持锁时隐式获取）；含 `storage-state.json` 时要求严格持锁（不隐式获取，与 `PUT storage-state` 一致） |
 | POST | `/api/browsers/:id/download-credentials` | 预签名 GET URL；`objects` 只接受三个固定对象名（暂存名不可下载） |
 | POST | `/api/browsers/:id/sync-complete` | 直连 R2 上传 `storage-state.json` / `manifest.json` 后的 manifest 登记 + 审计；`uploaded` 为空、含未知名或含 `bundle.tar.gz` → `400 invalid_body`（正式 bundle 不由客户端上传） |
 | GET | `/api/browser-groups` | 浏览器分组列表（用户 metadata 选择） |
@@ -207,14 +207,14 @@
 | GET | `/api/browsers/:id/sync/head` | 最新同步版本指针（ADR-006） |
 | GET | `/api/browsers/:id/sync/versions/:versionId` | 版本 manifest JSON |
 | GET | `/api/browsers/:id/sync/objects/:hash` | 按内容寻址下载对象 |
-| PUT | `/api/browsers/:id/sync/objects/:hash` | 上传对象（`worker_proxy` 模式）；需持锁 |
-| PUT | `/api/browsers/:id/sync/bundle-staging/:versionId` | 全量上传暂存 bundle（worker_proxy 模式）；versionId 须为 UUID，需持锁；push 成功后服务端提升为正式 bundle，失败即删，>24h 由 Cron 清理 |
-| PUT | `/api/browsers/:id/sync/storage-state-staging/:versionId` | 随版本暂存的 storage-state（worker_proxy 模式；直连模式预签 `storage-state-staging/<uuid>.json`）；versionId 须为 UUID、请求体须为 JSON、需持锁；同 id 的 push 成功后服务端提升为正式 `storage-state.json`，push 被拒即删，>24h 由 Cron 清理 |
+| PUT | `/api/browsers/:id/sync/objects/:hash` | 上传对象（`proxy` 模式）；需持锁 |
+| PUT | `/api/browsers/:id/sync/bundle-staging/:versionId` | 全量上传暂存 bundle（proxy 模式）；versionId 须为 UUID，需持锁；push 成功后服务端提升为正式 bundle，失败即删，>24h 由 Cron 清理 |
+| PUT | `/api/browsers/:id/sync/storage-state-staging/:versionId` | 随版本暂存的 storage-state（proxy 模式；direct 模式预签 `storage-state-staging/<uuid>.json`）；versionId 须为 UUID、请求体须为 JSON、需持锁；同 id 的 push 成功后服务端提升为正式 `storage-state.json`，push 被拒即删，>24h 由 Cron 清理 |
 | POST | `/api/browsers/:id/sync/push` | 发布版本并更新 head；增量时异步物化 + GC。结构校验失败（非 UUID version、已存在的 version、不安全路径、非法 hash/size）→ 400 `invalid_body`；delta 中相对父版本变化的对象未上传 → 400 `sync_object_missing`；`createdAt` 由服务端覆盖。需 `X-Instance-Id` 持有未过期锁且锁用户为调用者（`409 lock_not_held`；无人持锁时隐式获取；未持锁被拒时不清理暂存）；head 条件写，并发推进 → `409 sync_conflict` + `headVersion`（本请求刚写的版本 JSON 被删除）；版本 JSON 以「必须不存在」条件写入并带 `customMetadata.createdAt`；full 版本成功后提升同名暂存 bundle（`customMetadata.syncVersion`）并建快照；同名的 storage-state 暂存一并提升。后台顺序为 prune → GC → 暂存清理 → 物化 → 快照；物化流式打包（分片上传到暂存前缀后再条件写），写 bundle 前校验 head 仍是该版本，否则放弃（不计为 `materialize_fail`） |
 | POST | `/api/browsers/:id/sync/fail` | 客户端上报同步失败；写 `sync_log`，连续 3 次触发告警。「连续」以最近一次 push 成功（`sync_full_v*` / `sync_delta_v*`）为分界，storage-state 上传不打断计数。`message` 截断到 500 字符后才进日志与告警；按（Browser，用户）每 10 分钟至多 20 条，超出 → `429 rate_limited` |
 | GET | `/api/browsers/:id/sync/status` | 同步可观测性（head、bundle 大小、对象/版本计数、`bundleVersion`、`bundleStale`）。`bundleVersion` 即 bundle 的 `customMetadata.syncVersion`，下载响应头不可用时客户端可用它校验 bundle 是否就是 head |
 
-见 [ADR-004](./adr/004-master-cf-direct-r2.md)。Worker 代理路由（`PUT storage-state`、`GET bundle`、`sync/*-staging`）供 `use_worker_proxy` 开发账号使用。
+见 [ADR-004](./adr/004-master-cf-direct-r2.md)。中转路由（`PUT storage-state`、`GET bundle`、`sync/*-staging`）供 `upload_mode = proxy` 的存储目标使用（Node 自建服务端的默认形态）。
 
 增量同步细节：[incremental-sync.md](./incremental-sync.md)、[ADR-006](./adr/006-incremental-browser-sync.md)。
 
@@ -245,6 +245,6 @@
 - 分享是**使用级**授权：可启动 / 同步（含 `launch-secrets` 与 sync 写入），不可改配置 / 删除 / 再分享 / 克隆。
 - 克隆 / 分叉会继承源 Browser 的使用级分享（新 owner 从 share 行排除）；共享池 Browser 由 Admin 管理，不复制 share。
 - 留言入库 `admin_messages`，Admin 端列表加载 + 60s 轮询；用户端收件箱 30s 轮询未读数，不引入 WebSocket。已读 / 已解决记录 `read_at`、`read_by_user_id`、`resolved_at`、`resolved_by_user_id`；Admin 回复记录 `reply_body`、`replied_at`、`replied_by_user_id`，并清空 `user_read_at` 使回复重新计入未读。
-- 操作日志：`browser_access_audit` 覆盖 `create / delete / clone / assign / revoke / transfer / share / unshare / owner_user_deleted / proxy_credentials_read`（最后一项是取明文代理凭据，`details` 含 `source`（`proxy_profile` 或 `launch_secrets`）、`profileId`、`profileName`、`accessRole`、`instanceId`，不含凭据）；`browser_metadata_audit` / `browser_config_audit` 覆盖元数据与配置更新；`sync_log` 覆盖同步 / 锁 / 接管 / 物化。各表均写入 `browser_name` 与操作人（或实例 ID）快照，Browser / 用户删除后日志保留（`browser_id` 置空），`GET /api/admin/audit` 合并返回，Admin「操作日志」页统一查看。
+- 操作日志：`browser_access_audit` 覆盖 `create / delete / clone / assign / revoke / transfer / share / unshare / owner_user_deleted / proxy_credentials_read`（最后一项是取明文代理凭据，`details` 含 `source`（`proxy_profile` 或 `launch_secrets`）、`purpose`（仅 `proxy_profile`：`launch` / `test`）、`profileId`、`profileName`、`accessRole`、`instanceId`，不含凭据）；`browser_metadata_audit` / `browser_config_audit` 覆盖元数据与配置更新；`sync_log` 覆盖同步 / 锁 / 接管 / 物化。各表均写入 `browser_name` 与操作人（或实例 ID）快照，Browser / 用户删除后日志保留（`browser_id` 置空），`GET /api/admin/audit` 合并返回，Admin「操作日志」页统一查看。
 
 请求体见 `apps/api/src/routes/`。

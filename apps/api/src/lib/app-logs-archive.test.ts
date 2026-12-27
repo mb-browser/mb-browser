@@ -11,9 +11,10 @@ import {
   pruneColdAppLogArchives,
   pruneHotAppLogs,
 } from './app-logs.js'
-import { createMockR2Bucket } from '../test/mock-r2-bucket.js'
-import { createSqliteD1 } from '../test/sqlite-d1.js'
+import { createMockObjectStore } from '../test/mock-object-store.js'
+import { createTestD1 } from '../test/sqlite-d1.js'
 import { setAppSetting } from './app-settings.js'
+import type { ObjectStore } from '../ports/object-store.js'
 
 describe('previousUtcMonth', () => {
   it('previousUtcMonth for mid-September', () => {
@@ -86,7 +87,7 @@ describe('archiveAppLogsMonth', () => {
       },
     } as unknown as D1Database
 
-    const bucket = createMockR2Bucket()
+    const bucket = createMockObjectStore()
     const range = previousUtcMonth(new Date('2026-09-16T12:00:00.000Z'))
     const result = await archiveAppLogsMonth(db, bucket, range.yyyyMm, range)
 
@@ -98,7 +99,7 @@ describe('archiveAppLogsMonth', () => {
   })
 
   it('skips put / mark when no rows (preserves existing archive)', async () => {
-    const bucket = createMockR2Bucket()
+    const bucket = createMockObjectStore()
     const key = archiveObjectKey('2026-08')
     await bucket.put(key, new Uint8Array([1, 2, 3]), {
       httpMetadata: { contentType: 'application/gzip' },
@@ -162,11 +163,11 @@ describe('archiveAppLogsMonth', () => {
     } as unknown as D1Database
 
     const bucket = {
-      ...createMockR2Bucket(),
+      ...createMockObjectStore(),
       put: async () => {
         throw new Error('R2 put failed')
       },
-    } as unknown as R2Bucket
+    } as unknown as ObjectStore
 
     const range = previousUtcMonth(new Date('2026-09-16T12:00:00.000Z'))
     const result = await archiveAppLogsMonth(db, bucket, range.yyyyMm, range)
@@ -180,7 +181,7 @@ describe('archiveAppLogsMonth', () => {
 
 describe('pruneHotAppLogs', () => {
   it('deletes archived rows older than the hot retention', async () => {
-    const d1 = createSqliteD1()
+    const d1 = createTestD1()
     const nowMs = Date.parse('2026-09-16T00:00:00.000Z')
     const cutoff = new Date(nowMs - APP_LOG_HOT_RETENTION_MS).toISOString()
     const insert = (id: string, ts: string) => d1.raw.prepare(
@@ -197,7 +198,7 @@ describe('pruneHotAppLogs', () => {
 
 describe('pruneColdAppLogArchives', () => {
   it(`deletes archives older than ${APP_LOG_COLD_RETENTION_MONTHS} months`, async () => {
-    const bucket = createMockR2Bucket()
+    const bucket = createMockObjectStore()
     await bucket.put(archiveObjectKey('2025-08'), 'old')
     await bucket.put(archiveObjectKey('2025-09'), 'keep-edge')
     await bucket.put(archiveObjectKey('2026-08'), 'recent')
@@ -215,7 +216,7 @@ describe('pruneColdAppLogArchives', () => {
 
 describe('listAppLogArchives', () => {
   it('lists yyyyMm keys newest first', async () => {
-    const bucket = createMockR2Bucket()
+    const bucket = createMockObjectStore()
     await bucket.put(archiveObjectKey('2026-07'), 'a')
     await bucket.put(archiveObjectKey('2026-08'), 'bb')
     await bucket.put(`${APP_LOG_ARCHIVE_PREFIX}notes.txt`, 'ignore')

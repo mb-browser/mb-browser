@@ -46,6 +46,28 @@ export function summarizeErrorDetail(message: unknown, maxLength = 200): string 
   return `${oneLine.slice(0, Math.max(0, maxLength - 1))}…`
 }
 
+const ERRNO_LIKE_CODE = /^(?:E[A-Z0-9]+|UND_ERR_[A-Z0-9_]+|ERR_[A-Z0-9_]+)$/
+
+/**
+ * 把错误连同 cause 链展开成一行：undici 的 `fetch failed` 本身不说原因，
+ * 真正的「代理 CONNECT 返回 502」「连接被重置」都在 cause 里。
+ * 相邻重复的信息只保留一次；带 errno code 且信息里没有时补在后面。
+ */
+export function describeErrorChain(error: unknown, maxDepth = 4): string {
+  const parts: string[] = []
+  let current: unknown = error
+  for (let depth = 0; current != null && depth < maxDepth; depth++) {
+    const message = current instanceof Error ? current.message : String(current)
+    const code = (current as { code?: unknown }).code
+    // 只补系统 / 网络错误码（ECONNRESET、UND_ERR_*）；业务 code 已经由调用方单独展示
+    const text = typeof code === 'string' && ERRNO_LIKE_CODE.test(code) && !message.includes(code) ? `${message} (${code})` : message
+    if (text && !parts.some(part => part.includes(text)))
+      parts.push(text)
+    current = current instanceof Error ? current.cause : undefined
+  }
+  return parts.join(': ')
+}
+
 /**
  * 是否为可用的 IANA 时区名。`Intl.DateTimeFormat` 能接受即合法；
  * 但它也接受 `+09:00` 这类纯偏移量，那不是 IANA 名，交给浏览器会得到固定偏移而不是当地时区规则。

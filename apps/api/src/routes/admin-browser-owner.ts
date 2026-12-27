@@ -102,7 +102,7 @@ adminBrowserOwnerRouter.put('/:id/owner', async (c) => {
 
   // ADR-023：转入试用账号时校验其 Browser 数量与存储配额
   try {
-    await assertTrialTransferQuota(c.env.BROWSERS_BUCKET, c.env.DB, target.id, browserId)
+    await assertTrialTransferQuota(c.env.STORAGE, c.env.DB, target.id, browserId)
   }
   catch (err) {
     if (err instanceof TrialLimitError)

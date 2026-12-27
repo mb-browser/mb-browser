@@ -109,7 +109,7 @@ browserSharesRouter.post('/:id/transfer', async (c) => {
 
   // ADR-023：转入试用账号时校验其 Browser 数量与存储配额
   try {
-    await assertTrialTransferQuota(c.env.BROWSERS_BUCKET, c.env.DB, target.id, browserId)
+    await assertTrialTransferQuota(c.env.STORAGE, c.env.DB, target.id, browserId)
   }
   catch (err) {
     if (err instanceof TrialLimitError)
@@ -208,8 +208,9 @@ browserSharesRouter.post('/:id/shares', async (c) => {
 
   const now = new Date().toISOString()
   const inserted = await c.env.DB.prepare(
-    `INSERT OR IGNORE INTO browser_shares (browser_id, user_id, granted_by_user_id, created_at)
-     VALUES (?, ?, ?, ?)`,
+    `INSERT INTO browser_shares (browser_id, user_id, granted_by_user_id, created_at)
+     VALUES (?, ?, ?, ?)
+       ON CONFLICT DO NOTHING`,
   ).bind(browserId, target.id, actor.sub, now).run()
 
   let grantedByUserId = actor.sub

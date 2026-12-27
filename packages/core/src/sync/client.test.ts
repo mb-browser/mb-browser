@@ -10,7 +10,7 @@ describe('SyncClient.downloadStorageState', () => {
 
   function presignedClient(objects: Record<string, { url: string }>) {
     const api = {
-      requestDownloadCredentials: vi.fn(async () => ({ mode: 'presigned', objects })),
+      requestDownloadCredentials: vi.fn(async () => ({ mode: 'direct', objects })),
       downloadStorageState: vi.fn(),
     }
     return createSyncClient({ api: api as unknown as ApiClient, instanceId: 'i1' })
@@ -46,7 +46,7 @@ describe('SyncClient.downloadStorageState', () => {
 
   it('worker proxy: errors from the API client propagate', async () => {
     const api = {
-      requestDownloadCredentials: vi.fn(async () => ({ mode: 'worker_proxy', objects: {} })),
+      requestDownloadCredentials: vi.fn(async () => ({ mode: 'proxy', objects: {} })),
       downloadStorageState: vi.fn(async () => {
         throw new Error('API 502')
       }),

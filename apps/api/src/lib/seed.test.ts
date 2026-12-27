@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { verifyPassword } from './password.js'
-import { createSqliteD1 } from '../test/sqlite-d1.js'
+import { createTestD1 } from '../test/sqlite-d1.js'
 import { checkPasswordPolicy, PASSWORD_MIN_LENGTH } from '@mb-browser/shared'
 import { DEFAULT_DEV_ADMIN_PASSWORD, ensureDefaultAdmin, INITIAL_ADMIN_PASSWORD_MIN_LENGTH, initialAdminPasswordState } from './seed.js'
 
@@ -94,7 +94,7 @@ describe('ensureDefaultAdmin password handling and races', () => {
   })
 
   it('two concurrent first sign-ins: the loser of the INSERT race does not throw', async () => {
-    const d1 = createSqliteD1()
+    const d1 = createTestD1()
     const env = asEnv({ INITIAL_ADMIN_PASSWORD: 'Init-Pass-123' })
     await expect(Promise.all([ensureDefaultAdmin(d1, env), ensureDefaultAdmin(d1, env)])).resolves.toBeDefined()
     expect(d1.raw.prepare(`SELECT COUNT(*) AS n FROM users WHERE username = 'admin'`).get()).toEqual({ n: 1 })

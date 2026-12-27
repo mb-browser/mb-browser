@@ -3,7 +3,7 @@ import type { Hono } from 'hono'
 import { describe, expect, it } from 'vitest'
 import type { ActorRouteAppEnv } from '../test/actor-route-harness.js'
 import { createActorRouteHarness } from '../test/actor-route-harness.js'
-import { createMockR2Bucket } from '../test/mock-r2-bucket.js'
+import { createMockObjectStore } from '../test/mock-object-store.js'
 import { createBrowserBatchRouter } from './browser-batch.js'
 import { adminAuditRouter } from './admin-audit.js'
 import { adminBrowserCloneRouter } from './admin-browser-clone.js'
@@ -19,7 +19,7 @@ import { adminMessagesRouter } from './admin-messages.js'
 import { adminMetricsRouter } from './admin-metrics.js'
 import { adminOpsRouter } from './admin-ops.js'
 import { adminPackageLicensesRouter } from './admin-package-licenses.js'
-import { cloudflareAccountsRouter } from './cloudflare-accounts.js'
+import { storageTargetsRouter } from './storage-targets.js'
 import { settingsRouter } from './settings.js'
 import { usersRouter } from './users.js'
 
@@ -35,7 +35,7 @@ import { usersRouter } from './users.js'
 interface AdminEntry {
   /** 源文件名，用于清单自检。`browser-batch.ts` 是 admin 变体，单独标注。 */
   file: string
-  /** 挂载前缀，必须与 `src/index.ts` 里的 `app.route()` 完全一致。 */
+  /** 挂载前缀，必须与 `src/app.ts` 里的 `app.route()` 完全一致。 */
   prefix: string
   mount: (app: Hono<ActorRouteAppEnv>) => void
 }
@@ -58,7 +58,7 @@ const ADMIN_ENTRIES: AdminEntry[] = [
   // admin 变体与用户变体同文件，靠参数区分，见 index.ts 的两处 app.route
   { file: 'browser-batch.ts', prefix: '/api/admin/browsers', mount: app => app.route('/api/admin/browsers', createBrowserBatchRouter('admin')) },
   // 文件名不带 admin- 前缀，但挂载在 /api/admin 下（历史命名）
-  { file: 'cloudflare-accounts.ts', prefix: '/api/admin/cloudflare-accounts', mount: app => app.route('/api/admin/cloudflare-accounts', cloudflareAccountsRouter) },
+  { file: 'storage-targets.ts', prefix: '/api/admin/storage-targets', mount: app => app.route('/api/admin/storage-targets', storageTargetsRouter) },
   { file: 'settings.ts', prefix: '/api/admin/settings', mount: app => app.route('/api/admin/settings', settingsRouter) },
   { file: 'users.ts', prefix: '/api/admin/users', mount: app => app.route('/api/admin/users', usersRouter) },
 ]
@@ -69,7 +69,7 @@ function harnessFor(entry: AdminEntry) {
   })
   // 与真实环境对齐：admin 路由读诊断包会用到 R2；缺绑定会导致 500，
   // 日志里堆栈会被误读成「守卫坏了」。这里给一个空实现，让放行后的路径安静下来。
-  ;(harness.env as unknown as { BROWSERS_BUCKET: unknown }).BROWSERS_BUCKET = createMockR2Bucket()
+  ;(harness.env as unknown as { STORAGE: unknown }).STORAGE = createMockObjectStore()
   return harness
 }
 
@@ -126,10 +126,10 @@ describe('admin route inventory stays in sync with the matrix', () => {
     expect(files.filter(file => !covered.has(file))).toEqual([])
   })
 
-  it('covers every /api/admin mount point declared in index.ts', () => {
-    // 派生自源码而不是手抄：index.ts 新增一个 /api/admin 挂载点而没进矩阵，这里就红。
-    const indexTs = new URL('../index.ts', routesDir)
-    const indexJs = new URL('../index.js', routesDir)
+  it('covers every /api/admin mount point declared in app.ts', () => {
+    // 派生自源码而不是手抄：app.ts 新增一个 /api/admin 挂载点而没进矩阵，这里就红。
+    const indexTs = new URL('../app.ts', routesDir)
+    const indexJs = new URL('../app.js', routesDir)
     const source = readFileSync(existsSync(indexTs) ? indexTs : indexJs, 'utf8')
     const mounted = new Set(
       [...source.matchAll(/app\.route\('(\/api\/admin\/[^']*)'/g)].map(match => match[1]!),

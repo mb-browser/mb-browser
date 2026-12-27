@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { createSqliteD1 } from '../test/sqlite-d1.js'
-import { buildPublicHealth, buildSetupStatus, checkAdminUser, checkJwtSecret, checkLicenseSecrets, checkProxySecret } from './health-check.js'
+import { createTestD1 } from '../test/sqlite-d1.js'
+import { buildPublicHealth, buildSetupStatus, checkAdminUser, checkJwtSecret, checkLicenseSecrets } from './health-check.js'
 
 const asEnv = (vars: Record<string, unknown>) => vars as unknown as Env
 
@@ -57,21 +57,21 @@ describe('checkAdminUser', () => {
 
 /** 真实 SQLite（全部迁移）+ 可读写的假 R2；空库没有用户，种子的默认 Cloudflare 账号走 Worker proxy。 */
 function healthEnv(vars: Record<string, unknown> = {}) {
-  const d1 = createSqliteD1()
+  const d1 = createTestD1()
   const store = new Map<string, string>()
   const bucket = {
     put: async (key: string, value: string) => { store.set(key, value) },
     get: async (key: string) => (store.has(key) ? { key } : null),
     delete: async (key: string) => { store.delete(key) },
   }
-  const env = asEnv({ DB: d1, BROWSERS_BUCKET: bucket, JWT_SECRET: 'x'.repeat(40), CONFIG_ENCRYPTION_KEY: 'y'.repeat(40), ...vars })
+  const env = asEnv({ DB: d1, STORAGE: bucket, JWT_SECRET: 'x'.repeat(40), CONFIG_ENCRYPTION_KEY: 'y'.repeat(40), ...vars })
   return { d1, env }
 }
 
-function makeProductionReady(d1: ReturnType<typeof createSqliteD1>) {
+function makeProductionReady(d1: ReturnType<typeof createTestD1>) {
   const now = new Date().toISOString()
   d1.raw.prepare(`INSERT INTO users (id, username, password_hash, role, created_at, updated_at) VALUES ('u1', 'admin', 'x', 'admin', ?, ?)`).run(now, now)
-  d1.raw.prepare(`UPDATE cloudflare_accounts SET use_worker_proxy = 0, access_key_id = 'ak', secret_access_key = 'sk', status = 'active' WHERE is_default = 1`).run()
+  d1.raw.prepare(`UPDATE storage_targets SET upload_mode = 'direct', endpoint = 'https://abc.r2.cloudflarestorage.com', access_key_id = 'ak', secret_access_key = 'sk', status = 'active' WHERE is_default = 1`).run()
 }
 
 describe('buildPublicHealth', () => {
@@ -79,9 +79,9 @@ describe('buildPublicHealth', () => {
     const { env } = healthEnv({ JWT_SECRET: undefined, CONFIG_ENCRYPTION_KEY: undefined })
     const health = await buildPublicHealth(env)
     expect(health.status).toBe('degraded')
-    expect(Object.keys(health.checks).sort()).toEqual(['d1', 'migrations', 'r2_binding'])
+    expect(Object.keys(health.checks).sort()).toEqual(['database', 'migrations', 'storage'])
     const text = JSON.stringify(health)
-    for (const id of ['jwt_secret', 'encryption_key', 'license_secrets', 'admin_user', 'r2_direct', 'cf_default'])
+    for (const id of ['jwt_secret', 'encryption_key', 'license_secrets', 'admin_user', 'storage_upload', 'storage_default'])
       expect(text).not.toContain(id)
   })
 
@@ -98,12 +98,18 @@ describe('buildPublicHealth', () => {
 
     const used = healthEnv()
     makeProductionReady(used.d1)
-    used.d1.raw.exec('PRAGMA foreign_keys = OFF')
-    const columns = used.d1.raw.prepare(`SELECT name, type, "notnull" AS nn, dflt_value AS d FROM pragma_table_info('package_licenses')`).all() as Array<{ name: string, type: string, nn: number, d: unknown }>
+    // 只关心「表里有没有行」：关掉外键约束，按表结构填满必填列（新增必填列时不用改这里）
+    const columns = (used.d1.dialect === 'pg'
+      ? (used.d1.raw.exec('SET session_replication_role = replica'), used.d1.raw.prepare(
+          `SELECT column_name AS name, data_type AS type, CASE WHEN is_nullable = 'NO' THEN 1 ELSE 0 END AS nn, column_default AS d
+           FROM information_schema.columns WHERE table_name = 'package_licenses'`,
+        ).all())
+      : (used.d1.raw.exec('PRAGMA foreign_keys = OFF'), used.d1.raw.prepare(`SELECT name, type, "notnull" AS nn, dflt_value AS d FROM pragma_table_info('package_licenses')`).all())
+    ) as Array<{ name: string, type: string, nn: number, d: unknown }>
     const required = columns.filter(c => c.nn && c.d == null)
     used.d1.raw.prepare(
       `INSERT INTO package_licenses (${required.map(c => c.name).join(', ')}) VALUES (${required.map(() => '?').join(', ')})`,
-    ).run(...required.map(c => (/INT|REAL|NUM/i.test(c.type) ? 1 : 'x')))
+    ).run(...required.map(c => (/INT|REAL|NUM|DOUBLE/i.test(c.type) ? 1 : 'x')))
     expect((await buildPublicHealth(used.env)).status).toBe('degraded')
   })
 
@@ -112,38 +118,5 @@ describe('buildPublicHealth', () => {
     const setup = await buildSetupStatus(env)
     expect(setup.checks.map(c => c.id)).toEqual(expect.arrayContaining(['jwt_secret', 'encryption_key', 'license_secrets', 'admin_user']))
     expect(setup.checks.find(c => c.id === 'license_secrets')).toMatchObject({ ok: false, messageCode: 'license_secrets_missing' })
-  })
-})
-
-describe('checkProxySecret', () => {
-  const SECRET = 'proxy-shared-secret-0123456789'
-  const viaProxy = (extra: Record<string, string> = {}) => {
-    const map: Record<string, string> = { 'x-forwarded-host': 'admin.example.test', ...extra }
-    return { get: (name: string) => map[name.toLowerCase()] }
-  }
-
-  it('is not reported for a direct request', () => {
-    expect(checkProxySecret(asEnv({}), { get: () => undefined })).toBeNull()
-  })
-
-  it('hints when Admin goes through the proxy but the Worker has no secret', () => {
-    expect(checkProxySecret(asEnv({}), viaProxy())).toMatchObject({ id: 'proxy_secret', ok: false, messageCode: 'proxy_secret_worker_missing' })
-  })
-
-  it('hints when the proxy sent no secret or a different one', () => {
-    expect(checkProxySecret(asEnv({ PROXY_SHARED_SECRET: SECRET }), viaProxy())).toMatchObject({ ok: false, messageCode: 'proxy_secret_pages_mismatch' })
-    expect(checkProxySecret(asEnv({ PROXY_SHARED_SECRET: SECRET }), viaProxy({ 'x-mb-proxy-secret': 'other' }))).toMatchObject({ ok: false, messageCode: 'proxy_secret_pages_mismatch' })
-  })
-
-  it('passes when both sides share the secret', () => {
-    expect(checkProxySecret(asEnv({ PROXY_SHARED_SECRET: SECRET }), viaProxy({ 'x-mb-proxy-secret': SECRET }))).toMatchObject({ ok: true, messageCode: 'proxy_secret_ok' })
-  })
-
-  it('is a hint, not a blocker: setup stays ready', async () => {
-    const { d1, env } = healthEnv()
-    makeProductionReady(d1)
-    const setup = await buildSetupStatus(env, viaProxy())
-    expect(setup.checks.find(c => c.id === 'proxy_secret')).toMatchObject({ ok: false })
-    expect(setup.ready).toBe(true)
   })
 })

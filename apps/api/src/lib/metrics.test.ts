@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { D1_BACKUP_LAST_AT_KEY, D1_BACKUP_LAST_OK_KEY } from './d1-backup.js'
+import { DB_BACKUP_LAST_AT_KEY, DB_BACKUP_LAST_OK_KEY } from './database-backup.js'
 import {
   collectAdminMetrics,
   collectSyncSessionDurations,
@@ -106,9 +106,9 @@ describe('collectAdminMetrics', () => {
               return { n: overrides.errorTotal }
             if (sql.includes('FROM app_settings')) {
               const key = binds[0]
-              if (key === D1_BACKUP_LAST_AT_KEY)
+              if (key === DB_BACKUP_LAST_AT_KEY)
                 return overrides.lastBackupAt == null ? null : { value: overrides.lastBackupAt }
-              if (key === D1_BACKUP_LAST_OK_KEY)
+              if (key === DB_BACKUP_LAST_OK_KEY)
                 return overrides.lastBackupOk == null ? null : { value: overrides.lastBackupOk }
               return null
             }
@@ -147,8 +147,8 @@ describe('collectAdminMetrics', () => {
       errorCount24h: 5,
       topErrorEvents24h: [{ event: 'browser.launch.fail', count: 4 }],
       syncSessionDuration: { count: 0, p50Ms: null, p95Ms: null },
-      lastD1BackupAt: '2026-11-24T02:00:00.000Z',
-      lastD1BackupOk: false,
+      lastDbBackupAt: '2026-11-24T02:00:00.000Z',
+      lastDbBackupOk: false,
     })
   })
 
@@ -164,7 +164,7 @@ describe('collectAdminMetrics', () => {
     })
 
     const metrics = await collectAdminMetrics(db, Date.parse('2026-11-24T03:00:00.000Z'))
-    expect(metrics.lastD1BackupAt).toBeNull()
-    expect(metrics.lastD1BackupOk).toBeNull()
+    expect(metrics.lastDbBackupAt).toBeNull()
+    expect(metrics.lastDbBackupOk).toBeNull()
   })
 })

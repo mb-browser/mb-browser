@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import type { OAuthProvider, OAuthProvidersResponse } from '@mb-browser/shared'
-import type { IpcErrorInfo } from '../../../preload/index'
+import type { DesktopServerInfo, IpcErrorInfo, ServerProbeResult } from '../../../preload/index'
 import { getDesktopI18n } from '../plugins/i18n'
 import { useBrowserStore } from './browser'
 
@@ -105,6 +105,8 @@ export const useAuthStore = defineStore('auth', () => {
   const oauthProviders = ref<OAuthProvidersResponse['providers']>([])
   /** 正在等待系统浏览器里的第三方授权。 */
   const oauthPending = ref(false)
+  /** ADR-025 §7：当前连接的服务器。 */
+  const server = ref<DesktopServerInfo | null>(null)
 
   const displayName = computed(() => username.value ?? translate('auth.signedIn'))
 
@@ -287,6 +289,48 @@ export const useAuthStore = defineStore('auth', () => {
     return true
   }
 
+  async function loadServerInfo(): Promise<DesktopServerInfo | null> {
+    if (!window.mbBrowser)
+      return null
+    server.value = await window.mbBrowser.getServerInfo()
+    return server.value
+  }
+
+  /** 校验地址；失败抛 AuthIpcError（code: server_*）。 */
+  async function probeServer(url: string): Promise<ServerProbeResult> {
+    const result = await window.mbBrowser.probeServer(url)
+    if (!result.ok)
+      throw new AuthIpcError(result.error)
+    return result.data
+  }
+
+  /**
+   * 切换服务器（null = 恢复默认）。主进程清空会话后这里同步回到未登录状态；
+   * 调用方负责跳转登录页。失败抛 AuthIpcError（instances_running / server_*）。
+   */
+  async function switchServer(url: string | null): Promise<DesktopServerInfo> {
+    const browserStore = useBrowserStore()
+    browserStore.beginLogout()
+    let completed = false
+    try {
+      const result = await window.mbBrowser.switchServer(url)
+      if (!result.ok)
+        throw new AuthIpcError(result.error)
+      applySession(result.data.session)
+      browserStore.resetOnLogout()
+      server.value = result.data.server
+      oauthProviders.value = []
+      error.value = null
+      notice.value = null
+      completed = true
+      return result.data.server
+    }
+    finally {
+      if (!completed)
+        browserStore.cancelLogout()
+    }
+  }
+
   return {
     hydrated,
     loggedIn,
@@ -298,6 +342,10 @@ export const useAuthStore = defineStore('auth', () => {
     error,
     notice,
     oauthProviders,
+    server,
+    loadServerInfo,
+    probeServer,
+    switchServer,
     oauthPending,
     displayName,
     hydrate,

@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import type { BrowserSyncVersion } from '@mb-browser/shared'
-import { createMockR2Bucket } from '../test/mock-r2-bucket.js'
+import { createMockObjectStore } from '../test/mock-object-store.js'
 import { materializeBundleFromVersion } from './sync-materialize.js'
 import { bundleKey, manifestKey, syncObjectKey, writeSyncHead } from './sync-keys.js'
 import { buildBrowserSyncStatus } from './sync-status.js'
@@ -61,7 +61,7 @@ function version(files: Record<string, string>): BrowserSyncVersion {
 
 /** 物化只在 head 仍是该版本时写 bundle，用例先把 head 指过去。 */
 async function bucketWithHead(versionId = VID) {
-  const bucket = createMockR2Bucket()
+  const bucket = createMockObjectStore()
   await writeSyncHead(bucket, {
     browserId: B,
     version: versionId,
@@ -116,7 +116,7 @@ describe('materializeBundleFromVersion', () => {
   })
 
   it('reports too_large separately', async () => {
-    const bucket = createMockR2Bucket()
+    const bucket = createMockObjectStore()
     const v = version({ A: 'a' })
     v.files.A!.size = 500 * 1024 * 1024
     expect(await materializeBundleFromVersion(bucket, B, v)).toMatchObject({ ok: false, reason: 'too_large' })
@@ -248,7 +248,7 @@ describe('streaming materialize', () => {
 
 describe('buildBrowserSyncStatus bundle freshness', () => {
   async function withHead(type: 'full' | 'delta') {
-    const bucket = createMockR2Bucket()
+    const bucket = createMockObjectStore()
     await writeSyncHead(bucket, {
       browserId: B,
       version: VID,

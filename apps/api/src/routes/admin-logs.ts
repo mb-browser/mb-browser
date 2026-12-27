@@ -57,7 +57,7 @@ adminLogsRouter.get('/', async (c) => {
 })
 
 adminLogsRouter.get('/archives', async (c) => {
-  const items = await listAppLogArchives(c.env.BROWSERS_BUCKET)
+  const items = await listAppLogArchives(c.env.STORAGE)
   return c.json({ items })
 })
 
@@ -68,7 +68,7 @@ adminLogsRouter.get('/archives', async (c) => {
 adminLogsRouter.post('/archives/run', async (c) => {
   const now = new Date()
   const prev = previousUtcMonth(now)
-  const result = await archivePendingAppLogMonths(c.env.DB, c.env.BROWSERS_BUCKET, now)
+  const result = await archivePendingAppLogMonths(c.env.DB, c.env.STORAGE, now)
   const rowCount = result.archived.reduce((sum, item) => sum + item.rowCount, 0)
   if (!result.ok && result.failed) {
     await notifyAlert(alertEnv(c.env), {
@@ -105,7 +105,7 @@ adminLogsRouter.get('/archives/:yyyyMm', async (c) => {
     return c.json({ error: 'Invalid yyyyMm' }, 400)
 
   const key = archiveObjectKey(yyyyMm)
-  const obj = await c.env.BROWSERS_BUCKET.get(key)
+  const obj = await c.env.STORAGE.get(key)
   if (!obj)
     return c.json({ error: 'Archive not found' }, 404)
 

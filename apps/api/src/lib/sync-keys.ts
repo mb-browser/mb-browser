@@ -1,4 +1,5 @@
 import type { BrowserSyncHead, BrowserSyncVersion } from '@mb-browser/shared'
+import type { ObjectStore, PutCondition } from '../ports/object-store.js'
 
 export function syncHeadKey(browserId: string): string {
   return `browsers/${browserId}/sync/head.json`
@@ -64,7 +65,7 @@ export function syncVersionsPrefix(browserId: string): string {
 }
 
 export async function readSyncHead(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   browserId: string,
 ): Promise<BrowserSyncHead | null> {
   const obj = await bucket.get(syncHeadKey(browserId))
@@ -75,7 +76,7 @@ export async function readSyncHead(
 
 /** 同时返回 etag，供 head 条件写（CAS）使用。 */
 export async function readSyncHeadWithEtag(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   browserId: string,
 ): Promise<{ head: BrowserSyncHead, etag: string } | null> {
   const obj = await bucket.get(syncHeadKey(browserId))
@@ -84,21 +85,17 @@ export async function readSyncHeadWithEtag(
   return { head: await obj.json() as BrowserSyncHead, etag: obj.etag }
 }
 
-/**
- * 「对象必须还不存在」的条件写。
- * R2 文档里 `R2Conditional.etagDoesNotMatch` 是字面字符串比较，没有说明 `*` 是通配；
- * 文档明确支持的是以 Headers 形式传 `If-None-Match: *`（除 If-Range 外的条件头都支持）。
- */
-export function onlyIfAbsent(): Headers {
-  return new Headers({ 'If-None-Match': '*' })
+/** 「对象必须还不存在」的条件写（各适配器负责映射到自己存储的原语，见 ports/object-store.ts）。 */
+export function onlyIfAbsent(): PutCondition {
+  return { absent: true }
 }
 
 /**
  * head 推进的 CAS。expectedEtag 为 null 表示「head 必须还不存在」。
- * 条件不满足返回 false（R2 put 在 onlyIf 失败时返回 null）。
+ * 条件不满足返回 false（端口约定：onlyIf 不满足时 put 返回 null）。
  */
 export async function writeSyncHeadCas(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   head: BrowserSyncHead,
   expectedEtag: string | null,
 ): Promise<boolean> {
@@ -110,7 +107,7 @@ export async function writeSyncHeadCas(
 }
 
 /** 服务端内部（Admin 恢复 / 克隆）无条件写 head：不经过客户端并发路径。 */
-export async function writeSyncHead(bucket: R2Bucket, head: BrowserSyncHead): Promise<void> {
+export async function writeSyncHead(bucket: ObjectStore, head: BrowserSyncHead): Promise<void> {
   await bucket.put(syncHeadKey(head.browserId), JSON.stringify(head), {
     httpMetadata: { contentType: 'application/json' },
   })
@@ -123,7 +120,7 @@ export async function writeSyncHead(bucket: R2Bucket, head: BrowserSyncHead): Pr
  *   版本保留排序不能依赖它。
  */
 export async function writeSyncVersion(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   browserId: string,
   version: BrowserSyncVersion,
   options: { onlyIfAbsent?: boolean } = {},
@@ -137,7 +134,7 @@ export async function writeSyncVersion(
 }
 
 export async function resolveBundleKey(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   browserId: string,
 ): Promise<string | null> {
   const key = bundleKey(browserId)

@@ -1,0 +1,25 @@
+# 构建上下文只需源码与 lockfile；依赖在镜像内重新安装
+**/node_modules
+**/dist
+**/dist-mounted
+**/out
+**/release
+**/.wrangler
+**/coverage
+**/test-results
+**/playwright-report
+**/*.tsbuildinfo
+.git
+.pnpm-store
+.playwright-mcp
+.codegraph
+data
+# 密钥与含账户标识的部署配置
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.production.example
+**/.dev.vars
+apps/api/wrangler.jsonc
+apps/api/wrangler.staging.jsonc
+apps/admin/wrangler.toml

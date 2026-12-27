@@ -17,7 +17,7 @@
 
 | D1 字段 | 表 | 泄露后可做什么 |
 |---------|-----|----------------|
-| R2 Access Key / Secret | `cloudflare_accounts` | 直接读写 R2 bucket（浏览器 profile、同步包、metadata 等） |
+| R2 Access Key / Secret | `storage_targets` | 直接读写 R2 bucket（浏览器 profile、同步包、metadata 等） |
 | 代理密码 | `browser_config.proxy_password_enc` | 使用对应 browser 的代理认证（Per ADR-007） |
 
 加密实现：`apps/api/src/lib/secret-crypto.ts`（AES-GCM，`enc:v1:` 前缀）。
@@ -52,8 +52,8 @@
 ### 2.1 症状
 
 - Desktop / CLI **同步失败**，presign 接口 5xx 或解密错误
-- Admin → Setup：`Direct R2 upload ready` **FAIL**
-- Admin → Setup（`/api/setup/status`）中 `encryption_key` 可能仍为通过（新密钥非占位符），但 `r2_direct` **FAIL**；公开 `/health` 只显示 `degraded`，不给明细
+- Admin → Setup：「客户端上传通道」（`storage_upload`）**FAIL**
+- Admin → Setup（`/api/setup/status`）中 `encryption_key` 可能仍为通过（新密钥非占位符），但 `storage_upload` **FAIL**；公开 `/health` 只显示 `degraded`，不给明细
 - Cloudflare 控制台 → Worker → Settings → Variables and Secrets 中 **`CONFIG_ENCRYPTION_KEY` 更新时间异常**
 - 团队无人执行的 `wrangler secret put CONFIG_ENCRYPTION_KEY`
 
@@ -65,7 +65,7 @@ curl -s "https://<your-worker>.workers.dev/health" | jq '.status'
 
 # 2. 用 Admin JWT 查看 Setup 明细
 curl -s "https://<your-worker>.workers.dev/api/setup/status" \
-  -H "Authorization: Bearer <admin-jwt>" | jq '.checks[] | select(.id | test("encryption_key|r2_direct"))'
+  -H "Authorization: Bearer <admin-jwt>" | jq '.checks[] | select(.id | test("encryption_key|storage_upload"))'
 
 # 3. 本地对比：当前 Wrangler secret 是否与密码管理器记录一致
 cd apps/api
@@ -137,9 +137,9 @@ D1 内 **`enc:v1:` 密文无法用新密钥解密**，且无自动重加密工�
 
 | 项目 | 操作位置 | 说明 |
 |------|----------|------|
-| R2 凭证 | Admin → **Cloudflare** | 对每个 `cloudflare_accounts` 记录重新保存 Access Key ID 与 Secret（使用 Phase 2 新建的 Token） |
+| R2 凭证 | Admin → **对象存储** | 对每个 `storage_targets` 记录重新保存 Access Key ID 与 Secret（使用 Phase 2 新建的 Token） |
 | 代理密码 | Admin / Desktop → Browser 配置 | 逐个重新填写 `proxy password` 并保存 |
-| 默认 CF 账号 | 确认 `is_default = 1` 且 `status = active` | 与 [deployment.md](../deployment.md) 一致 |
+| 默认存储目标 | 确认 `is_default = 1` 且 `status = active` | 与 [deployment.md](../deployment.md) 一致 |
 
 **R2 上的浏览器对象无需重新上传**；凭证正确后 sync / presign 应能访问 **原有对象**（bucket 未删的前提下）。
 
@@ -155,7 +155,7 @@ curl -s "https://<your-worker>.workers.dev/api/setup/status" \
 | 检查项 | 期望 |
 |--------|------|
 | `encryption_key` | `ok: true`，且非 `change-me` 占位符 |
-| `r2_direct` | `ok: true` |
+| `storage_upload` | `ok: true` |
 | `ready` | `true` |
 | Desktop / CLI sync | 上传 + 下载 smoke test 通过 |
 | 含代理密码的 browser | 启动与 geo 解析正常 |
@@ -165,7 +165,7 @@ curl -s "https://<your-worker>.workers.dev/api/setup/status" \
 | 项目 | 建议 |
 |------|------|
 | Cloudflare Audit Log | 查 `secret` 变更、Worker 部署、R2 Token 创建/删除 |
-| D1 导出对比 | `cloudflare_accounts.updated_at`、browser 配置审计表 |
+| D1 导出对比 | `storage_targets.updated_at`、browser 配置审计表 |
 | Browser 配置审计 | Admin：`GET /api/browsers/:id/config-audit`（`browser_config_audit` 表，见 ADR-007） |
 | 密码管理器 | 记录新 `JWT_SECRET`、`CONFIG_ENCRYPTION_KEY` 及轮换时间 |
 | 根因 | Wrangler Token 泄露、共享 Admin 账户、CI secret 暴露等 |
@@ -195,15 +195,15 @@ curl -s "https://<your-worker>.workers.dev/api/setup/status" \
 
 ### 4.4 攻击者同时篡改 D1 中的 R2 配置（非仅 secret）
 
-检查 `cloudflare_accounts` 是否被改为 **攻击者控制的 bucket / 凭证**：
+检查 `storage_targets` 是否被改为 **攻击者控制的 bucket / 凭证**：
 
 ```sql
 -- 在 D1 控制台或 wrangler d1 execute 中审查
-SELECT id, name, account_id, r2_bucket, r2_endpoint, is_default, status, updated_at
-FROM cloudflare_accounts;
+SELECT id, name, endpoint, bucket, prefix, upload_mode, is_default, status, updated_at
+FROM storage_targets;
 ```
 
-若 `r2_bucket` 或 `account_id` 异常：在 Admin 修正为 **正确平台 bucket**，并使用 **新签发的 R2 Token** 保存。
+若 `bucket`、`endpoint` 或 `upload_mode` 异常：在 Admin 修正为 **正确平台 bucket**，并使用 **新签发的 R2 Token** 保存。
 
 ---
 
@@ -213,7 +213,7 @@ FROM cloudflare_accounts;
 |------|------|
 | 双密钥解密（旧 + 新） | ❌ 未实现 |
 | 批量 re-encrypt CLI | ❌ 未实现 |
-| `cloudflare_accounts` 变更审计 | ❌ 未实现（仅 browser config 有 `browser_config_audit`） |
+| `storage_targets` 变更审计 | ❌ 未实现（仅 browser config 有 `browser_config_audit`） |
 | Wrangler secret 版本历史 | ⚠️ 依赖 Cloudflare 控制台 / 外部密码管理器 |
 
 因此 **恶意篡改后的恢复 = 人工轮换 + 重新录入明文**，无法从 D1 密文 alone 还原。
@@ -232,7 +232,7 @@ FROM cloudflare_accounts;
 **恢复**
 
 - [ ] 新 `CONFIG_ENCRYPTION_KEY` 已写入 Wrangler 与密码管理器
-- [ ] Admin → Cloudflare 已重新保存 **全部** R2 凭证
+- [ ] Admin → 对象存储 已重新保存 **全部** R2 凭证
 - [ ] 含代理密码的 browser 已重新保存密码
 - [ ] `/health` 与 `/api/setup/status` 通过
 - [ ] Desktop / CLI sync smoke test 通过

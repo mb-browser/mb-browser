@@ -912,7 +912,7 @@ async function refundLaunch(input: {
     await input.db.batch([
       input.db.prepare(
         `UPDATE package_licenses
-         SET launch_count = MAX(0, launch_count - ?),
+         SET launch_count = CASE WHEN launch_count - ?1 < 0 THEN 0 ELSE launch_count - ?1 END,
              status = CASE WHEN status = 'exhausted' THEN 'active' ELSE status END,
              updated_at = ?
          WHERE id = ?

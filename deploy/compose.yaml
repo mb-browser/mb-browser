@@ -1,0 +1,48 @@
+# MB Browser 自建部署（ADR-025）。
+#
+#   cp deploy/.env.example deploy/.env   # 填写密钥
+#   docker compose -f deploy/compose.yaml up -d                      # SQLite（默认）
+#   docker compose -f deploy/compose.yaml --profile postgres up -d   # PostgreSQL（另需在 .env 设置 MB_DATABASE_URL）
+#
+# Admin：http://<host>:8787/admin/   Desktop 服务器地址：http://<host>:8787
+# 对外提供服务时请在前面放 HTTPS 反向代理，并设置 MB_TRUST_PROXY。
+
+services:
+  server:
+    build:
+      context: ..
+    image: mb-browser-server:local
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "${MB_PUBLISH_PORT:-8787}:8787"
+    volumes:
+      # SQLite 数据库、对象存储（storage/）与备份都在这里
+      - mb-data:/data
+    stop_grace_period: 30s
+    depends_on:
+      # 只在启用 postgres profile 时生效；SQLite 部署忽略
+      postgres:
+        condition: service_healthy
+        required: false
+
+  postgres:
+    profiles: [postgres]
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: mbbrowser
+      POSTGRES_USER: mbbrowser
+      # 插值读取 deploy/.env；未启用 postgres profile 时可以留空
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes:
+      - mb-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mbbrowser -d mbbrowser"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  mb-data:
+  mb-pg:

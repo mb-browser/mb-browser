@@ -4,6 +4,7 @@
 > **列删除：** [ADR-012](./012-d1-schema-squash.md) 移除 `browsers.cloudflare_account_id`。
 
 - **状态**：已接受
+- **被修订**：[ADR-025](./025-self-host-first-deployment.md) §4–§5（存储不再限定 R2：增加 `local` / `s3` 驱动，`cloudflare_accounts` 改名为 `storage_targets`）
 
 ## 背景
 

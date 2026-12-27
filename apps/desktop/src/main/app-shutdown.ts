@@ -1,3 +1,4 @@
+import { stopActiveProxyTests } from '@mb-browser/core'
 import { app, BrowserWindow, type BrowserWindow as BrowserWindowType } from 'electron'
 import { flushAppLogs } from './app-log.js'
 import { browserManager } from './browser-manager.js'
@@ -114,6 +115,8 @@ async function stopAllBrowserInstancesSequentially(): Promise<void> {
 }
 
 async function runShutdownWork(options: GracefulAppShutdownOptions): Promise<void> {
+  // 代理测试的临时内核不归 BrowserManager 管，单独停
+  await stopActiveProxyTests()
   await stopAllBrowserInstancesSequentially()
 
   // 仍有实例没停下来时这次退出会被拒绝，窗口必须留着——否则用户面对的是没有界面却仍在运行的 Browser

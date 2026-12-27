@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createSqliteD1 } from '../test/sqlite-d1.js'
+import { createTestD1 } from '../test/sqlite-d1.js'
 import { activatePackageLicense, createPackageLicense } from './package-license.js'
 import { toBase64, type LicenseEnv } from './package-license-crypto.js'
 
@@ -14,9 +14,9 @@ async function createEnv(): Promise<LicenseEnv> {
 }
 
 async function setup() {
-  const db = createSqliteD1()
+  const db = createTestD1()
   db.raw.prepare(`INSERT INTO users (id, username, password_hash, role, created_at, updated_at) VALUES ('u1', 'admin', 'x', 'admin', '', '')`).run()
-  db.raw.prepare(`INSERT INTO browsers (id, name, r2_prefix, created_at, updated_at) VALUES ('b1','b1','browsers/b1','','')`).run()
+  db.raw.prepare(`INSERT INTO browsers (id, name, storage_prefix, created_at, updated_at) VALUES ('b1','b1','browsers/b1','','')`).run()
   const env = await createEnv()
   const created = await createPackageLicense({
     db,

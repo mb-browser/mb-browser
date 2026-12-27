@@ -2,11 +2,12 @@ import { chunkedIn } from './d1-chunk.js'
 import { LOG_EVENTS } from '@mb-browser/shared'
 import type { AlertPayload } from './alerts.js'
 import { getAppSetting } from './app-settings.js'
+import type { ObjectStore } from '../ports/object-store.js'
 
 /**
  * 删除 Browser 时清理 R2。
- * 只处理 Worker 绑定的 BROWSERS_BUCKET（同步、bundle、快照、storage-state 都经由它，key 固定 `browsers/<id>/`）；
- * 若某 Cloudflare 账号配置了独立桶 / 非默认 r2_prefix，直连上传到那里的对象不在此清理范围内。
+ * 只处理 Worker 绑定的 STORAGE（同步、bundle、快照、storage-state 都经由它，key 固定 `browsers/<id>/`）；
+ * 若某存储目标配置了独立桶 / 非默认前缀，直连上传到那里的对象不在此清理范围内。
  */
 
 /**
@@ -31,7 +32,7 @@ function browserPrefixes(browserId: string): string[] {
 }
 
 /** 分页列出并按 ≤1000 个一批删除；返回删除数量。 */
-export async function purgeBrowserObjects(bucket: R2Bucket, browserId: string): Promise<number> {
+export async function purgeBrowserObjects(bucket: ObjectStore, browserId: string): Promise<number> {
   assertSafeBrowserId(browserId)
   let deleted = 0
   for (const prefix of browserPrefixes(browserId)) {
@@ -50,7 +51,7 @@ export async function purgeBrowserObjects(bucket: R2Bucket, browserId: string): 
   return deleted
 }
 
-async function latestUploadedMs(bucket: R2Bucket, prefix: string): Promise<number> {
+async function latestUploadedMs(bucket: ObjectStore, prefix: string): Promise<number> {
   let latest = 0
   let cursor: string | undefined
   do {
@@ -101,7 +102,7 @@ function isSweepDisabled(value: string | null): boolean {
  * 开关关闭 → 跳过；browsers 表为空 → 跳过并告警；先扫完全部前缀，孤儿占比异常 → 不删只告警。
  */
 export async function sweepOrphanBrowserPrefixes(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   db: D1Database,
   nowMs: number,
   options: OrphanSweepOptions = {},
@@ -187,7 +188,7 @@ export async function sweepOrphanBrowserPrefixes(
 }
 
 /** 供 waitUntil 使用：永不 reject，失败记 error 日志（由每日兜底清扫收敛）。 */
-export async function purgeBrowserObjectsLogged(bucket: R2Bucket, browserId: string, log: PurgeLogger): Promise<void> {
+export async function purgeBrowserObjectsLogged(bucket: ObjectStore, browserId: string, log: PurgeLogger): Promise<void> {
   try {
     const deleted = await purgeBrowserObjects(bucket, browserId)
     log.info(LOG_EVENTS.browserPurge, 'browser objects purged', { browserId, deleted })

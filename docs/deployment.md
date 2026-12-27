@@ -2,7 +2,100 @@
 
 mb-browser API 部署与客户端配置清单。
 
-## 前置条件
+部署形态（[ADR-025](./adr/025-self-host-first-deployment.md)）：**自建 Node 服务端为首选**，Cloudflare Workers 为次选（官方试用环境使用）。下面先说明自建，之后的编号章节都属于 Cloudflare 部署。
+
+## 自建（Node 服务端）
+
+当前能力：SQLite（默认）或 PostgreSQL 数据库，存储用本地目录，单实例运行。服务端同源托管 Admin（`/admin/`），不需要另外部署。对象存储是可替换的端口：需要 S3 等存储时，按 `ObjectStore` 接口实现适配器并通过契约测试（见 ADR-025「修订：对象存储端口」）。
+
+### 自建：Docker（推荐）
+
+```bash
+cp deploy/.env.example deploy/.env      # 填 JWT_SECRET、CONFIG_ENCRYPTION_KEY、INITIAL_ADMIN_PASSWORD
+docker compose -f deploy/compose.yaml up -d --build
+```
+
+- Admin：`http://<主机>:8787/admin/`；Desktop / CLI 的服务器地址填 `http://<主机>:8787`。
+- 数据（SQLite 数据库、`storage/`、备份）都在卷 `mb-data`（容器内 `/data`）里，备份时整卷一起备份。
+- 改用 PostgreSQL：在 `deploy/.env` 里填 `POSTGRES_PASSWORD` 和 `MB_DATABASE_URL`（示例在 `.env.example`），再加 `--profile postgres` 启动。
+- 对外服务请在前面放 HTTPS 反向代理，并设 `MB_TRUST_PROXY=1`。
+- 容器内运行恢复命令：先 `docker compose -f deploy/compose.yaml stop server`，再 `docker compose -f deploy/compose.yaml run --rm server node main.js restore latest`。
+- 镜像只构建、不发布；多架构用 `docker buildx build --platform linux/amd64,linux/arm64 .`。
+
+### 自建：直接运行 Node
+
+```bash
+pnpm install
+pnpm build:selfhost                # 产物：apps/server/dist/{main.js, migrations/, migrations-pg/, admin/}
+JWT_SECRET=… CONFIG_ENCRYPTION_KEY=… INITIAL_ADMIN_PASSWORD=… \
+MB_DATA_DIR=/srv/mb-browser node apps/server/dist/main.js
+```
+
+`dist/` 可以整个拷到目标机器运行，不需要 `node_modules`（Node ≥ 22.23）。只要 API、不要 Admin 时用 `pnpm build:server`。
+
+| 变量 | 默认 | 说明 |
+|------|------|------|
+| `JWT_SECRET`、`CONFIG_ENCRYPTION_KEY` | — | 生产必填；缺失时拒绝启动（`ENVIRONMENT=local` 时使用开发默认值） |
+| `INITIAL_ADMIN_PASSWORD` | — | 首次启动、用户表为空时创建 `admin` |
+| `MB_DATA_DIR` | `./data` | 数据根目录：数据库 `mb-browser.sqlite` 和存储目录 `storage/` 都放在这里 |
+| `MB_DATABASE_PATH`、`MB_STORAGE_DIR` | 见上 | 相对 `MB_DATA_DIR` 解析，也可写绝对路径 |
+| `MB_DATABASE_URL` | — | 设了即改用 PostgreSQL（`postgres://user:pass@host:5432/db`），与 `MB_DATABASE_PATH` 互斥；见下文「自建：PostgreSQL」 |
+| `MB_DATABASE_POOL_MAX` | `10` | PostgreSQL 连接池上限 |
+| `MB_HOST`、`MB_PORT`（或 `PORT`） | `0.0.0.0`、`8787` | 监听地址 |
+| `MB_TRUST_PROXY` | 关 | 部署在反向代理后面时设为代理层数（`true` 等于 1），限流按 `X-Forwarded-For` 倒数第 n 项取客户端 IP；不经代理时不要打开 |
+| `MB_SCHEDULER` | 开 | 进程内计划任务：每 15 分钟检查错误率，每天 03:00 UTC 维护和备份 |
+| `MB_SHUTDOWN_TIMEOUT_MS` | `25000` | 收到 SIGTERM 后，等待后台任务完成的上限 |
+| `MB_ADMIN_DIR` | `dist/admin` | 托管的 Admin 目录；默认用打包产物旁的 `admin/`，没有则不托管（日志里 `admin: null`） |
+
+其余业务变量（`ALERT_WEBHOOK_URL`、`GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`、`ADMIN_ORIGIN`、许可相关密钥等）与 Worker 同名同义，原样透传。
+
+- 每次启动都会自动应用未执行的迁移。
+- 日志以 JSON 行输出到 stdout。
+- 本地开发用 `pnpm dev:server`，数据放在 `apps/server/.data`；`pnpm dev:desktop` 默认也连它。
+- 同一数据目录只能跑一个服务端进程（操作系统文件锁 `MB_DATA_DIR/server.lock`，进程崩溃时自动释放；共享同一卷的多个容器同样互斥），第二个进程会拒绝启动。数据目录不要放在 NFS 等网络文件系统上，那里的文件锁不可靠。
+- 收到 SIGTERM 后先等进行中的请求与计划任务（含正在上传的备份）结束，再等后台任务，最后关闭数据库；总时长受 `MB_SHUTDOWN_TIMEOUT_MS` 限制。
+- 默认存储目标 `local-default` 经服务端中转上传，这是自建的正常形态，不影响 `/health`。
+
+### 自建：PostgreSQL
+
+适合已有 PostgreSQL 运维与备份体系的场合；仍是单实例，选它不是为了横向扩展。
+
+```bash
+createdb --locale=C.UTF-8 --template=template0 mb_browser   # 排序规则见下
+MB_DATABASE_URL=postgres://mb:…@db.internal:5432/mb_browser \
+JWT_SECRET=… CONFIG_ENCRYPTION_KEY=… INITIAL_ADMIN_PASSWORD=… \
+MB_DATA_DIR=/srv/mb-browser node apps/server/dist/main.js
+```
+
+- 需要 PostgreSQL 13+；账号要能在目标库里建表。启动时自动应用 `migrations-pg/`，记录表同为 `d1_migrations`。
+- `MB_DATA_DIR` 仍然需要：存放本地存储目录和数据目录锁。
+- 排序规则：建议用 `C` / `C.UTF-8` 建库，列表排序与 SQLite 一致；其它 locale 功能不受影响，只是带中文或大小写混排的排序可能不同。
+- **备份不由服务端负责**：用 `pg_dump`、托管服务的快照或 PITR。服务端的日备任务会记录「外部管理」并跳过，Setup 的 `db_backup` 检查显示「外部管理」，`restore` 子命令只处理 SQLite。
+- 日志里只记录库的主机与库名，不输出连接串里的口令。
+
+### 自建：备份与恢复（SQLite）
+
+每天 03:00 UTC（或 Admin → 设置 → 立即备份）对 SQLite 做 `VACUUM INTO` 整库快照，写入对象存储 `backups/sqlite/<时间戳>/`，保留 30 天：
+
+- `mb-browser.sqlite.gz`：gzip 压缩的数据库文件。快照里会话、令牌、限流计数、实例心跳、热日志等表只保留结构、不留数据（清单同 D1 备份的排除表）。
+- `manifest.json`：sha256、大小、各表行数、最后一条迁移；最后写入，`ok: true` 才可恢复。
+- 快照在独立线程里做，不影响在线请求；需要临时目录（`MB_DATA_DIR/tmp`）所在盘有约「数据库大小 × 1.5 + 64 MiB」的剩余空间，不够时本次备份失败并告警。
+
+恢复（服务端必须先停止，运行中会拒绝）：
+
+```bash
+node apps/server/dist/main.js restore --list            # 列出备份：前缀、状态、大小、迁移版本
+node apps/server/dist/main.js restore latest            # 恢复最新的成功备份
+node apps/server/dist/main.js restore backups/sqlite/<时间戳>/
+```
+
+- 恢复命令读取与服务端相同的环境变量（`MB_DATA_DIR` 等）。
+- 先在数据库旁解压并校验 sha256 和 `integrity_check`，任何一步失败都不动原库。
+- 原库（连同 `-wal` / `-shm`）改名为 `mb-browser.sqlite.pre-restore-<时间戳>` 保留，确认无误后再手动删除。
+- 恢复后照常启动；快照之后新增的迁移会在启动时补上。所有用户需要重新登录。
+- 备份和数据放在同一块盘上并不安全：应把 `MB_STORAGE_DIR`（至少 `backups/`）同步到另一台机器或离线介质。
+
+## 前置条件（Cloudflare）
 
 - 已启用 Workers、D1、R2 的 Cloudflare 账号
 - 运维机器上执行 `wrangler login`
@@ -23,16 +116,13 @@ pnpm deploy:check
 # 3. 应用远程 D1 迁移
 pnpm migrate:remote
 
-# 4. 部署 Worker（wrangler.jsonc 不含 JWT/CONFIG vars）
+# 4. 构建 Admin 并部署 Worker（Admin 作为 Worker 静态资源一起发布；wrangler.jsonc 不含 JWT/CONFIG vars）
 pnpm deploy:api
 
 # 5. 上传生产密钥（CONFIG_ENCRYPTION_KEY 交互输入或从 stdin / 环境变量读；已存在的 secret 自动跳过）
 pnpm cf:put-secrets
 
-# 6. 部署 Admin（API 地址用占位符，替换为你的 Worker URL）
-pnpm deploy:admin "https://<your-worker>.workers.dev" "<your-pages-project>"
-
-# 7. Admin 控制台：Setup + Cloudflare（平台 R2 凭证）
+# 6. 打开 https://<your-worker>.workers.dev/admin/：Setup + 对象存储（平台 R2 凭证）
 ```
 
 各步细节见下文 §1–§9。
@@ -88,7 +178,9 @@ pnpm migrate:remote
 pnpm deploy:api
 ```
 
-会先构建 `@mb-browser/shared`，再由 Wrangler bundle 并部署 Worker（`apps/api/src/index.ts`）。
+会先构建 Admin（`scripts/build-admin.mjs` → `apps/admin/dist-mounted`），再由 Wrangler bundle 并部署 Worker（入口 `apps/api/src/worker.ts`，应用本体 `app.ts`）；`wrangler.jsonc` 的 `assets.directory` 指向该目录，Admin 随 Worker 一起发布在 `/admin/`。
+
+旧部署本地 `wrangler.jsonc` 里的 `"main": "src/index.ts"` 会在 `pnpm install` / `pnpm deploy:api` 时自动改成 `src/worker.ts`。
 
 Worker 必须先存在；`wrangler secret put` 才能绑定到该脚本。
 
@@ -113,7 +205,6 @@ INITIAL_ADMIN_PASSWORD='<strong-password>' pnpm cf:put-secrets
 | `JWT_SECRET` | 签发与校验用户 JWT（Admin + CLI + Desktop 登录后） | `pnpm cf:put-secrets` 自动生成 |
 | `CONFIG_ENCRYPTION_KEY` | AES-GCM 加密 D1 中存储的 R2 凭证 | 运维手动生成；`pnpm cf:put-secrets` 交互输入（不回显）或从 stdin / 同名环境变量读，**不接受 argv** |
 | `INITIAL_ADMIN_PASSWORD` | 空库时首个 `admin` 的口令；未设置则生产不创建管理员；至少 12 位，过短时脚本拒绝上传 | `pnpm cf:put-secrets` 从同名环境变量读取 |
-| `PROXY_SHARED_SECRET`（可选） | Admin 同源代理向 Worker 透传真实客户端 IP；Worker 与 Pages 两端同值 | `PROXY_SHARED_SECRET=... pnpm cf:put-secrets` 写 Worker，`PROXY_SHARED_SECRET=... pnpm deploy:admin ...` 写 Pages，见 [secrets.md](./secrets.md#proxy_shared_secret) |
 | `LICENSE_KEK` / `LICENSE_KEY_PEPPER` / `LICENSE_SIGNING_PRIVATE_KEY` | ADR-022 导出包许可 | `pnpm cf:put-license-secrets`，见 [standalone-package runbook](./runbooks/standalone-package.md) |
 | `ALERT_WEBHOOK_URL`（可选） | 备份失败 / stale 心跳等 webhook 告警 | `wrangler secret put ALERT_WEBHOOK_URL`（未设置则跳过告警） |
 
@@ -125,7 +216,7 @@ INITIAL_ADMIN_PASSWORD='<strong-password>' pnpm cf:put-secrets
 curl -s https://<your-worker>.workers.dev/health | jq
 ```
 
-期望 `status: "healthy"`（secrets 已设置且 Admin 未配 R2 时可能为 `"degraded"`）。
+期望 `status: "healthy"`（secrets 已设置、但默认存储目标仍为经服务器中转时为 `"degraded"`）。
 
 ### Cron：D1 → R2 日备
 
@@ -168,58 +259,26 @@ curl -s -X POST https://<your-worker>.workers.dev/api/admin/ops/d1-backup \
   -H "Authorization: Bearer <admin-jwt>" | jq
 ```
 
-Admin → Setup 也可点「Run backup now」。新鲜度出现在 Setup 检查项 `d1_backup`（>48h 或失败则 not ok），**不会**单独把公开 `/health` 打成 503。
+Admin → Setup 也可点「Run backup now」。新鲜度出现在 Setup 检查项 `db_backup`（>48h 或失败则 not ok），**不会**单独把公开 `/health` 打成 503。
 
 可选告警：设置 `ALERT_WEBHOOK_URL` 后，Cron/手动备份失败、日志月归档失败（`log_archive_fail`）、每日维护某一步抛错（`cron_step_fail`）、Cron 检测到 stale heartbeat（聚合一条）、以及 15 分钟错误率超阈值会 POST JSON 到该 URL。未设置时仅跳过告警（不影响备份/归档）。
 
-## 6. 部署 Admin
+## 6. Admin
 
-Admin 是 Vite 静态 SPA，生产环境通过 **Cloudflare Pages** 托管。构建时需注入 Worker API 地址（`VITE_API_BASE_URL`），否则登录 `/login` 无法到达 API。
+Admin 不单独部署：`pnpm deploy:api` 先以 base `/admin/`、空 `VITE_API_BASE_URL`（同源）构建 Admin 到 `apps/admin/dist-mounted/admin/`，再作为 Worker 静态资源发布，访问 `https://<your-worker>.workers.dev/admin/`。API 路径不变（`/api/*`、`/login`、`/refresh-token`、`/health`），Admin 用 hash 路由。安全响应头由构建写入 `dist-mounted/_headers`（见 [security.md](./security.md#响应头)）。
 
-```bash
-pnpm deploy:admin "https://<your-worker>.workers.dev" "<your-pages-project>"
-```
-
-Pages 项目名**必填、无默认值**（`*.pages.dev` 子域全局唯一，固定默认名会与他人冲突）。按以下优先级解析，都没有则报错退出并提示设置方法：
-
-1. 命令行第二个参数 `"<your-pages-project>"`
-2. 环境变量 `MB_ADMIN_PAGES_PROJECT`
-3. 本地 `apps/admin/wrangler.toml` 的 `name`（git 忽略；可从 `wrangler.toml.example` 复制，占位符 `<...>` 视为未设置）
-
-首次部署成功后脚本会把项目名写进 `apps/admin/wrangler.toml`，之后可省略该参数。
-
-可选参数（高级）：
-
-```bash
-pnpm deploy:admin "https://<worker>.workers.dev" "<pages-project>" "<branch>"
-
-# 默认同源代理（VITE_API_BASE_URL 为空，Pages Functions 转发到 Worker）；直连 Worker：
-SAME_ORIGIN_PROXY=0 pnpm deploy:admin "https://<worker>.workers.dev"
-```
-
-`SAME_ORIGIN_PROXY` 接受 `0|false|no|off`（直连）与 `1|true|yes|on`（同源，默认），其它值报错退出。
-
-脚本会依次：
-
-1. 构建 `@mb-browser/core`
-2. 以 `VITE_API_BASE_URL` 构建 Admin（`apps/admin/dist`）
-3. `wrangler pages project create`（若项目不存在）+ `wrangler pages deploy dist --project-name <pages-project>`
-4. 环境变量 `PROXY_SHARED_SECRET` 已设置且走同源代理时，在部署前执行 `wrangler pages secret put PROXY_SHARED_SECRET`（值经 stdin，不进 argv）；未设置则跳过并在结尾提示
-
-`apps/admin/wrangler.toml`（含 Worker 地址）由脚本生成，已被 git 忽略；仓库只跟踪 `apps/admin/wrangler.toml.example`。
-
-本地开发仍用 `pnpm dev:admin` + Vite 代理，无需设置 `VITE_API_BASE_URL`。
+只构建不部署用 `pnpm build:admin`。本地开发仍用 `pnpm dev:admin` + Vite 代理，无需设置 `VITE_API_BASE_URL`。
 
 ### 只开放 GitHub 登录的托管环境
 
 公开试用环境可以只保留 GitHub 登录（ADR-023），并在登录页提供客户端下载：
 
 1. 管理员先用口令登录 Admin，在 **登录方式** 里绑定 GitHub。
-2. 部署 Admin 时设置构建变量：
+2. 构建 Admin 时设置构建变量（`build:admin` 透传 shell 环境变量）：
 
    ```bash
    VITE_PASSWORD_LOGIN=false VITE_RELEASES_REPO=<owner>/<repo> \
-     pnpm deploy:admin "https://<worker>.workers.dev" "<pages-project>"
+     pnpm deploy:api    # 自建用 pnpm build:selfhost
    ```
 
 3. Desktop 安装包同样设置 `VITE_PASSWORD_LOGIN=false`（CI 从仓库变量读取，见 §10）。
@@ -235,11 +294,11 @@ SAME_ORIGIN_PROXY=0 pnpm deploy:admin "https://<worker>.workers.dev"
 
 ## 7. 配置 Admin（生产就绪）
 
-1. 打开 Pages 部署 URL，用 `admin` / `INITIAL_ADMIN_PASSWORD` 登录（生产没有默认口令；缺 `JWT_SECRET` 时登录返回 503）
+1. 打开 `https://<your-worker>.workers.dev/admin/`，用 `admin` / `INITIAL_ADMIN_PASSWORD` 登录（生产没有默认口令；缺 `JWT_SECRET` 时登录返回 503）
 2. **MB Browser → Setup** — 关键检查项通过
-3. **MB Browser → Cloudflare** — **平台级** R2 直连凭证（一次性，非 per-Browser）：
-   - Account ID、bucket、R2 API token
-   - **关闭 Worker Proxy**，设为 **Default**
+3. **MB Browser → 对象存储** — **平台级** R2 直连凭证（一次性，非 per-Browser）：
+   - 新增存储目标：上传方式选**预签名直传**，Endpoint 填 `https://<account_id>.r2.cloudflarestorage.com`，填 bucket 与 R2 API token
+   - 设为**默认**
 
    分步说明（Dashboard 创建 R2 Token、Admin 字段、验证与排错）：**[runbooks/production-cloudflare-r2-setup.md](./runbooks/production-cloudflare-r2-setup.md)**。
 
@@ -256,7 +315,7 @@ API_PASSWORD=<password> pnpm cli login <username>
 ```
 
 或在 Desktop **Settings** 填写 Worker URL 并登录（与 CLI 共用 `~/.mb-browser/settings.json`）。  
-**Settings → Cloudflare (from API)** 应显示 Direct R2 模式。
+**Settings → 对象存储（来自服务器）** 上传模式应显示直传对象存储。
 
 ## 9. 验证直连 R2 上传
 
@@ -333,11 +392,10 @@ pnpm --filter @mb-browser/desktop exec playwright test e2e/proxy-profile-real-no
 2. 迁移前触发一次 D1 备份（Admin → Setup → Run backup now，或 `POST /api/admin/ops/d1-backup`），确认 manifest `ok: true`，记录 prefix 与表数。
 3. 只读核对远端迁移状态：`pnpm exec wrangler d1 migrations list <d1-name> --remote --config wrangler.jsonc`（在 `apps/api` 下执行）。
 4. `pnpm migrate:remote`，再用 `SELECT name FROM pragma_table_info('<table>')` 抽查新增列。
-5. `pnpm deploy:api`，**轮询** `/health` 直到 200（不要只看一次）。
-6. `pnpm deploy:admin "https://<worker>" "<pages-project>"`。
-7. 新 Worker 上线后再触发一次备份，确认 manifest 覆盖当前 schema 的全部白名单表。
-8. 记录当前 Worker 版本（`wrangler deployments list`）与 Pages 部署，作为回滚目标。
-9. Desktop 安装包完成签名/公证后再分发。
+5. `pnpm deploy:api`（含 Admin），**轮询** `/health` 直到 200（不要只看一次）。
+6. 新 Worker 上线后再触发一次备份，确认 manifest 覆盖当前 schema 的全部白名单表。
+7. 记录当前 Worker 版本（`wrangler deployments list`），作为回滚目标（Admin 随 Worker 版本一起回滚）。
+8. Desktop 安装包完成签名/公证后再分发。
 
 **部署后冒烟：** 建一个扩展 + core 档案并绑定 → 启动一次 → 确认出口/geo → Stop；确认端口/PID/配置目录/mihomo 均回收，再观察 `/health`、Admin Metrics/Logs 和备份。
 
@@ -357,7 +415,7 @@ pnpm deploy:check
 
 - Worker：`wrangler deployments list` 找到上一稳定版本，`wrangler rollback <version-id> -m "rollback: <reason>" -y`（在 `apps/api` 下带 `--config wrangler.jsonc`）。rollback 报成功不等于立即可用，可能短暂返回 `error code: 1101`；**回滚后必须轮询 `/health` 直到 200 或超时**（例如 12 次 × 5s）。超时不要连续叠加 rollback，改为 fresh deploy 已知良好提交。rollback 不回滚 secrets。
 - D1：迁移仅向前，无 down migration；数据事故按 [data-recovery-drill.md](./runbooks/data-recovery-drill.md) 恢复到新 D1 / 新 bucket，校验后再切换绑定，不要直接 delete/recreate 生产库。
-- Admin：Pages 无 `rollback` 子命令；在 Dashboard 选择上一稳定部署，或重发旧 `dist`。
+- Admin：作为 Worker 静态资源随 Worker 版本一起回滚，无需单独处理。
 - Desktop：重新分发上一稳定安装包；不要删除用户数据目录。
-- 轮换 `CONFIG_ENCRYPTION_KEY`：在 Admin → Cloudflare **重新保存**平台 R2 凭证。见 [secrets.md](./secrets.md)。
+- 轮换 `CONFIG_ENCRYPTION_KEY`：在 Admin → 对象存储 **重新保存**平台 R2 凭证。见 [secrets.md](./secrets.md)。
 - 密钥被恶意篡改 / 泄露：见 [runbooks/config-encryption-key-compromise.md](./runbooks/config-encryption-key-compromise.md)。

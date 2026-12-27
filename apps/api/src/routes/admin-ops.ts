@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import { adminOnlyMiddleware } from '../middleware/admin-only.js'
 import { alertEnv, notifyAlert } from '../lib/alerts.js'
-import { getD1BackupStatus, pruneD1Backups, runD1Backup } from '../lib/d1-backup.js'
+import { getDatabaseBackupStatus, pruneDatabaseBackups, runDatabaseBackup } from '../lib/database-backup.js'
 
 type AppEnv = {
   Bindings: Env
@@ -16,7 +16,7 @@ export const adminOpsRouter = new Hono<AppEnv>()
 adminOpsRouter.use('*', adminOnlyMiddleware)
 
 adminOpsRouter.get('/d1-backup/status', async (c) => {
-  const status = await getD1BackupStatus(c.env.DB)
+  const status = await getDatabaseBackupStatus(c.env.DB)
   return c.json({
     lastAt: status.lastAt,
     lastOk: status.lastOk,
@@ -24,12 +24,12 @@ adminOpsRouter.get('/d1-backup/status', async (c) => {
 })
 
 adminOpsRouter.post('/d1-backup', async (c) => {
-  const result = await runD1Backup(c.env)
+  const result = await runDatabaseBackup(c.env)
   if (!result.ok) {
     const at = new Date().toISOString()
     await notifyAlert(alertEnv(c.env), {
-      kind: 'd1_backup_fail',
-      title: 'D1 backup failed',
+      kind: 'db_backup_fail',
+      title: 'Database backup failed',
       body: result.error ?? 'unknown',
       at,
       ctx: { prefix: result.prefix, error: result.error ?? 'unknown' },
@@ -37,6 +37,6 @@ adminOpsRouter.post('/d1-backup', async (c) => {
     return c.json(result, 500)
   }
 
-  await pruneD1Backups(c.env.BROWSERS_BUCKET, Date.now())
+  await pruneDatabaseBackups(c.env, Date.now())
   return c.json(result)
 })

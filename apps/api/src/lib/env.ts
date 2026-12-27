@@ -19,10 +19,11 @@ interface RuntimeVars {
   ENVIRONMENT?: string
   JWT_SECRET?: string
   CONFIG_ENCRYPTION_KEY?: string
-  PROXY_SHARED_SECRET?: string
   GITHUB_CLIENT_ID?: string
   GITHUB_CLIENT_SECRET?: string
   ADMIN_ORIGIN?: string
+  /** ADR-025：运行入口按请求注入的对端 IP，不来自配置。 */
+  CLIENT_IP?: string
 }
 
 function vars(env: Env): RuntimeVars {
@@ -53,10 +54,9 @@ export function configEncryptionKey(env: Env): string {
   return isLocalDev(env) ? DEV_CONFIG_ENCRYPTION_KEY : ''
 }
 
-/** Admin 同源代理与 Worker 共享的 secret；未配置时不采信代理透传的客户端 IP。 */
-export function proxySharedSecret(env: Env): string | undefined {
-  const secret = vars(env).PROXY_SHARED_SECRET?.trim()
-  return secret || undefined
+/** 运行入口注入的对端 IP（见 resolveClientIp）。 */
+export function peerIp(env: Env): string | undefined {
+  return vars(env).CLIENT_IP?.trim() || undefined
 }
 
 /** ADR-023：GitHub OAuth App 凭据；两项都配置才启用 GitHub 登录。 */

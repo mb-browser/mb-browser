@@ -111,10 +111,9 @@ export async function deployCheck(apiCwd: string): Promise<DeployCheckResult> {
   messages.push('  0. export CLOUDFLARE_ACCOUNT_ID=<account id>')
   messages.push('  1. pnpm cf:bootstrap (first time; writes the D1 database_id into the git-ignored apps/api/wrangler.jsonc)')
   messages.push('  2. pnpm migrate:remote')
-  messages.push('  3. pnpm deploy:api  (wrangler.jsonc must NOT list JWT/CONFIG in vars)')
+  messages.push('  3. pnpm deploy:api  (builds Admin into the Worker assets; wrangler.jsonc must NOT list JWT/CONFIG in vars)')
   messages.push('  4. pnpm cf:put-secrets  (CONFIG_ENCRYPTION_KEY from env or stdin; JWT_SECRET auto-generated)')
-  messages.push('  5. pnpm deploy:admin "https://<your-worker>.workers.dev" "<your-pages-project>"')
-  messages.push('  6. Admin → Setup + Cloudflare configuration')
+  messages.push('  5. Open https://<your-worker>/admin/ → Setup + Object storage')
 
   messages.push('')
   messages.push('See docs/deployment.md for details.')

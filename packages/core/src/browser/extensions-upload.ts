@@ -1,6 +1,6 @@
 import type { BrowserExtensionSummary } from '@mb-browser/shared'
 import type { ApiClient } from '../api/client.js'
-import { uploadToPresignedUrl } from '../sync/r2-uploader.js'
+import { uploadToPresignedUrl } from '../sync/presigned-transfer.js'
 
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', bytes as BufferSource)
@@ -25,7 +25,7 @@ export async function uploadBrowserExtensionPackage(
   const originalSha256 = await sha256Hex(bytes)
   const creds = await api.requestExtensionUploadCredentials(browserId, originalSha256, bytes.byteLength)
 
-  if (creds.mode === 'presigned') {
+  if (creds.mode === 'direct') {
     if (!creds.staging?.url)
       throw new Error('missing presigned staging URL')
     await uploadToPresignedUrl(creds.staging.url, bytes, creds.staging.contentType ?? 'application/zip')

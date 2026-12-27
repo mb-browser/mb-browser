@@ -1,3 +1,4 @@
+import type { ObjectStore } from '../ports/object-store.js'
 /**
  * ADR-020 §3：扩展对象回收。
  * - final：`extensions/<sha256>.zip`，只保留仍被 browser_extensions 引用、或写入未满 1h（防登记窗口竞态）的对象；
@@ -17,7 +18,7 @@ interface ListedObject {
   uploaded: Date
 }
 
-async function listAllObjects(bucket: R2Bucket, prefix: string): Promise<ListedObject[]> {
+async function listAllObjects(bucket: ObjectStore, prefix: string): Promise<ListedObject[]> {
   const objects: ListedObject[] = []
   let cursor: string | undefined
   do {
@@ -44,7 +45,7 @@ export interface ExtensionGcResult {
 }
 
 export async function gcOrphanExtensions(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   db: D1Database,
   nowMs: number = Date.now(),
 ): Promise<ExtensionGcResult> {

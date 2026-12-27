@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { chunkedIn } from './d1-chunk.js'
 import { getTagsForBrowsers, validateActiveTagIds } from './browser-tags.js'
 import { getGroupNamesForBrowsers } from './browser-groups.js'
-import { createSqliteD1, type SqliteD1 } from '../test/sqlite-d1.js'
+import { createTestD1, type TestD1 } from '../test/sqlite-d1.js'
 
 /** D1 单语句绑定参数上限 100：替身在超限时抛错，复现生产行为。 */
-function withBindLimit(d1: SqliteD1, max = 100): D1Database {
+function withBindLimit(d1: TestD1, max = 100): D1Database {
   return {
     ...d1,
     prepare(sql: string) {
@@ -28,11 +28,11 @@ function withBindLimit(d1: SqliteD1, max = 100): D1Database {
 
 const ids = Array.from({ length: 250 }, (_, i) => `b${String(i).padStart(3, '0')}`)
 
-function seed(): SqliteD1 {
-  const d1 = createSqliteD1()
+function seed(): TestD1 {
+  const d1 = createTestD1()
   d1.raw.prepare(`INSERT INTO browser_groups (id, name, created_at, updated_at) VALUES ('g1', 'G1', '', '')`).run()
   d1.raw.prepare(`INSERT INTO browser_tag_definitions (id, slug, label, color, sort_order, is_active, created_at, updated_at) VALUES ('t1', 'vip', 'VIP', '#fff', 0, 1, '', '')`).run()
-  const insert = d1.raw.prepare(`INSERT INTO browsers (id, name, r2_prefix, group_id, created_at, updated_at) VALUES (?, ?, ?, 'g1', '', '')`)
+  const insert = d1.raw.prepare(`INSERT INTO browsers (id, name, storage_prefix, group_id, created_at, updated_at) VALUES (?, ?, ?, 'g1', '', '')`)
   const tag = d1.raw.prepare(`INSERT INTO browser_tag_assignments (browser_id, tag_id) VALUES (?, 't1')`)
   for (const id of ids) {
     insert.run(id, id, `browsers/${id}`)
@@ -55,7 +55,7 @@ describe('chunkedIn', () => {
 
   it('empty input runs no statement', async () => {
     let called = false
-    expect(await chunkedIn(createSqliteD1(), [], () => { called = true; throw new Error('no') })).toEqual([])
+    expect(await chunkedIn(createTestD1(), [], () => { called = true; throw new Error('no') })).toEqual([])
     expect(called).toBe(false)
   })
 })

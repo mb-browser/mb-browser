@@ -9,6 +9,6 @@ export const setupRouter = new Hono<AppEnv>()
 setupRouter.use('*', adminOnlyMiddleware)
 
 setupRouter.get('/status', async (c) => {
-  const status = await buildSetupStatus(c.env, { get: name => c.req.header(name) })
+  const status = await buildSetupStatus(c.env)
   return c.json(status)
 })

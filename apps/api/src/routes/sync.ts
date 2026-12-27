@@ -123,8 +123,8 @@ syncRouter.post('/lock/acquire', async (c) => {
         const del = await c.env.DB.prepare(
           `DELETE FROM sync_locks
            WHERE browser_id = ? AND holder_instance_id = ? AND expires_at = ?
-             AND renewed_at IS ?`,
-        ).bind(body.browserId, held.holderInstanceId, held.expiresAt, renewedAt).run()
+             AND ${renewedAt === null ? 'renewed_at IS NULL' : 'renewed_at = ?'}`,
+        ).bind(body.browserId, held.holderInstanceId, held.expiresAt, ...(renewedAt === null ? [] : [renewedAt])).run()
         if ((del.meta.changes ?? 0) > 0) {
           ctxWaitUntil(c, logSyncAction(c.env.DB, body.browserId, body.instanceId, 'lock_steal', held.holderInstanceId))
           lock = await tryAcquireSyncLock(c.env.DB, { browserId: body.browserId, instanceId: body.instanceId, userId, nowIso, expiresAt })

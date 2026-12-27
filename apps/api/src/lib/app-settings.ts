@@ -8,6 +8,7 @@ import {
   type AuthSettings,
   type AuthSettingsInput,
 } from '@mb-browser/shared'
+import { sqlDateTime } from './sql-time.js'
 
 const TOKEN_TTL_KEY = 'token_ttl_seconds'
 const SESSION_MAX_AGE_KEY = 'session_max_age_seconds'
@@ -77,5 +78,5 @@ export async function updateAuthSettings(db: D1Database, input: AuthSettingsInpu
 }
 
 export function refreshTokenExpiresAt(ttlSeconds: number): string {
-  return new Date(Date.now() + ttlSeconds * 1000).toISOString().replace('T', ' ').slice(0, 19)
+  return sqlDateTime(Date.now() + ttlSeconds * 1000)
 }

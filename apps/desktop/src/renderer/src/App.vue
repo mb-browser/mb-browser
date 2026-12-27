@@ -140,6 +140,12 @@ watch(
     else {
       inbox.setUnreadCount(0)
       inboxOpen.value = false
+      // 抽屉不随登录页卸载；不关掉的话下次登录后它会直接盖在首页上
+      settingsOpen.value = false
+      // 会话被清空（登出、切换服务器、会话过期）时，触发它的组件可能已随 v-if 卸载，
+      // 由这里统一回到登录页。回跳只带路径：查询串里的 settings=1 会在登录后又把抽屉打开
+      if (!route.meta.public)
+        void router.replace({ name: 'login', query: { redirect: route.path } })
     }
   },
 )

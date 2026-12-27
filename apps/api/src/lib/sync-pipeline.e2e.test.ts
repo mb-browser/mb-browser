@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import type { BrowserSyncVersion } from '@mb-browser/shared'
-import { createMockR2Bucket } from '../test/mock-r2-bucket.js'
+import { createMockObjectStore } from '../test/mock-object-store.js'
 import { gcOrphanSyncObjects, pruneOldVersionManifests } from './sync-gc.js'
 import { materializeFromHead } from './sync-materialize.js'
 import { bundleKey, syncObjectKey, writeSyncHead, writeSyncVersion } from './sync-keys.js'
@@ -34,7 +34,7 @@ function buildVersion(browserId: string, overrides?: Partial<BrowserSyncVersion>
 
 describe('sync pipeline e2e', () => {
   it('materializes bundle from delta version and reports sync status', async () => {
-    const bucket = createMockR2Bucket()
+    const bucket = createMockObjectStore()
     const browserId = 'browser-pipeline-1'
     const version = buildVersion(browserId)
     const prefs = new TextEncoder().encode('{"e2e":true}')
@@ -68,7 +68,7 @@ describe('sync pipeline e2e', () => {
   })
 
   it('prunes old versions and gc orphan objects', async () => {
-    const bucket = createMockR2Bucket()
+    const bucket = createMockObjectStore()
     const browserId = 'browser-pipeline-2'
     const retainedVersion = buildVersion(browserId)
     const staleVersion = buildVersion(browserId, {

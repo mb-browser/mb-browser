@@ -6,6 +6,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import { useSettingsStore } from '../stores/settings'
 import { syncPreferencesAfterLogin } from '../composables/useUserPreferences'
+import ServerAddressField from '../components/ServerAddressField.vue'
 
 const auth = useAuthStore()
 const settings = useSettingsStore()
@@ -45,8 +46,15 @@ onMounted(async () => {
     await auth.hydrate()
   if (auth.username)
     username.value = auth.username
+  void auth.loadServerInfo()
   void loadProviders()
 })
+
+/** 换了服务器：登录方式按新服务器重新拉取。 */
+function handleServerSwitched(): void {
+  password.value = ''
+  void loadProviders()
+}
 
 async function finishLogin() {
   await syncPreferencesAfterLogin()
@@ -215,6 +223,11 @@ function handleCancelOAuth() {
         >
           {{ t('auth.oauthRetry') }}
         </button>
+      </div>
+
+      <div class="mb-login-server" data-testid="login-server">
+        <span class="text-xs text-panel-muted">{{ t('server.loginLabel') }}</span>
+        <ServerAddressField @switched="handleServerSwitched" />
       </div>
 
       <div class="mb-login-foot">

@@ -4,8 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
+  appendProxyCoreLogTail,
   buildMihomoConfig,
   DEFAULT_PROXY_CORE_DNS_SERVERS,
+  formatProxyCoreLogLine,
   MIHOMO_PROXY_NAME,
   parseVlessLink,
   ProxyCoreError,
@@ -221,6 +223,52 @@ setInterval(() => {}, 1000)
     })).rejects.toThrow(/exited before ready/)
   })
 
+  it('keeps the core log and attaches its tail when the core exits before ready', async () => {
+    const stub = await writeStub('fatal', `
+process.stdout.write('time="2026-12-27T00:00:00Z" level=info msg="Start initial configuration"\\n')
+process.stdout.write('time="2026-12-27T00:00:00Z" level=fatal msg="Parse config error: proxy 11111111-2222-3333-4444-555555555555 invalid"')
+process.exit(1)
+`)
+    const err = await startProxyCore({
+      bin: process.execPath,
+      binArgs: [stub],
+      dir: join(root, 'instance-fatal', '.proxy-core'),
+      profile: { protocol: 'vless', link: VLESS_TLS },
+      dns: dnsStub,
+    }).catch(e => e)
+    expect(err).toBeInstanceOf(ProxyCoreError)
+    expect(err.code).toBe('proxy_core_start_failed')
+    // 最后一行没有换行符也要收进来；UUID 打码
+    expect(err.logTail).toEqual([
+      '[info] Start initial configuration',
+      '[fatal] Parse config error: proxy *** invalid',
+    ])
+    expect(err.message).toMatch(/exited before ready .*proxy core log: .*Parse config error/)
+    expect(err.message).not.toContain('11111111-2222')
+  })
+
+  it('exposes the running core log through the handle', async () => {
+    const stub = await writeStub('logging', `${goodStub}
+console.log('time="x" level=warning msg="[TCP] dial mb-proxy --> www.gstatic.com:443 error: reality handshake timeout"')
+`)
+    const handle = await startProxyCore({
+      bin: process.execPath,
+      binArgs: [stub],
+      dir: join(root, 'instance-logging', '.proxy-core'),
+      profile: { protocol: 'vless', link: VLESS_TLS },
+      dns: dnsStub,
+    })
+    try {
+      await expect.poll(() => handle.logTail().length).toBe(1)
+      expect(handle.logTail()[0]).toBe('[warning] [TCP] dial mb-proxy --> www.gstatic.com:443 error: reality handshake timeout')
+      const err = appendProxyCoreLogTail(new Error('Geo lookup failed'), handle) as Error
+      expect(err.message).toMatch(/^Geo lookup failed; proxy core log: .*reality handshake timeout/)
+    }
+    finally {
+      await handle.stop()
+    }
+  })
+
   it('fails fast when a domain node cannot be resolved', async () => {
     const stub = await writeStub('preflight-good', goodStub)
     await expect(startProxyCore({
@@ -234,6 +282,18 @@ setInterval(() => {}, 1000)
         }),
       },
     })).rejects.toThrow(/did not resolve/)
+  })
+})
+
+describe('formatProxyCoreLogLine', () => {
+  it('keeps level + msg, unescapes quotes, masks UUIDs and URL credentials', () => {
+    expect(formatProxyCoreLogLine('time="t" level=error msg="dial \\"node\\" vless://11111111-2222-3333-4444-555555555555@h:443 failed"'))
+      .toBe('[error] dial "node" vless://***@h:443 failed')
+  })
+
+  it('passes through unstructured lines and drops blanks', () => {
+    expect(formatProxyCoreLogLine('  panic: boom  ')).toBe('panic: boom')
+    expect(formatProxyCoreLogLine('   ')).toBeNull()
   })
 })
 

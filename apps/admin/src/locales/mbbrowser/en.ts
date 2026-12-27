@@ -76,9 +76,11 @@ export default {
         proxy_profile_not_found: "Proxy profile not found",
         proxy_profile_invalid: "Invalid proxy profile",
         proxy_profile_not_granted: "This proxy profile is not assigned to you; ask an administrator",
-        cloudflare_account_not_found: "Cloudflare account not found",
-        cloudflare_account_required: "Name, Account ID and Bucket are required",
-        cloudflare_r2_prefix_invalid: "R2 prefix may only contain letters, digits, \".\", \"_\", \"-\" and \"/\", with no empty, \".\" or \"..\" segments",
+        storage_target_not_found: "Storage target not found",
+        storage_target_required: "Name and bucket are required",
+        storage_prefix_invalid: "Prefix may only contain letters, digits, \".\", \"_\", \"-\" and \"/\", with no empty, \".\" or \"..\" segments",
+        storage_endpoint_invalid: "Endpoint must be an http(s) URL without query, fragment or credentials",
+        storage_direct_incomplete: "Presigned direct upload needs an endpoint, access key ID and secret access key",
         token_ttl_required: "Token lifetime is required",
         snapshot_max_required: "Snapshot retention count is required",
         ids_required: "Select at least one Browser",
@@ -134,7 +136,7 @@ export default {
       instances: "Instances",
       metrics: "Metrics",
       logs: "Logs",
-      cloudflare: "Cloudflare",
+      storage: "Object storage",
       geoTemplates: "Geo Templates",
       proxyProfiles: "Proxy Profiles",
       packageLicenses: "Package Licenses",
@@ -203,7 +205,7 @@ export default {
     browsers: {
       title: "Browsers",
       description:
-        "Shared browsers. Cloud storage uses the single master R2 account (Setup → Cloudflare).",
+        "Shared browsers. Browser data lives in the default storage target (Setup → Object storage).",
       newBrowserName: "New browser name",
       create: "Create",
       loadFailed: "Failed to load browsers",
@@ -370,6 +372,7 @@ export default {
         force_takeover: "Force takeover"
       },
       deletedBrowser: "Deleted",
+      proxyTestRead: "Test",
       noEntries: "No audit entries",
       loadFailed: "Failed to load audit log",
       viewDetails: "View",
@@ -704,58 +707,60 @@ export default {
         id: "Snapshot ID"
       }
     },
-    cloudflare: {
-      title: "Cloudflare Accounts",
+    storage: {
+      title: "Object storage",
       description:
-        "Master R2 metadata and credentials (server-side). Clients fetch config via API and upload directly to R2.",
-      addAccount: "Add Account",
-      loadFailed: "Failed to load accounts",
-      updated: "Account updated",
-      created: "Account created",
+        "A storage target decides how clients read and write browser data: through this server, or directly with presigned URLs from S3-compatible credentials (large files bypass the server). The server's own storage is set by the deployment.",
+      addTarget: "Add storage target",
+      loadFailed: "Failed to load storage targets",
+      updated: "Storage target updated",
+      created: "Storage target created",
       deleteConfirm: "Delete \"{name}\"?",
       table: {
         name: "Name",
-        accountId: "Account ID",
         bucket: "Bucket",
         prefix: "Prefix",
+        endpoint: "Endpoint",
         default: "Default",
-        mode: "Mode",
+        mode: "Upload mode",
         status: "Status"
       },
       mode: {
-        workerProxy: "Worker proxy",
-        directR2: "Direct R2"
+        proxy: "Through the server",
+        direct: "Presigned direct"
       },
       statuses: {
         active: "Active",
         disabled: "Disabled"
       },
       dialog: {
-        addTitle: "Add Cloudflare Account",
-        editTitle: "Edit Cloudflare Account",
+        addTitle: "Add storage target",
+        editTitle: "Edit storage target",
         name: "Name",
-        namePlaceholder: "Primary CF account",
-        accountId: "Account ID",
-        accountIdPlaceholder: "Cloudflare account ID",
-        r2Bucket: "R2 Bucket",
-        r2BucketPlaceholder: "mb-browsers",
-        r2Endpoint: "R2 Endpoint",
-        r2EndpointPlaceholder: "https://<account_id>.r2.cloudflarestorage.com",
-        r2Prefix: "R2 Prefix",
-        r2PrefixPlaceholder: "browsers/",
+        namePlaceholder: "Production storage",
+        uploadMode: "Upload mode",
+        proxyHint: "Clients read and write through this server; the usual choice for self-hosting, no credentials needed.",
+        directHint: "Clients read and write the bucket directly with presigned URLs; needs an endpoint and access keys, and the bucket must be the same storage the server uses.",
+        bucket: "Bucket",
+        bucketPlaceholder: "mb-browsers",
+        prefix: "Prefix",
+        prefixPlaceholder: "browsers/",
+        endpoint: "Endpoint",
+        endpointPlaceholder: "https://<account_id>.r2.cloudflarestorage.com",
+        region: "Region",
+        regionPlaceholder: "auto",
         accessKeyId: "Access Key ID",
-        accessKeyIdPlaceholder: "R2 API token access key",
+        accessKeyIdPlaceholder: "S3-compatible access key ID",
         secretAccessKey: "Secret Access Key",
-        secretAccessKeyPlaceholder: "Leave blank to keep unchanged",
-        default: "Default",
-        workerProxy: "Worker Proxy",
-        workerProxyHint: "Local dev fallback via Worker R2 binding"
+        secretAccessKeyPlaceholder: "S3-compatible secret key",
+        keepCredentials: "Set; leave empty to keep",
+        default: "Default"
       }
     },
     setup: {
       title: "System Setup",
       description:
-        "Verify API, D1, R2, and Cloudflare configuration before production use.",
+        "Verify the API, database, object storage and secrets before production use.",
       loadFailed: "Failed to load setup status",
       saveFailed: "Failed to save session settings",
       saved: "Session settings saved",
@@ -764,21 +769,34 @@ export default {
       alertReadyWithWarnings: "Core system ready, {count} items to address",
       alertIncomplete: "Setup incomplete",
       checkLabels: {
-        d1: "D1 database",
-        migrations: "D1 migrations (cloudflare_accounts)",
-        r2_binding: "R2 binding (Worker)",
-        cf_default: "Default Cloudflare account",
-        r2_direct: "Direct R2 upload",
+        database: "Database",
+        migrations: "Database migrations",
+        storage: "Object storage (server)",
+        storage_default: "Default storage target",
+        storage_upload: "Client upload path",
+        db_backup: "Database backup freshness",
         admin_user: "Admin user",
         encryption_key: "CONFIG_ENCRYPTION_KEY",
         jwt_secret: "JWT_SECRET",
         license_secrets: "Package license secrets",
-        proxy_secret: "Admin proxy client IP (PROXY_SHARED_SECRET)",
-        d1_backup: "D1 backup freshness"
       },
       checkMessages: {
-        d1_ok: "Connection OK",
-        d1_failed: "Database connection failed",
+        database_ok: "Connected",
+        database_failed: "Database connection failed",
+        storage_target_missing: "Configure in Admin → Object storage",
+        storage_target_inactive: "Storage target \"{name}\" is {status}",
+        storage_target_ok: "{name}",
+        storage_ok: "Read/write OK",
+        storage_read_failed: "Write succeeded but read failed",
+        storage_failed: "Object storage unavailable",
+        storage_upload_no_target: "No default storage target",
+        storage_upload_proxy_native: "Through this server (normal for self-hosting)",
+        storage_upload_proxy_worker: "Uploads go through the Worker; switch the default storage target to presigned direct before high-volume production use",
+        storage_upload_missing_endpoint: "Set an endpoint on the default storage target",
+        storage_upload_missing_keys: "Set the access key / secret on the default storage target",
+        storage_upload_no_encryption: "CONFIG_ENCRYPTION_KEY is not configured",
+        storage_upload_direct: "Presigned direct upload via \"{name}\"",
+        backup_external: "Handled by the database's own backups (e.g. pg_dump / provider snapshots)",
         migrations_ok: "Migration tables readable",
         migrations_failed: "Migrations incomplete or table missing",
         admin_user_ok: "{count} user(s)",
@@ -786,17 +804,6 @@ export default {
         admin_user_no_initial_password: "No users and INITIAL_ADMIN_PASSWORD is not set; upload that secret, then sign in",
         admin_user_initial_password_too_short: "INITIAL_ADMIN_PASSWORD is shorter than {min} characters, so no admin was created; upload a longer one",
         admin_user_failed: "Failed to read users",
-        cf_account_missing: "Configure it in Admin → Cloudflare",
-        cf_account_inactive: "Account \"{name}\" is {status}",
-        cf_account_ok: "{name}",
-        r2_binding_ok: "Read/write OK",
-        r2_binding_read_failed: "Write succeeded but read failed",
-        r2_binding_failed: "R2 binding unavailable",
-        r2_direct_no_account: "No default Cloudflare account",
-        r2_direct_worker_proxy: "Using Worker proxy; add Direct R2 before high-volume production uploads",
-        r2_direct_missing_keys: "Set R2 Access Key/Secret on the default Cloudflare account",
-        r2_direct_no_encryption: "CONFIG_ENCRYPTION_KEY is not configured",
-        r2_direct_ok: "Presigned upload via \"{name}\"",
         encryption_key_ok: "Configured",
         encryption_key_missing: "Not configured",
         encryption_key_placeholder: "Still using the development placeholder",
@@ -806,9 +813,6 @@ export default {
         jwt_secret_dev_default: "Local dev: using built-in dev secret",
         license_secrets_ok: "Configured",
         license_secrets_missing: "Missing: {names}",
-        proxy_secret_ok: "Configured and matching",
-        proxy_secret_worker_missing: "PROXY_SHARED_SECRET is not set on the Worker: sign-ins through Admin may share one rate-limit bucket (not blocking)",
-        proxy_secret_pages_mismatch: "PROXY_SHARED_SECRET is missing on Pages or differs from the Worker: redeploy Admin with the same value",
         backup_ok: "{at}",
         backup_missing: "No backup yet (run Cron or click Run backup now)",
         backup_failed: "Last backup failed or is incomplete ({at})",
@@ -834,10 +838,10 @@ export default {
           "Max {maxHours} hours. One active session per user; a new sign-in revokes the previous token (admin and client)."
       },
       backup: {
-        title: "D1 backup",
+        title: "Database backup",
         description:
-          "Daily Cron dumps metadata tables to R2 (backups/d1/). Password hashes are included — same ACL as browser data.",
-        lastLabel: "Last D1 backup:",
+          "A daily task backs up the database to object storage: a full snapshot for self-hosted SQLite (backups/sqlite/), a per-table export for Cloudflare D1 (backups/d1/); PostgreSQL is backed up with its own tools (pg_dump / provider snapshots). Sessions, tokens and other runtime data are excluded. Password hashes are included — protect it like browser data.",
+        lastLabel: "Last backup:",
         never: "Never",
         ok: "OK",
         failed: "Failed",
@@ -875,10 +879,10 @@ export default {
       },
       nextSteps: {
         title: "Next steps if checks fail",
-        d1: "D1 / migrations: {cmd}",
-        cloudflare: "Cloudflare account: Admin → Cloudflare",
+        database: "Database / migrations: the self-hosted server migrates on startup; Cloudflare deployments use {cmd}",
+        storage: "Storage target: Admin → Object storage",
         secrets: "Production secrets: see {doc}",
-        directR2: "Direct R2 test: {cmd}"
+        directUpload: "Presigned direct upload test: {cmd}"
       }
     },
     instances: {
@@ -926,7 +930,7 @@ export default {
     metrics: {
       title: "Observability metrics",
       description:
-        "Minimal runtime aggregates for active instances, stale heartbeats, sync failures, and D1 backup status.",
+        "Minimal runtime aggregates for active instances, stale heartbeats, sync failures, and database backup status.",
       viewErrorLogs: "View 24h error logs",
       loadFailed: "Failed to load metrics",
       table: {
@@ -941,8 +945,8 @@ export default {
         syncSessionP50: "Sync session duration P50",
         syncSessionP95: "Sync session duration P95",
         syncSessionCount: "Sync session samples",
-        lastD1BackupAt: "Last D1 backup at",
-        lastD1BackupOk: "Last D1 backup ok"
+        lastDbBackupAt: "Last database backup at",
+        lastDbBackupOk: "Last database backup ok"
       },
       topErrors: {
         title: "Top errors (24h)",
@@ -952,7 +956,7 @@ export default {
       }
     },
     logs: {
-      title: "Worker logs",
+      title: "Server logs",
       description: "Browse recent warn/error (and optional info) logs persisted from the API Worker.",
       loadFailed: "Failed to load logs",
       loadMore: "Load more",
@@ -1002,7 +1006,7 @@ export default {
       },
       archives: {
         title: "Archives",
-        description: "Monthly R2 archives (jsonl.gz). Hot logs retain ~45 days; cold archives 12 months.",
+        description: "Monthly archives in object storage (jsonl.gz). Hot logs retain ~45 days; cold archives 12 months.",
         loadFailed: "Failed to load archives",
         downloadFailed: "Failed to download archive",
         download: "Download",
@@ -1016,7 +1020,7 @@ export default {
       },
       clientLogs: {
         title: "Client diagnostics",
-        description: "Logs zipped and uploaded after a Desktop crash, only after explicit user opt-in (R2, 30-day retention; no profile, cookies, or tokens).",
+        description: "Logs zipped and uploaded after a Desktop crash, only after explicit user opt-in (object storage, 30-day retention; no profile, cookies, or tokens).",
         loadFailed: "Failed to load diagnostics bundles",
         downloadFailed: "Failed to download diagnostics bundle",
         uploadedAt: "Uploaded at",

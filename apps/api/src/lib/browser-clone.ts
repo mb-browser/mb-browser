@@ -32,6 +32,7 @@ import {
   writeSyncHead,
   writeSyncVersion,
 } from './sync-keys.js'
+import type { ObjectStore } from '../ports/object-store.js'
 
 async function assignCloneTags(
   db: D1Database,
@@ -64,7 +65,7 @@ async function assignCloneTags(
 }
 
 export async function cloneBrowserFromSource(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   db: D1Database,
   sourceBrowserId: string,
   input: BrowserCloneInput,
@@ -80,7 +81,7 @@ export async function cloneBrowserFromSource(
     : 'darwin'
 
   const newId = crypto.randomUUID()
-  const r2Prefix = `browsers/${newId}/`
+  const storagePrefix = `browsers/${newId}/`
   const now = new Date().toISOString()
   const name = input.name?.trim() || `${source.name as string} (clone)`
   const sourceGroupId = (source.group_id as string | null) ?? null
@@ -199,7 +200,7 @@ export async function cloneBrowserFromSource(
     // R2 全部就绪后才写 D1：列表里出现的克隆一定有 head 与 bundle
     await db.prepare(
       `INSERT INTO browsers (
-        id, name, user_agent, fingerprint_seed, r2_prefix, notes, group_id, owner_user_id,
+        id, name, user_agent, fingerprint_seed, storage_prefix, notes, group_id, owner_user_id,
         proxy_server, proxy_username, proxy_password_enc, proxy_bypass,
         geo_mode, timezone, locale, geo_lookup_template_id, humanize, viewport_json,
         created_at, updated_at
@@ -209,7 +210,7 @@ export async function cloneBrowserFromSource(
       name,
       copyConfig ? source.user_agent : null,
       fingerprintSeed,
-      r2Prefix,
+      storagePrefix,
       null,
       sourceGroupId,
       ownerUserId,
@@ -231,10 +232,11 @@ export async function cloneBrowserFromSource(
     // 共享池（owner 为空）由 Admin 管理，不复制 share。
     if (ownerUserId) {
       await db.prepare(
-        `INSERT OR IGNORE INTO browser_shares (browser_id, user_id, granted_by_user_id, created_at)
+        `INSERT INTO browser_shares (browser_id, user_id, granted_by_user_id, created_at)
          SELECT ?, s.user_id, ?, ?
          FROM browser_shares s
-         WHERE s.browser_id = ? AND s.user_id != ?`,
+         WHERE s.browser_id = ? AND s.user_id != ?
+       ON CONFLICT DO NOTHING`,
       ).bind(newId, actor.sub, now, sourceBrowserId, ownerUserId).run()
     }
 
@@ -319,7 +321,7 @@ export async function cloneBrowserFromSource(
 }
 
 /** 克隆中途失败的清理。清理本身失败不掩盖原错误，残留对象由每日孤儿清扫兜底。 */
-async function rollbackClone(bucket: R2Bucket, db: D1Database, newId: string): Promise<void> {
+async function rollbackClone(bucket: ObjectStore, db: D1Database, newId: string): Promise<void> {
   // browser_shares / browser_tag_assignments / sync_log 随 browsers 行级联删除
   await db.prepare('DELETE FROM browsers WHERE id = ?').bind(newId).run().catch(() => {})
   await purgeBrowserObjects(bucket, newId).catch(() => {})

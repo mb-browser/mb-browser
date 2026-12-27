@@ -80,7 +80,7 @@ async function setup() {
   const addSnapshot = async () => {
     await h.bucket.put(SNAPSHOT_KEY, 'snapshot-tar')
     h.d1.raw.prepare(
-      `INSERT INTO browser_snapshots (id, browser_id, r2_key, size_bytes, source_instance_id, created_at) VALUES ('s1', ?, ?, 12, 'x', datetime('now'))`,
+      `INSERT INTO browser_snapshots (id, browser_id, r2_key, size_bytes, source_instance_id, created_at) VALUES ('s1', ?, ?, 12, 'x', '2026-01-01 00:00:00')`,
     ).run(B, SNAPSHOT_KEY)
   }
   const syncLog = (action: string) =>

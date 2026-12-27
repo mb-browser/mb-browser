@@ -78,6 +78,8 @@ export const LOG_EVENTS = {
   settingsPermissionTightened: 'settings.permission.tightened',
   proxyCoreStart: 'proxy.core.start',
   proxyCoreStop: 'proxy.core.stop',
+  proxyTestOk: 'proxy.test.ok',
+  proxyTestFail: 'proxy.test.fail',
   proxyProfileCreate: 'proxy.profile.create',
   proxyProfileUpdate: 'proxy.profile.update',
   proxyProfileDelete: 'proxy.profile.delete',
@@ -138,6 +140,8 @@ export const LOG_EVENTS = {
   desktopAbandonPreviousInstances: 'desktop.auth.abandon_previous_instances',
   /** 服务端登出失败（不阻塞本地清理）。 */
   desktopLogoutServerFail: 'desktop.auth.logout_server_fail',
+  /** ADR-025：Desktop 切换了连接的服务器（会话已清空）。 */
+  desktopServerSwitched: 'desktop.server.switched',
   /** 「停止并同步后登出」中有实例未能停止或同步，登出已中止。 */
   desktopLogoutSyncFail: 'desktop.auth.logout_sync_fail',
   /** 退出时中止了进行中的导出。 */

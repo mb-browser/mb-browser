@@ -145,6 +145,21 @@ CREATE TABLE proxy_profiles (
 
 **没有解决的**：被分配的用户、以及任何对已绑定 Browser 有 use 权限的人，仍然能拿到明文节点凭据并带走。分配制收窄的是「谁能拿到」，审计提供的是「事后能查到谁拿过」。彻底解决需要每人一份凭据（节点侧子账号）或自建中继，本轮不做，记为后续选项。
 
+## 修订：检测与诊断
+
+**问题**：内核文件校验失败、节点 Reality 握手超时，用户都只看到一句笼统提示（「代理内核启动后未能就绪」「无法经代理查询出口地区」），定位不了卡在哪一步。内核以 `stdio: 'ignore'` 启动，真正的原因（配置报错、dial 超时）随进程一起丢掉；geo 失败信息里只有 undici 的 `fetch failed`，CONNECT 502、连接重置等原因藏在 `cause` 里。
+
+**决定**：
+
+1. **内核日志进内存**：`startProxyCore` 改为管道读取 stdout / stderr，进程内环形缓冲最近 50 行（每行只留 `level` + `msg`，去掉 UUID 与 URL 凭据，不落盘）。`ProxyCoreHandle.logTail()` 随时可取；启动失败（`proxy_core_spawn_failed` / `proxy_core_start_failed`）的错误信息附最后 3 行，`ProxyCoreError.logTail` 带完整尾部。内核已就绪、但经它做 geo 查询失败时，`BrowserController` 也把内核最近日志拼进错误信息（`appendProxyCoreLogTail`）。
+2. **报错带原因**：geo 每个 provider 的失败用 `describeErrorChain` 展开 `cause` 链。Desktop 对 `geo_lookup_failed`、`proxy_core_start_failed`、`proxy_core_spawn_failed` 三个码在本地化提示后附技术详情（去凭据、截断）；其余启动链错误码仍只显示文案。
+3. **本机运行环境状态**（Desktop 设置面板）：打开设置时自动检测、可手动刷新。代理内核与 CloakBrowser 各走启动链同一套 lock 校验（`inspectProxyCoreBinary` / `inspectCloakBrowserBinary`），错误类带 `reason`，归为 正常（版本）/ 文件缺失 / 校验不一致 / 当前平台不支持，并按「哪个内核 + 什么原因」给出处理办法。CloakBrowser 未下载显示「待下载」（首次启动自动下载）。经 IPC `runtime:status`，类型在 shared `RuntimeEnvironmentStatus`。
+4. **测试代理档案**（Desktop 配置面板，代理档案下拉旁）：core 档案临时起一个内核（目录 `.mb-proxy-core/test-<uuid>`，结束即回收），经节点并发访问三家探测地址（gstatic / Cloudflare / Apple 的 captive 检测地址），任一返回 HTTP 响应即算连通、取最先成功的耗时为延迟，再用该 Browser 的 geo 模板 + 兜底 provider 查出口 IP / 国家 / 时区；endpoint 档案跳过内核阶段。测试内核不归 BrowserManager 管，单独登记：应用退出、登出、切换服务器时停掉进行中的测试（`stopActiveProxyTests`），进程未经优雅关停直接退出时由 exit 钩子同步 kill，不留下无鉴权的本地代理端口。结果分四个阶段：内核文件 → 内核启动 → 连接节点 → 出口查询，失败报告卡在哪一步、错误码、详情与内核日志尾部。节点域名 DoH 预检失败归到「连接节点」。逻辑在 core `testBrowserProxyProfile`，类型在 shared `ProxyProfileTestResult`，经 IPC `browsers:proxy-test`。
+5. **测试取凭据照常审计**：测试走启动同款 `GET /api/browsers/:id/proxy-profile`，带 `?purpose=test`，每次测试写一条 `proxy_credentials_read`，`details.purpose` 区分 `launch` / `test`（只进审计，不影响权限；Admin 操作日志对测试读取加「测试」标签）。因此只能测**已保存**的绑定档案；下拉里改了未保存时按钮禁用并提示先保存——不为测试新开一个按档案 id 取凭据的接口。
+6. Admin 端不提供测试按钮：Worker 上跑不了本地内核，且 Admin 测出的出口不代表用户机器的网络。
+
+**没有解决的**：三家探测地址若都被节点出口屏蔽，仍会报为「连接节点」失败（详情会列出每个地址的失败原因）。`purpose` 由客户端自报，只用于区分用途，不是安全边界。
+
 ## 参考
 
 - [ADR-002](./002-cloakbrowser-external-window.md) CloakBrowser 外置窗口 · [ADR-007](./007-browser-config.md) 代理/geo 配置 · [ADR-018](./018-browser-ownership-and-shared-pool.md) 权限面

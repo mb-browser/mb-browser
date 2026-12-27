@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isLaunchErrorCode, isValidIanaTimezone, LAUNCH_ERROR_CODES, summarizeErrorDetail } from './launch-errors.js'
+import { describeErrorChain, isLaunchErrorCode, isValidIanaTimezone, LAUNCH_ERROR_CODES, summarizeErrorDetail } from './launch-errors.js'
 
 describe('isValidIanaTimezone', () => {
   it('accepts IANA names', () => {
@@ -39,5 +39,27 @@ describe('summarizeErrorDetail', () => {
   it('handles non-string input', () => {
     expect(summarizeErrorDetail(undefined)).toBe('')
     expect(summarizeErrorDetail(42)).toBe('42')
+  })
+})
+
+describe('describeErrorChain', () => {
+  it('unrolls the cause chain so `fetch failed` carries the real reason', () => {
+    const err = new TypeError('fetch failed', { cause: new Error('Proxy response (502) !== 200 when HTTP Tunneling') })
+    expect(describeErrorChain(err)).toBe('fetch failed: Proxy response (502) !== 200 when HTTP Tunneling')
+  })
+
+  it('appends errno codes missing from the message and drops repeated text', () => {
+    const inner = Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })
+    const outer = new Error('socket hang up', { cause: inner })
+    expect(describeErrorChain(outer)).toBe('socket hang up: socket hang up (ECONNRESET)')
+    expect(describeErrorChain(new Error('x', { cause: new Error('x') }))).toBe('x')
+  })
+
+  it('handles non-errors and stops at the depth limit', () => {
+    expect(describeErrorChain('plain')).toBe('plain')
+    let err: Error = new Error('e0')
+    for (let i = 1; i < 10; i++)
+      err = new Error(`e${i}`, { cause: err })
+    expect(describeErrorChain(err, 2)).toBe('e9: e8')
   })
 })

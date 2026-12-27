@@ -114,7 +114,7 @@ browsersRouter.post('/', async (c) => {
     ownerUserId: raw.ownerUserId,
   }
   const id = crypto.randomUUID()
-  const r2Prefix = `browsers/${id}/`
+  const storagePrefix = `browsers/${id}/`
   const now = new Date().toISOString()
 
   // ADR-018：普通用户创建即归自己；Admin 默认入共享池，可显式指定 owner。
@@ -142,14 +142,14 @@ browsersRouter.post('/', async (c) => {
 
   await c.env.DB.prepare(
     `INSERT INTO browsers
-       (id, name, user_agent, fingerprint_seed, r2_prefix, notes, owner_user_id, created_at, updated_at)
+       (id, name, user_agent, fingerprint_seed, storage_prefix, notes, owner_user_id, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).bind(
     id,
     body.name,
     body.userAgent ?? null,
     body.fingerprintSeed ?? null,
-    r2Prefix,
+    storagePrefix,
     null,
     ownerUserId,
     now,
@@ -178,7 +178,7 @@ browsersRouter.post('/', async (c) => {
     name: body.name,
     userAgent: body.userAgent ?? null,
     fingerprintSeed: body.fingerprintSeed ?? null,
-    r2Prefix,
+    storagePrefix,
     notes: null,
     groupId: null,
     groupName: null,
@@ -305,6 +305,6 @@ browsersRouter.delete('/:id', async (c) => {
     return apiError(c, 404, 'browser_not_found', 'Browser not found')
   requestLog(c).info(LOG_EVENTS.browserDelete, 'browser deleted', { browserId: id })
   // D1 删除成功后异步清理 R2；失败只记日志，每日 Cron 兜底
-  c.executionCtx.waitUntil(purgeBrowserObjectsLogged(c.env.BROWSERS_BUCKET, id, requestLog(c)))
+  c.executionCtx.waitUntil(purgeBrowserObjectsLogged(c.env.STORAGE, id, requestLog(c)))
   return c.json({ ok: true })
 })

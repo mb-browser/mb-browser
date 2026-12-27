@@ -9,6 +9,7 @@ import {
   listClientLogUploads,
   pruneClientLogUploads,
 } from './client-logs.js'
+import type { ObjectStore } from '../ports/object-store.js'
 
 describe('client log keys', () => {
   it('builds a dated prefix and validates keys', () => {
@@ -74,7 +75,7 @@ describe('listClientLogUploads', () => {
         ],
         truncated: false,
       })),
-    } as unknown as R2Bucket
+    } as unknown as ObjectStore
 
     const items = await listClientLogUploads(bucket)
     expect(items).toHaveLength(2)
@@ -113,7 +114,7 @@ describe('listClientLogUploads', () => {
         truncated: false,
       }
     })
-    const bucket = { list } as unknown as R2Bucket
+    const bucket = { list } as unknown as ObjectStore
 
     const items = await listClientLogUploads(bucket)
     expect(items.map(item => item.key)).toEqual([
@@ -138,7 +139,7 @@ describe('pruneClientLogUploads', () => {
       truncated: false,
     }))
     const del = vi.fn(async () => {})
-    const bucket = { list, delete: del } as unknown as R2Bucket
+    const bucket = { list, delete: del } as unknown as ObjectStore
 
     await expect(pruneClientLogUploads(bucket, now)).resolves.toEqual({ deleted: 1 })
     expect(del).toHaveBeenCalledWith([oldKey])
@@ -155,7 +156,7 @@ describe('pruneClientLogUploads', () => {
     const bucket = {
       list: vi.fn(async () => ({ objects, truncated: false })),
       delete: del,
-    } as unknown as R2Bucket
+    } as unknown as ObjectStore
 
     await expect(pruneClientLogUploads(bucket, now)).resolves.toEqual({ deleted: 1001 })
     expect(del).toHaveBeenCalledTimes(2)

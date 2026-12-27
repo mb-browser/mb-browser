@@ -299,8 +299,9 @@ export async function grantProxyProfile(
   actorUserId: string,
 ): Promise<{ grant: ProxyProfileGrant, created: boolean }> {
   const inserted = await db.prepare(
-    `INSERT OR IGNORE INTO proxy_profile_grants (profile_id, user_id, created_at, created_by)
-     VALUES (?, ?, ?, ?)`,
+    `INSERT INTO proxy_profile_grants (profile_id, user_id, created_at, created_by)
+     VALUES (?, ?, ?, ?)
+       ON CONFLICT DO NOTHING`,
   ).bind(profileId, userId, new Date().toISOString(), actorUserId).run()
   const row = await db.prepare(
     `${GRANT_SELECT} WHERE g.profile_id = ? AND g.user_id = ?`,

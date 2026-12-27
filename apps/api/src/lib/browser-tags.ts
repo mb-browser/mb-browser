@@ -12,6 +12,7 @@ import {
   PLATFORM_TAG_SLUGS,
 } from '@mb-browser/shared'
 import { ensureDefaultPlatformTags } from './seed.js'
+import { sqlDateTime } from './sql-time.js'
 
 export interface BrowserTagDefinitionRow {
   id: string
@@ -107,13 +108,15 @@ export async function ensureTagDefinitionBySlug(
   const id = options?.id ?? crypto.randomUUID()
   await db.prepare(
     `INSERT INTO browser_tag_definitions (id, slug, label, color, sort_order, is_active, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 1, datetime('now'), datetime('now'))`,
+     VALUES (?, ?, ?, ?, ?, 1, ?, ?)`,
   ).bind(
     id,
     slug,
     label,
     options?.color ?? null,
     options?.sortOrder ?? 900,
+    sqlDateTime(),
+    sqlDateTime(),
   ).run()
   return id
 }
@@ -290,8 +293,8 @@ export async function ensureBrowserPlatformTagOnLaunch(
   ).bind(browserId, tagId).run()
 
   await db.prepare(
-    `UPDATE browsers SET updated_at = datetime('now') WHERE id = ?`,
-  ).bind(browserId).run()
+    `UPDATE browsers SET updated_at = ? WHERE id = ?`,
+  ).bind(sqlDateTime(), browserId).run()
 }
 
 export async function validateActiveTagIds(db: D1Database, tagIds: string[]): Promise<void> {

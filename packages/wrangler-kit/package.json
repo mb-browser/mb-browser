@@ -18,7 +18,6 @@
     "deploy-check": "tsx src/cli.ts deploy-check",
     "put-secrets": "tsx src/cli.ts put-secrets",
     "put-license-secrets": "tsx src/cli.ts put-license-secrets",
-    "deploy-admin": "tsx src/cli.ts deploy-admin",
     "typecheck": "tsc --noEmit",
     "types": "tsc --noEmit",
     "test": "vitest run"

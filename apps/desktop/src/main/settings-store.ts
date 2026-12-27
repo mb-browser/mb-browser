@@ -1,9 +1,9 @@
 import {
+  createDesktopSettingsStore,
   createFileSettingsStoreSync,
-  createPinnedApiBaseUrlStore,
   defaultSettingsPath,
   type AppSettings,
-  type SettingsStore,
+  type DesktopSettingsStore,
 } from '@mb-browser/core'
 import { resolveBuiltInApiBaseUrl } from '../shared/api-base-url.js'
 
@@ -13,10 +13,11 @@ function resolveSettingsPath(): string {
 }
 
 /**
- * apiBaseUrl 固定为构建期地址（登录页与设置中不可改）。
- * settings.json 与 CLI 共用，Desktop 既不读也不写其中的 apiBaseUrl。
+ * ADR-025 §7：apiBaseUrl = 用户选择的自建服务器，缺省为构建期地址。
+ * settings.json 与 CLI 共用，Desktop 既不读也不写其中 CLI 的 apiBaseUrl；
+ * 令牌绑定签发它的服务器，切换服务器只走 switchServer（同时清空会话）。
  */
-const desktopSettingsStore: SettingsStore = createPinnedApiBaseUrlStore(
+const desktopSettingsStore: DesktopSettingsStore = createDesktopSettingsStore(
   createFileSettingsStoreSync(resolveSettingsPath()),
   resolveBuiltInApiBaseUrl,
 )

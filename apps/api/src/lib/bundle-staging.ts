@@ -10,6 +10,7 @@ import {
   storageStateStagingPrefix,
   onlyIfAbsent,
 } from './sync-keys.js'
+import type { ObjectStore } from '../ports/object-store.js'
 
 /**
  * 全量上传两阶段。
@@ -19,7 +20,7 @@ import {
  */
 export const BUNDLE_STAGING_MAX_AGE_MS = 24 * 60 * 60 * 1000
 
-export async function writeBundleManifest(bucket: R2Bucket, browserId: string, bundleSize: number): Promise<BrowserManifest> {
+export async function writeBundleManifest(bucket: ObjectStore, browserId: string, bundleSize: number): Promise<BrowserManifest> {
   const now = new Date().toISOString()
   const manifest: BrowserManifest = {
     browserId,
@@ -41,7 +42,7 @@ export async function writeBundleManifest(bucket: R2Bucket, browserId: string, b
   return manifest
 }
 
-export async function hasStagingBundle(bucket: R2Bucket, browserId: string, versionId: string): Promise<boolean> {
+export async function hasStagingBundle(bucket: ObjectStore, browserId: string, versionId: string): Promise<boolean> {
   return (await bucket.head(bundleStagingKey(browserId, versionId))) !== null
 }
 
@@ -60,7 +61,7 @@ const BUNDLE_REPLACE_ATTEMPTS = 3
  * 两种情况下最终 bundle 都属于最新的 head，不会出现「head 是 R、bundle 是更早版本」。
  */
 export async function replaceBundleIfHead(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   browserId: string,
   versionId: string,
   sourceKey: string,
@@ -91,7 +92,7 @@ export async function replaceBundleIfHead(
  * 暂存不存在、或 head 已不是该版本时返回 null，后一种情况暂存一并删除。
  */
 export async function promoteStagingBundle(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   browserId: string,
   versionId: string,
 ): Promise<{ bundleSize: number } | null> {
@@ -108,12 +109,12 @@ export async function promoteStagingBundle(
   return { bundleSize: result.bundleSize }
 }
 
-export async function deleteStagingBundle(bucket: R2Bucket, browserId: string, versionId: string): Promise<void> {
+export async function deleteStagingBundle(bucket: ObjectStore, browserId: string, versionId: string): Promise<void> {
   await bucket.delete(bundleStagingKey(browserId, versionId))
 }
 
 /** storage-state 落盘后更新 manifest 里的时间戳；没有 manifest 时新建。 */
-export async function markStorageStateUpdated(bucket: R2Bucket, browserId: string, now: string): Promise<void> {
+export async function markStorageStateUpdated(bucket: ObjectStore, browserId: string, now: string): Promise<void> {
   const existing = await bucket.get(manifestKey(browserId))
   const manifest: BrowserManifest = existing
     ? { ...(await existing.json<BrowserManifest>()), storageStateUpdatedAt: now, updatedAt: now }
@@ -135,7 +136,7 @@ export async function markStorageStateUpdated(bucket: R2Bucket, browserId: strin
  * push 的 head CAS 成功后，把随该版本暂存的 storage-state 提升为正式对象。
  * 没有暂存（客户端本次没传）返回 false，正式 storage-state 保持不变。
  */
-export async function promoteStagingStorageState(bucket: R2Bucket, browserId: string, versionId: string): Promise<boolean> {
+export async function promoteStagingStorageState(bucket: ObjectStore, browserId: string, versionId: string): Promise<boolean> {
   const stagingKey = storageStateStagingKey(browserId, versionId)
   const staged = await bucket.get(stagingKey)
   if (!staged)
@@ -148,12 +149,12 @@ export async function promoteStagingStorageState(bucket: R2Bucket, browserId: st
   return true
 }
 
-export async function deleteStagingStorageState(bucket: R2Bucket, browserId: string, versionId: string): Promise<void> {
+export async function deleteStagingStorageState(bucket: ObjectStore, browserId: string, versionId: string): Promise<void> {
   await bucket.delete(storageStateStagingKey(browserId, versionId))
 }
 
 /** 删除某 Browser 下超过最大存活期的暂存（客户端上传后崩溃、未 push 留下的）。 */
-export async function cleanupStaleStaging(bucket: R2Bucket, browserId: string, nowMs = Date.now()): Promise<number> {
+export async function cleanupStaleStaging(bucket: ObjectStore, browserId: string, nowMs = Date.now()): Promise<number> {
   const stale: string[] = []
   // storage-state 的暂存与 bundle 暂存同一套存活期
   for (const prefix of [bundleStagingPrefix(browserId), storageStateStagingPrefix(browserId)]) {
@@ -177,7 +178,7 @@ export async function cleanupStaleStaging(bucket: R2Bucket, browserId: string, n
  * 有 push 的 Browser 还会在 push 后台任务里顺带清理，所以抽样足够。
  */
 export async function sweepStaleStaging(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   db: D1Database,
   nowMs = Date.now(),
   options: { maxBrowsers?: number } = {},

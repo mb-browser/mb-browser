@@ -3,7 +3,7 @@ import type {
   AdminMetrics,
   SyncSessionDurationStats,
 } from '@mb-browser/shared'
-import { D1_BACKUP_LAST_AT_KEY, D1_BACKUP_LAST_OK_KEY } from './d1-backup.js'
+import { DB_BACKUP_LAST_AT_KEY, DB_BACKUP_LAST_OK_KEY } from './database-backup.js'
 import { getAppSetting } from './app-settings.js'
 
 /** 活跃实例超过此时长未心跳则视为 stale。 */
@@ -136,9 +136,9 @@ export async function collectAdminMetrics(
   const errors = await collectErrorCounts(db, since24h)
   const syncSessionDuration = await collectSyncSessionDurations(db, since24h)
 
-  const lastAt = await getAppSetting(db, D1_BACKUP_LAST_AT_KEY)
-  const lastOkRaw = await getAppSetting(db, D1_BACKUP_LAST_OK_KEY)
-  const lastD1BackupOk = lastOkRaw == null ? null : lastOkRaw === '1'
+  const lastAt = await getAppSetting(db, DB_BACKUP_LAST_AT_KEY)
+  const lastOkRaw = await getAppSetting(db, DB_BACKUP_LAST_OK_KEY)
+  const lastDbBackupOk = lastOkRaw == null ? null : lastOkRaw === '1'
 
   return {
     activeInstanceCount: Number(activeRow?.n ?? 0),
@@ -147,7 +147,7 @@ export async function collectAdminMetrics(
     errorCount24h: errors.total,
     topErrorEvents24h: errors.top,
     syncSessionDuration,
-    lastD1BackupAt: lastAt,
-    lastD1BackupOk,
+    lastDbBackupAt: lastAt,
+    lastDbBackupOk,
   }
 }

@@ -210,23 +210,6 @@ describe('plan additions', () => {
     expect(plan.errors).toEqual([])
   })
 
-  it('PROXY_SHARED_SECRET: uploaded when provided, skipped when already set, rotatable', () => {
-    const value = 'p'.repeat(32)
-    expect(planCoreSecrets({ ...coreBase, proxySharedSecret: value }).uploads)
-      .toEqual([{ name: 'PROXY_SHARED_SECRET', value, source: 'provided' }])
-    const existing = [...coreBase.existing, 'PROXY_SHARED_SECRET']
-    expect(planCoreSecrets({ ...coreBase, existing, proxySharedSecret: value }).skipped).toContain('PROXY_SHARED_SECRET')
-    const rotated = planCoreSecrets({ ...coreBase, existing, rotate: ['PROXY_SHARED_SECRET'], proxySharedSecret: value })
-    expect(rotated.uploads.map(u => u.name)).toEqual(['PROXY_SHARED_SECRET'])
-    expect(rotated.notes.join('\n')).toMatch(/deploy:admin/)
-    expect(planCoreSecrets({ ...coreBase }).uploads).toEqual([])
-  })
-
-  it('PROXY_SHARED_SECRET: a guessable value is rejected; --rotate without a value is an error', () => {
-    expect(planCoreSecrets({ ...coreBase, proxySharedSecret: 'short' }).errors.join('\n')).toMatch(/PROXY_SHARED_SECRET/)
-    const existing = [...coreBase.existing, 'PROXY_SHARED_SECRET']
-    expect(planCoreSecrets({ ...coreBase, existing, rotate: ['PROXY_SHARED_SECRET'] }).errors.join('\n')).toMatch(/PROXY_SHARED_SECRET/)
-  })
 })
 
 describe('secrets file helpers', () => {

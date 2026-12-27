@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import { apiErrorHandler } from '../middleware/error-handler.js'
-import { createSqliteD1, type SqliteD1 } from './sqlite-d1.js'
+import { createTestD1, type TestD1 } from './sqlite-d1.js'
 
 /**
  * 路由级测试夹具：内存 SQLite（全部迁移）+ 按请求指定的 actor，跳过 JWT。
@@ -18,7 +18,7 @@ type AppEnv = { Bindings: Env, Variables: { authUser?: TestActor } }
 export type ActorRouteAppEnv = AppEnv
 
 export interface ActorRouteHarness {
-  d1: SqliteD1
+  d1: TestD1
   env: Env
   /** 挂载后的 app，用于断言「这条路由真的注册过」（避免测试抄错路径而假绿）。 */
   app: Hono<AppEnv>
@@ -30,7 +30,7 @@ export interface ActorRouteHarness {
 export function createActorRouteHarness(
   mount: (app: Hono<AppEnv>) => void,
 ): ActorRouteHarness {
-  const d1 = createSqliteD1()
+  const d1 = createTestD1()
   const env = { DB: d1, ENVIRONMENT: 'local' } as unknown as Env
   const actors = new Map<string, TestActor>()
   const app = new Hono<AppEnv>()
@@ -61,7 +61,7 @@ export function createActorRouteHarness(
       const id = crypto.randomUUID()
       const now = new Date().toISOString()
       d1.raw.prepare(
-        `INSERT INTO browsers (id, name, r2_prefix, owner_user_id, created_at, updated_at)
+        `INSERT INTO browsers (id, name, storage_prefix, owner_user_id, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?)`,
       ).run(id, name, `browsers/${id}`, ownerUserId, now, now)
       return id

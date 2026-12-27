@@ -10,6 +10,7 @@ import type {
   BrowserSyncStatus,
   BrowserTransferResult,
   ProxyProfileSummary,
+  ProxyProfileTestResult,
   StartPhase,
   SyncConflictInfo,
   SyncPhase,
@@ -92,6 +93,13 @@ const LAUNCH_ERROR_MESSAGE_KEYS: Record<LaunchErrorCode, string> = {
   launch_config_failed: 'sync.launchConfigFailed',
 }
 
+/** 这几类失败只有一句笼统提示时定位不了原因（节点握手超时、内核配置报错），附上技术详情。 */
+const LAUNCH_ERRORS_WITH_DETAIL = new Set<LaunchErrorCode>([
+  'proxy_core_spawn_failed',
+  'proxy_core_start_failed',
+  'geo_lookup_failed',
+])
+
 /** 未知错误：通用提示后附截断并去掉凭据的原始信息，用户至少能把它报给支持人员。 */
 function formatUnknownError(rawMessage: unknown): string {
   const detail = summarizeErrorDetail(rawMessage)
@@ -99,8 +107,11 @@ function formatUnknownError(rawMessage: unknown): string {
 }
 
 function formatIpcError(info: IpcErrorInfo): string {
-  if (isLaunchErrorCode(info.code))
-    return translate(LAUNCH_ERROR_MESSAGE_KEYS[info.code])
+  if (isLaunchErrorCode(info.code)) {
+    const message = translate(LAUNCH_ERROR_MESSAGE_KEYS[info.code])
+    const detail = LAUNCH_ERRORS_WITH_DETAIL.has(info.code) ? summarizeErrorDetail(info.message, 400) : ''
+    return detail ? translate('error.withReason', { message, detail }) : message
+  }
   switch (info.code) {
     case 'lock_held':
       return translate('sync.lockHeld')
@@ -148,7 +159,7 @@ function formatIpcError(info: IpcErrorInfo): string {
     case 'message_not_found':
     case 'user_not_found':
     case 'proxy_profile_not_found':
-    case 'cloudflare_account_not_found':
+    case 'storage_target_not_found':
     case 'tag_not_found':
     case 'group_not_found':
       return translate('error.notFound')
@@ -158,7 +169,7 @@ function formatIpcError(info: IpcErrorInfo): string {
     case 'invalid_target':
     case 'invalid_source':
     case 'proxy_profile_invalid':
-    case 'cloudflare_account_required':
+    case 'storage_target_required':
     case 'token_ttl_required':
     case 'snapshot_max_required':
     case 'ids_required':
@@ -533,6 +544,12 @@ export const useBrowserStore = defineStore('browser', () => {
     if (!window.mbBrowser?.listProxyProfiles)
       throw new Error(translate('error.unavailable.proxyProfiles'))
     return unwrap(await window.mbBrowser.listProxyProfiles())
+  }
+
+  async function testProxyProfile(browserId: string): Promise<ProxyProfileTestResult> {
+    if (!window.mbBrowser?.testProxyProfile)
+      throw new Error(translate('error.unavailable.proxyProfiles'))
+    return unwrap(await window.mbBrowser.testProxyProfile(browserId))
   }
 
   function openConflictDialog(info: SyncConflictInfo, browserId: string, phase: 'launch' | 'stop'): void {
@@ -1239,6 +1256,7 @@ export const useBrowserStore = defineStore('browser', () => {
     uploadBrowserExtension,
     deleteBrowserExtension,
     listProxyProfiles,
+    testProxyProfile,
     messageAdmin,
     launchBrowser,
     batchStart,

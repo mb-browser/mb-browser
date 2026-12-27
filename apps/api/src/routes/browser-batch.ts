@@ -150,12 +150,12 @@ export function createBrowserBatchRouter(mode: BatchMode) {
           if (result.meta.changes === 0)
             throw new Error('Browser not found')
           // 与单个删除一致，异步清理 R2
-          c.executionCtx.waitUntil(purgeBrowserObjectsLogged(c.env.BROWSERS_BUCKET, id, requestLog(c)))
+          c.executionCtx.waitUntil(purgeBrowserObjectsLogged(c.env.STORAGE, id, requestLog(c)))
         }
         else if (action === 'clone') {
           const prefix = payload.namePrefix?.trim()
           await cloneBrowserFromSource(
-            c.env.BROWSERS_BUCKET,
+            c.env.STORAGE,
             c.env.DB,
             id,
             prefix ? { name: `${prefix} ${id.slice(0, 8)}` } : {},

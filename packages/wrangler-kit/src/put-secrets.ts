@@ -11,8 +11,6 @@ export interface PutSecretsOptions {
   readConfigEncryptionKey: () => Promise<string>
   /** 首个管理员口令；从环境变量 INITIAL_ADMIN_PASSWORD 读取（不走 argv，避免进 shell 历史）。 */
   initialAdminPassword?: string
-  /** Admin 同源代理与 Worker 共享的 secret；从环境变量 PROXY_SHARED_SECRET 读取，Pages 侧由 deploy-admin 上传同一个值。 */
-  proxySharedSecret?: string
   rotate?: string[]
   yes?: boolean
 }
@@ -108,7 +106,6 @@ export async function putSecrets(
     rotate,
     configEncryptionKey,
     initialAdminPassword: options.initialAdminPassword,
-    proxySharedSecret: options.proxySharedSecret,
     generateJwt: generateSecret,
   })
   if (plan.errors.length > 0) {
@@ -146,15 +143,10 @@ export async function putSecrets(
     messages.push('  rerun with INITIAL_ADMIN_PASSWORD=... pnpm cf:put-secrets before first login.')
   }
 
-  if (!options.proxySharedSecret?.trim() && !existing.includes('PROXY_SHARED_SECRET')) {
-    messages.push('PROXY_SHARED_SECRET: skipped (env not set). Without it the Worker cannot see real client IPs behind the Admin proxy —')
-    messages.push('  generate one (e.g. `openssl rand -base64 32`) and pass the same value to both: PROXY_SHARED_SECRET=... pnpm cf:put-secrets, then PROXY_SHARED_SECRET=... pnpm deploy:admin ...')
-  }
-
   if (plan.uploads.some(upload => upload.name === 'CONFIG_ENCRYPTION_KEY')) {
     messages.push('')
     messages.push('Keep CONFIG_ENCRYPTION_KEY in your password manager — it is not stored locally.')
-    messages.push('Set it before saving R2 credentials in Admin → Cloudflare.')
+    messages.push('Set it before saving storage credentials in Admin → Object storage.')
   }
 
   return { ok: true, messages }

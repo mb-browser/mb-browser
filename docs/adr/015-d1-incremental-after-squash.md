@@ -3,6 +3,7 @@
 - **状态**：已接受
 - **修订**：[ADR-012](./012-d1-schema-squash.md) §1（「升级须重置 D1」仅适用于 012 落地窗口）
 - **修订**：`0001` 重新吸收 `0002`–`0008`（第二次 rebaseline，发布前无需兼容旧数据）；此后从 `0002_*.sql` 重新递增
+- **被修订**：[ADR-025](./025-self-host-first-deployment.md) §3（新增 `migrations-pg/`，SQLite / PostgreSQL 迁移按编号成对提交）
 
 ## 背景
 

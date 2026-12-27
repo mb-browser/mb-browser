@@ -1,7 +1,8 @@
 import type { BrowserSyncHead, BrowserSyncStatus } from '@mb-browser/shared'
 import { bundleKey, readSyncHead, syncObjectsPrefix, syncVersionsPrefix } from './sync-keys.js'
+import type { ObjectStore, StoredObject } from '../ports/object-store.js'
 
-async function countPrefix(bucket: R2Bucket, prefix: string): Promise<number> {
+async function countPrefix(bucket: ObjectStore, prefix: string): Promise<number> {
   let count = 0
   let cursor: string | undefined
   do {
@@ -13,7 +14,7 @@ async function countPrefix(bucket: R2Bucket, prefix: string): Promise<number> {
 }
 
 export async function buildBrowserSyncStatus(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   browserId: string,
 ): Promise<BrowserSyncStatus> {
   const head = await readSyncHead(bucket, browserId)
@@ -41,7 +42,7 @@ export async function buildBrowserSyncStatus(
  * 有版本标记时直接比对 head；无标记（或 'unknown'）的 bundle 来自客户端全量上传（先传 bundle 再 push，拿不到版本号）：
  * head 为 full 视为同步，head 为 delta 且 bundle 早于 head 则落后。
  */
-function isBundleStale(head: BrowserSyncHead | null, bundle: R2Object | null, bundleVersion: string | null): boolean {
+function isBundleStale(head: BrowserSyncHead | null, bundle: StoredObject | null, bundleVersion: string | null): boolean {
   if (!head)
     return false
   if (!bundle)

@@ -131,6 +131,7 @@ async function stopAllAndLogout(options?: { skipSync?: boolean }): Promise<void>
         type="button"
         class="mb-user-dropdown-item"
         role="menuitem"
+        data-testid="user-settings"
         @click="openSettings"
       >
         <span class="i-carbon-settings size-4" aria-hidden="true" />

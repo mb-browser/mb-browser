@@ -1,4 +1,18 @@
-import { getAppSetting, setAppSetting } from './app-settings.js'
+import {
+  BACKUP_RETAIN_MS,
+  isExpiredStampedBackupPrefix,
+  listAllKeys,
+  pruneStampedBackups,
+  stampedBackupPrefix,
+  stampedBackupPrefixToMs,
+} from './backup-prefix.js'
+import type { DatabaseBackup, DatabaseBackupResult } from '../ports/database-backup.js'
+import type { ObjectStore } from '../ports/object-store.js'
+
+/**
+ * 通用数据库备份：白名单表逐页导出 JSON（任何 D1 形状的库都适用，Cloudflare 入口默认）。
+ * 表白名单 / 排除表同时约束自建 SQLite 快照（sqlite-backup.ts 按 D1_BACKUP_EXCLUDED 清空表）。
+ */
 
 /** 表名白名单：仅允许常量中的表进入 SELECT，禁止拼接用户输入。 */
 export const D1_BACKUP_TABLES = [
@@ -9,7 +23,7 @@ export const D1_BACKUP_TABLES = [
   'browser_groups',
   'browser_tag_definitions',
   'browser_tag_assignments',
-  'cloudflare_accounts',
+  'storage_targets',
   'geo_lookup_templates',
   'browser_snapshots',
   'browser_extensions',
@@ -77,97 +91,33 @@ export const D1_BACKUP_RESTORE_ORDER = [
   'sync_log',
   'admin_messages',
   'takeover_requests',
-  'cloudflare_accounts',
+  'storage_targets',
   'package_licenses',
   'package_license_activations',
   'package_license_launches',
 ] as const
 
-export const D1_BACKUP_RETAIN_MS = 30 * 24 * 60 * 60 * 1000
+export const D1_BACKUP_RETAIN_MS = BACKUP_RETAIN_MS
 
-export const D1_BACKUP_LAST_AT_KEY = 'd1_backup_last_at'
-export const D1_BACKUP_LAST_OK_KEY = 'd1_backup_last_ok'
+export const D1_BACKUP_ROOT = 'backups/d1/'
 
-const BACKUP_ROOT = 'backups/d1/'
+export type D1BackupResult = DatabaseBackupResult
 
-export interface D1BackupResult {
-  ok: boolean
-  prefix: string
-  tables: string[]
-  rowCounts: Record<string, number>
-  error?: string
-}
-
-/** ISO 中 `:` / `.` 对部分对象存储不友好，统一换成 `-`。 */
 export function backupObjectPrefix(now: Date): string {
-  const stamp = now.toISOString().replace(/[:.]/g, '-')
-  return `${BACKUP_ROOT}${stamp}/`
+  return stampedBackupPrefix(D1_BACKUP_ROOT, now)
 }
 
-/** 将 `backups/d1/{sanitized-iso}/` 解析回 epoch ms；无法解析则返回 null。 */
 export function backupPrefixToMs(prefix: string): number | null {
-  const match = prefix.match(/^backups\/d1\/(\d{4}-\d{2}-\d{2}T\d{2})-(\d{2})-(\d{2})-(\d{3}Z)\/?$/)
-  if (!match)
-    return null
-  const iso = `${match[1]}:${match[2]}:${match[3]}.${match[4]}`
-  const ms = Date.parse(iso)
-  return Number.isFinite(ms) ? ms : null
+  return stampedBackupPrefixToMs(D1_BACKUP_ROOT, prefix)
 }
 
 /** 只有合法备份前缀才可能过期；未知目录/手工备份一律不删。 */
-export function isExpiredBackupPrefix(
-  prefix: string,
-  nowMs: number,
-  retainMs: number = D1_BACKUP_RETAIN_MS,
-): boolean {
-  const createdMs = backupPrefixToMs(prefix)
-  if (createdMs == null)
-    return false
-  return nowMs - createdMs > retainMs
+export function isExpiredBackupPrefix(prefix: string, nowMs: number, retainMs: number = D1_BACKUP_RETAIN_MS): boolean {
+  return isExpiredStampedBackupPrefix(D1_BACKUP_ROOT, prefix, nowMs, retainMs)
 }
 
-function uniqueBackupPrefixes(keys: string[]): string[] {
-  const prefixes = new Set<string>()
-  for (const key of keys) {
-    if (!key.startsWith(BACKUP_ROOT))
-      continue
-    const rest = key.slice(BACKUP_ROOT.length)
-    const slash = rest.indexOf('/')
-    if (slash <= 0)
-      continue
-    prefixes.add(`${BACKUP_ROOT}${rest.slice(0, slash + 1)}`)
-  }
-  return [...prefixes]
-}
-
-async function listAllKeys(bucket: R2Bucket, prefix: string): Promise<string[]> {
-  const keys: string[] = []
-  let cursor: string | undefined
-  do {
-    const page = await bucket.list({ prefix, cursor, limit: 1000 })
-    for (const obj of page.objects)
-      keys.push(obj.key)
-    cursor = page.truncated ? page.cursor : undefined
-  } while (cursor)
-  return keys
-}
-
-export async function pruneD1Backups(
-  bucket: R2Bucket,
-  nowMs: number,
-  retainMs: number = D1_BACKUP_RETAIN_MS,
-): Promise<{ deleted: number }> {
-  const keys = await listAllKeys(bucket, BACKUP_ROOT)
-  const expired = uniqueBackupPrefixes(keys).filter(p => isExpiredBackupPrefix(p, nowMs, retainMs))
-  let deleted = 0
-  for (const prefix of expired) {
-    const under = keys.filter(k => k.startsWith(prefix))
-    for (const key of under) {
-      await bucket.delete(key)
-      deleted++
-    }
-  }
-  return { deleted }
+export function pruneD1Backups(bucket: ObjectStore, nowMs: number, retainMs: number = D1_BACKUP_RETAIN_MS): Promise<{ deleted: number }> {
+  return pruneStampedBackups(bucket, D1_BACKUP_ROOT, nowMs, retainMs)
 }
 
 /**
@@ -176,7 +126,7 @@ export async function pruneD1Backups(
  * 会显式报缺失，而不是静默只恢复第一页。
  */
 async function dumpTablePaged(
-  env: { DB: D1Database, BROWSERS_BUCKET: R2Bucket },
+  env: { DB: D1Database, STORAGE: ObjectStore },
   prefix: string,
   table: string,
 ): Promise<{ rowCount: number, shards: string[] }> {
@@ -193,7 +143,7 @@ async function dumpTablePaged(
     const hasMore = fetched.length > D1_BACKUP_PAGE_SIZE
     const rows = hasMore ? fetched.slice(0, D1_BACKUP_PAGE_SIZE) : fetched
     const name = page === 1 && !hasMore ? `${table}.json` : `${table}.${String(page).padStart(4, '0')}.json`
-    await env.BROWSERS_BUCKET.put(
+    await env.STORAGE.put(
       `${prefix}${name}`,
       JSON.stringify(rows.map(({ __mb_rowid: _rowid, ...row }) => row)),
       { httpMetadata: { contentType: 'application/json' } },
@@ -210,7 +160,7 @@ async function dumpTablePaged(
 export async function runD1Backup(
   env: {
     DB: D1Database
-    BROWSERS_BUCKET: R2Bucket
+    STORAGE: ObjectStore
   },
   now: Date = new Date(),
 ): Promise<D1BackupResult> {
@@ -238,14 +188,11 @@ export async function runD1Backup(
       shards,
       ok: true,
     }
-    await env.BROWSERS_BUCKET.put(
+    await env.STORAGE.put(
       `${prefix}manifest.json`,
       JSON.stringify(manifest),
       { httpMetadata: { contentType: 'application/json' } },
     )
-
-    await setAppSetting(env.DB, D1_BACKUP_LAST_AT_KEY, createdAt)
-    await setAppSetting(env.DB, D1_BACKUP_LAST_OK_KEY, '1')
 
     return { ok: true, prefix, tables, rowCounts }
   }
@@ -253,13 +200,13 @@ export async function runD1Backup(
     const error = err instanceof Error ? err.message : String(err)
     // 部分 put 后失败：尽量删掉不完整表文件，并留下 ok:false manifest（恢复须 ok:true）
     try {
-      const keys = await listAllKeys(env.BROWSERS_BUCKET, prefix)
+      const keys = await listAllKeys(env.STORAGE, prefix)
       for (const key of keys) {
         if (key === `${prefix}manifest.json`)
           continue
-        await env.BROWSERS_BUCKET.delete(key)
+        await env.STORAGE.delete(key)
       }
-      await env.BROWSERS_BUCKET.put(
+      await env.STORAGE.put(
         `${prefix}manifest.json`,
         JSON.stringify({
           createdAt,
@@ -274,19 +221,13 @@ export async function runD1Backup(
     catch {
       // 清理/失败 manifest 尽力而为
     }
-    try {
-      await setAppSetting(env.DB, D1_BACKUP_LAST_OK_KEY, '0')
-    }
-    catch {
-      // 写入失败标记失败时仍返回结果
-    }
     return { ok: false, prefix, tables, rowCounts, error }
   }
 }
 
-export async function getD1BackupStatus(db: D1Database): Promise<{ lastAt: string | null, lastOk: boolean | null }> {
-  const lastAt = await getAppSetting(db, D1_BACKUP_LAST_AT_KEY)
-  const lastOkRaw = await getAppSetting(db, D1_BACKUP_LAST_OK_KEY)
-  const lastOk = lastOkRaw == null ? null : lastOkRaw === '1'
-  return { lastAt, lastOk }
+export function d1JsonBackup(db: D1Database, store: ObjectStore): DatabaseBackup {
+  return {
+    run: now => runD1Backup({ DB: db, STORAGE: store }, now),
+    prune: nowMs => pruneD1Backups(store, nowMs),
+  }
 }

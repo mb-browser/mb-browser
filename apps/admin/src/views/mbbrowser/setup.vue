@@ -59,8 +59,8 @@ const backupSummary = computed(() => {
   return t('mbbrowser.setup.backup.summary', { at: backupLastAt.value, ok: okLabel })
 })
 
-/** 不阻塞 ready 的检查项：Worker proxy 可用、备份新鲜度由 Setup 单独提示。 */
-const OPTIONAL_CHECK_IDS = new Set(['r2_direct', 'd1_backup'])
+/** 不阻塞 ready 的检查项：中转上传可用、备份新鲜度由 Setup 单独提示。 */
+const OPTIONAL_CHECK_IDS = new Set(['storage_upload', 'db_backup'])
 const failedChecks = computed(() => (status.value?.checks ?? []).filter(item => !item.ok))
 const failedOptionalChecks = computed(() =>
   failedChecks.value.filter(item => OPTIONAL_CHECK_IDS.has(item.id)),
@@ -472,10 +472,10 @@ onMounted(refreshAll)
         {{ t('mbbrowser.setup.nextSteps.title') }}
       </p>
       <ul class="list-disc space-y-1 pl-5">
-        <li>{{ t('mbbrowser.setup.nextSteps.d1', { cmd: 'pnpm migrate:local / pnpm migrate:remote' }) }}</li>
-        <li>{{ t('mbbrowser.setup.nextSteps.cloudflare') }}</li>
+        <li>{{ t('mbbrowser.setup.nextSteps.database', { cmd: 'pnpm migrate:remote' }) }}</li>
+        <li>{{ t('mbbrowser.setup.nextSteps.storage') }}</li>
         <li>{{ t('mbbrowser.setup.nextSteps.secrets', { doc: 'docs/deployment.md' }) }}</li>
-        <li>{{ t('mbbrowser.setup.nextSteps.directR2', { cmd: 'pnpm test:r2' }) }}</li>
+        <li>{{ t('mbbrowser.setup.nextSteps.directUpload', { cmd: 'pnpm test:r2' }) }}</li>
       </ul>
     </div>
   </div>

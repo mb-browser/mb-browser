@@ -24,7 +24,8 @@ test.describe('admin production smoke', () => {
     const loginBody = await loginApi.json() as { success?: boolean }
     expect(loginBody.success).toBe(true)
 
-    await page.goto('/')
+    // Admin 挂在 /admin/ 下：用 ADMIN_URL 的 /admin/ 部分，而不是站点根（API）
+    await page.goto('/admin/')
     const userInput = page.locator('input[type="text"], input[autocomplete="username"]').first()
     await expect(userInput).toBeVisible({ timeout: 60_000 })
 

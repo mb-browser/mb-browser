@@ -65,6 +65,12 @@ function actionLabel(action: string): string {
   return te(key) ? t(key) : action
 }
 
+/** 读取代理凭据时 Desktop 带的用途（ADR-021 修订）：测试读取单独标出，与启动区分。 */
+function isProxyTestRead(entry: AdminAuditEntry): boolean {
+  return entry.action === 'proxy_credentials_read'
+    && entry.details?.purpose === 'test'
+}
+
 function formatDateValue(value: string | null | undefined): string {
   return formatDate(value, locale.value, t('mbbrowser.common.emDash'))
 }
@@ -195,10 +201,19 @@ onMounted(() => {
           {{ sourceLabel((row as AdminAuditEntry).source) }}
         </template>
       </el-table-column>
-      <el-table-column :label="t('mbbrowser.audit.table.action')" width="150">
+      <el-table-column :label="t('mbbrowser.audit.table.action')" width="190">
         <template #default="{ row }">
           <el-tag size="small" :type="actionTagType((row as AdminAuditEntry).action)">
             {{ actionLabel((row as AdminAuditEntry).action) }}
+          </el-tag>
+          <el-tag
+            v-if="isProxyTestRead(row as AdminAuditEntry)"
+            size="small"
+            type="info"
+            class="ml-1"
+            data-testid="admin-audit-proxy-test"
+          >
+            {{ t('mbbrowser.audit.proxyTestRead') }}
           </el-tag>
         </template>
       </el-table-column>

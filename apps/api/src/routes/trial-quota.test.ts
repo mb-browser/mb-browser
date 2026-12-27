@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { BrowserSyncVersion } from '@mb-browser/shared'
 import { createActorRouteHarness, type TestActor } from '../test/actor-route-harness.js'
-import { createMockR2Bucket } from '../test/mock-r2-bucket.js'
+import { createMockObjectStore } from '../test/mock-object-store.js'
 import { createSyncRouteHarness } from '../test/sync-route-harness.js'
 import { bundleKey, bundleStagingKey, syncHeadKey, syncObjectKey, syncVersionKey } from '../lib/sync-keys.js'
 import { measureBrowserStorageBytes } from '../lib/trial-storage.js'
@@ -13,6 +13,7 @@ import { browserConfigRouter } from './browser-config.js'
 import { proxyProfilesRouter } from './proxy-profiles.js'
 import { adminBrowserOwnerRouter } from './admin-browser-owner.js'
 import { browserSyncRouter } from './browser-sync.js'
+import type { ObjectStore } from '../ports/object-store.js'
 
 // ADR-023 §5：试用配额与能力开关（按 Browser owner 计）
 
@@ -28,12 +29,12 @@ function harness() {
     app.route('/api/proxy-profiles', proxyProfilesRouter)
     app.route('/api/admin/browsers', adminBrowserOwnerRouter)
   })
-  const bucket = createMockR2Bucket()
-  ;(h.env as unknown as { BROWSERS_BUCKET: R2Bucket }).BROWSERS_BUCKET = bucket
+  const bucket = createMockObjectStore()
+  ;(h.env as unknown as { STORAGE: ObjectStore }).STORAGE = bucket
   const makeTrial = (actor: TestActor, expiresAt = FUTURE()) =>
     h.d1.raw.prepare('UPDATE users SET trial_expires_at = ? WHERE id = ?').run(expiresAt, actor.sub)
   const setting = (key: string, value: string) =>
-    h.d1.raw.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').run(key, value)
+    h.d1.raw.prepare('INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value').run(key, value)
   return { ...h, bucket, makeTrial, setting }
 }
 
@@ -253,7 +254,7 @@ describe('sync push storage quota', () => {
 
 describe('measureBrowserStorageBytes', () => {
   it('counts head-referenced objects, bundle and metadata; skips staging, snapshots and unreferenced objects', async () => {
-    const bucket = createMockR2Bucket()
+    const bucket = createMockObjectStore()
     await bucket.put(syncVersionKey('m1', VID), JSON.stringify(version(VID, { a: { hash: HASH_A, size: 1 } })))
     await bucket.put(syncHeadKey('m1'), JSON.stringify({ version: VID }))
     await bucket.put(syncObjectKey('m1', HASH_A), new Uint8Array(10))

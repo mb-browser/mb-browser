@@ -1,13 +1,13 @@
 import { Hono } from 'hono'
 import { API_ROUTES, INSTANCE_LIST_DEFAULT_LIMIT, INSTANCE_LIST_MAX_LIMIT } from '@mb-browser/shared'
 import { describe, expect, it } from 'vitest'
-import { createSqliteD1 } from '../test/sqlite-d1.js'
+import { createTestD1 } from '../test/sqlite-d1.js'
 import { instancesRouter } from './instances.js'
 
 /** GET /api/instances 分页上限。 */
 function setup(count: number) {
-  const d1 = createSqliteD1()
-  d1.raw.prepare(`INSERT INTO browsers (id, name, r2_prefix, created_at, updated_at) VALUES ('b1','b1','browsers/b1','','')`).run()
+  const d1 = createTestD1()
+  d1.raw.prepare(`INSERT INTO browsers (id, name, storage_prefix, created_at, updated_at) VALUES ('b1','b1','browsers/b1','','')`).run()
   const insert = d1.raw.prepare(
     `INSERT INTO instances (id, browser_id, machine_id, platform, status, last_heartbeat_at, created_at, updated_at)
      VALUES (?, 'b1', 'm', 'linux', 'stopped', ?, '', '')`,

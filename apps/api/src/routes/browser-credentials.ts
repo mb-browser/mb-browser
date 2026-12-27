@@ -15,9 +15,9 @@ import type {
   UploadCredentialsRequest,
   UploadableObjectName,
 } from '@mb-browser/shared'
-import { resolveAccountForBrowser } from '../lib/cloudflare-accounts.js'
+import { resolveStorageTargetForBrowser } from '../lib/storage-targets.js'
 import { requireBrowserAccess } from '../lib/browser-access.js'
-import { presignObjects } from '../lib/r2-presign.js'
+import { presignObjects } from '../lib/presign.js'
 import { insertSyncLog } from '../lib/sync-log.js'
 import { bundleKey, manifestKey, storageStateKey } from '../lib/sync-keys.js'
 import { apiError, parseJsonObject } from '../lib/http.js'
@@ -102,30 +102,18 @@ browserCredentialsRouter.post('/:id/upload-credentials', async (c) => {
   if (objects.includes('storage-state.json') && !await isSyncLockHolder(c.env.DB, browserId, c.req.header('X-Instance-Id'), c.get('authUser')?.sub))
     return apiError(c, 409, 'lock_not_held', 'Sync lock is not held by this instance')
 
-  const account = await resolveAccountForBrowser(c.env.DB, browserId, configEncryptionKey(c.env))
-  if (!account)
-    return c.json({ error: 'No Cloudflare account configured' }, 503)
+  const target = await resolveStorageTargetForBrowser(c.env.DB, browserId, configEncryptionKey(c.env))
+  if (!target)
+    return c.json({ error: 'No storage target configured' }, 503)
 
-  if (account.use_worker_proxy === 1) {
-    const response: StorageCredentialsResponse = {
-      mode: 'worker_proxy',
-      accountId: account.account_id,
-      bucket: account.r2_bucket,
-      r2Prefix: account.r2_prefix,
-      objects: {},
-    }
+  if (target.upload_mode === 'proxy') {
+    const response: StorageCredentialsResponse = { mode: 'proxy', bucket: target.bucket, prefix: target.prefix, objects: {} }
     return c.json(response)
   }
 
   try {
-    const signed = await presignObjects(account, browserId, objects, 'PUT')
-    const response: StorageCredentialsResponse = {
-      mode: 'presigned',
-      accountId: account.account_id,
-      bucket: account.r2_bucket,
-      r2Prefix: account.r2_prefix,
-      objects: signed,
-    }
+    const signed = await presignObjects(target, browserId, objects, 'PUT')
+    const response: StorageCredentialsResponse = { mode: 'direct', bucket: target.bucket, prefix: target.prefix, objects: signed }
     return c.json(response)
   }
   catch (err) {
@@ -144,30 +132,18 @@ browserCredentialsRouter.post('/:id/download-credentials', async (c) => {
   if (!browser)
     return c.json({ error: 'Browser not found' }, 404)
 
-  const account = await resolveAccountForBrowser(c.env.DB, browserId, configEncryptionKey(c.env))
-  if (!account)
-    return c.json({ error: 'No Cloudflare account configured' }, 503)
+  const target = await resolveStorageTargetForBrowser(c.env.DB, browserId, configEncryptionKey(c.env))
+  if (!target)
+    return c.json({ error: 'No storage target configured' }, 503)
 
-  if (account.use_worker_proxy === 1) {
-    const response: StorageCredentialsResponse = {
-      mode: 'worker_proxy',
-      accountId: account.account_id,
-      bucket: account.r2_bucket,
-      r2Prefix: account.r2_prefix,
-      objects: {},
-    }
+  if (target.upload_mode === 'proxy') {
+    const response: StorageCredentialsResponse = { mode: 'proxy', bucket: target.bucket, prefix: target.prefix, objects: {} }
     return c.json(response)
   }
 
   try {
-    const signed = await presignObjects(account, browserId, objects, 'GET')
-    const response: StorageCredentialsResponse = {
-      mode: 'presigned',
-      accountId: account.account_id,
-      bucket: account.r2_bucket,
-      r2Prefix: account.r2_prefix,
-      objects: signed,
-    }
+    const signed = await presignObjects(target, browserId, objects, 'GET')
+    const response: StorageCredentialsResponse = { mode: 'direct', bucket: target.bucket, prefix: target.prefix, objects: signed }
     return c.json(response)
   }
   catch (err) {
@@ -193,7 +169,7 @@ browserCredentialsRouter.post('/:id/sync-complete', async (c) => {
   if (!browser)
     return c.json({ error: 'Browser not found' }, 404)
 
-  const existing = await c.env.BROWSERS_BUCKET.get(manifestKey(browserId))
+  const existing = await c.env.STORAGE.get(manifestKey(browserId))
   const manifest: BrowserManifest = existing
     ? await existing.json() as BrowserManifest
     : {
@@ -210,11 +186,11 @@ browserCredentialsRouter.post('/:id/sync-complete', async (c) => {
     manifest.storageStateUpdatedAt = now
   manifest.updatedAt = now
 
-  await c.env.BROWSERS_BUCKET.put(manifestKey(browserId), JSON.stringify(manifest), {
+  await c.env.STORAGE.put(manifestKey(browserId), JSON.stringify(manifest), {
     httpMetadata: { contentType: 'application/json' },
   })
 
-  // 与 worker_proxy 模式的 PUT storage-state 记同样的 detail（同步成功分界不认它）
+  // 与 proxy 模式的 PUT storage-state 记同样的 detail（同步成功分界不认它）
   c.executionCtx.waitUntil(
     logSyncAction(c.env.DB, browserId, instanceId, 'upload', uploaded.map(name => name === 'storage-state.json' ? 'storage-state' : name).join(',')),
   )

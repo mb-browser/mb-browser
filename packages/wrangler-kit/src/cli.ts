@@ -2,7 +2,6 @@
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
 import { bootstrap } from './bootstrap.js'
-import { deployAdmin, parseSameOriginProxyEnv } from './deploy-admin.js'
 import { deployCheck } from './deploy-check.js'
 import { putSecrets } from './put-secrets.js'
 import { putLicenseSecrets } from './put-license-secrets.js'
@@ -13,7 +12,6 @@ import { MissingAccountIdError, whoami } from './wrangler.js'
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(__dirname, '../../..')
 const apiCwd = resolve(repoRoot, 'apps/api')
-const adminCwd = resolve(repoRoot, 'apps/admin')
 
 const command = process.argv[2]
 
@@ -52,7 +50,6 @@ async function main() {
       const result = await putSecrets(apiCwd, {
         readConfigEncryptionKey: () => readValueFromEnvOrStdin('CONFIG_ENCRYPTION_KEY'),
         initialAdminPassword: process.env.INITIAL_ADMIN_PASSWORD,
-        proxySharedSecret: process.env.PROXY_SHARED_SECRET,
         rotate: flags.rotate,
         yes: flags.yes,
       })
@@ -75,37 +72,10 @@ async function main() {
         process.exit(1)
       break
     }
-    case 'deploy-admin': {
-      const apiBaseUrl = process.argv[3]
-      const projectName = process.argv[4]
-      const branch = process.argv[5]
-      let sameOriginProxy: boolean
-      try {
-        sameOriginProxy = parseSameOriginProxyEnv(process.env.SAME_ORIGIN_PROXY)
-      }
-      catch (err) {
-        console.error(err instanceof Error ? err.message : String(err))
-        process.exit(1)
-      }
-      const result = await deployAdmin(repoRoot, adminCwd, {
-        apiBaseUrl: apiBaseUrl ?? '',
-        projectName,
-        projectNameEnv: process.env.MB_ADMIN_PAGES_PROJECT,
-        branch,
-        sameOriginProxy,
-        proxySharedSecret: process.env.PROXY_SHARED_SECRET,
-      })
-      for (const msg of result.messages)
-        console.log(msg)
-      if (!result.ok)
-        process.exit(1)
-      break
-    }
     default:
-      console.error('Usage: mb-wrangler <whoami|bootstrap|deploy-check|put-secrets|put-license-secrets|deploy-admin>')
-      console.error('  put-secrets [--rotate NAME] [--yes]          — CONFIG_ENCRYPTION_KEY from env or stdin; optional env INITIAL_ADMIN_PASSWORD / PROXY_SHARED_SECRET; existing secrets are skipped')
+      console.error('Usage: mb-wrangler <whoami|bootstrap|deploy-check|put-secrets|put-license-secrets>')
+      console.error('  put-secrets [--rotate NAME] [--yes]          — CONFIG_ENCRYPTION_KEY from env or stdin; optional env INITIAL_ADMIN_PASSWORD; existing secrets are skipped')
       console.error('  put-license-secrets [--rotate NAME] [--yes]  — ADR-022 KEK / pepper / signing key; existing secrets are skipped')
-      console.error('  deploy-admin <API_BASE_URL> [PAGES_PROJECT] [BRANCH]   (PAGES_PROJECT falls back to env MB_ADMIN_PAGES_PROJECT, then name in apps/admin/wrangler.toml; env SAME_ORIGIN_PROXY=0 → direct Worker; env PROXY_SHARED_SECRET → forward real client IPs)')
       process.exit(1)
   }
 }

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { ExportBrowserPackageLicenseInput, RendererSettings, RendererSettingsUpdate, RunningInstance } from '@mb-browser/core'
+import type { DesktopServerInfo, ExportBrowserPackageLicenseInput, RendererSettings, RendererSettingsUpdate, RunningInstance, ServerProbeResult } from '@mb-browser/core'
 import type {
   AdminMessage,
   AdminMessageInput,
@@ -20,6 +20,8 @@ import type {
   OAuthProvider,
   OAuthProvidersResponse,
   ProxyProfileSummary,
+  ProxyProfileTestResult,
+  RuntimeEnvironmentStatus,
   SyncConflictInfo,
   TakeoverLatestResult,
   TakeoverRequest,
@@ -35,6 +37,14 @@ export interface AuthSession {
   apiBaseUrl: string
   username?: string
   expiresAt?: number
+}
+
+export type { DesktopServerInfo, ServerProbeResult }
+
+/** 切换服务器的结果：会话已清空，renderer 回到登录页。 */
+export interface ServerSwitchResult {
+  session: AuthSession
+  server: DesktopServerInfo
 }
 
 /** 结构化的 IPC 错误（Electron 直接 throw 会丢失 status/code/conflict）。 */
@@ -132,6 +142,9 @@ const api = {
   // ADR-021：代理档案（仅列表；增删改在 Admin）
   listProxyProfiles: (): Promise<IpcResult<ProxyProfileSummary[]>> =>
     ipcRenderer.invoke('browsers:proxy-profiles-list'),
+  /** 临时起内核、经节点查一次出口；测的是该 Browser 已保存的绑定档案。 */
+  testProxyProfile: (browserId: string): Promise<IpcResult<ProxyProfileTestResult>> =>
+    ipcRenderer.invoke('browsers:proxy-test', browserId),
   getMyInbox: (limit?: number): Promise<UserInboxMessage[]> =>
     ipcRenderer.invoke('inbox:list', limit),
   getMyInboxUnreadCount: (): Promise<number> =>
@@ -243,6 +256,9 @@ const api = {
   updateSettings: (partial: RendererSettingsUpdate) =>
     ipcRenderer.invoke('settings:update', partial) as Promise<RendererSettings>,
   testApiConnection: () => ipcRenderer.invoke('settings:test'),
+  /** 本机代理内核 / 浏览器内核的文件与校验状态（设置面板）。 */
+  getRuntimeStatus: (): Promise<IpcResult<RuntimeEnvironmentStatus>> =>
+    ipcRenderer.invoke('runtime:status'),
   getClientConfig: () => ipcRenderer.invoke('clientConfig:get'),
   refreshClientConfig: () => ipcRenderer.invoke('clientConfig:refresh'),
   openLogsFolder: () => ipcRenderer.invoke('logs:open-folder') as Promise<{ ok: true, path: string }>,
@@ -295,6 +311,15 @@ const api = {
    */
   logout: (options?: { stopInstances?: boolean, skipSync?: boolean, sessionExpired?: boolean }): Promise<IpcResult<AuthSession>> =>
     ipcRenderer.invoke('auth:logout', options),
+  /** ADR-025 §7：当前连接的服务器（构建期默认或用户自选）。 */
+  getServerInfo: (): Promise<DesktopServerInfo> => ipcRenderer.invoke('server:info'),
+  /** 校验地址可达且是本产品服务端；失败码 server_<原因>（invalid / insecure_public / unreachable / timeout / not_mb_browser …）。 */
+  probeServer: (url: string): Promise<IpcResult<ServerProbeResult>> => ipcRenderer.invoke('server:probe', url),
+  /**
+   * 切换服务器（null = 恢复构建期默认）。主进程会再校验一次，并清空本机会话；
+   * 有运行中实例 → `instances_running`。
+   */
+  switchServer: (url: string | null): Promise<IpcResult<ServerSwitchResult>> => ipcRenderer.invoke('server:switch', url),
   getUserPreferences: (): Promise<{ preferences: import('@mb-browser/shared').UserPreferences }> =>
     ipcRenderer.invoke('preferences:get'),
   patchUserPreferences: (

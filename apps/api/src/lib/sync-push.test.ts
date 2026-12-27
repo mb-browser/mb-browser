@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { BrowserSyncHead, BrowserSyncVersion } from '@mb-browser/shared'
-import { createMockR2Bucket } from '../test/mock-r2-bucket.js'
+import { createMockObjectStore } from '../test/mock-object-store.js'
 import { syncObjectKey, writeSyncVersion } from './sync-keys.js'
 import { checkSyncPushStorage, validateSyncPush, validateSyncPushPayload } from './sync-push.js'
 
@@ -154,7 +154,7 @@ describe('validateSyncPushPayload', () => {
 
 describe('checkSyncPushStorage', () => {
   async function seed() {
-    const bucket = createMockR2Bucket()
+    const bucket = createMockObjectStore()
     const parent = makeVersion({
       version: PARENT,
       parentVersion: null,

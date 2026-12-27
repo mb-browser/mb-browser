@@ -37,7 +37,7 @@ export const multipleTabsKey = "multiple-tabs";
 /**
  * 获取`token`。
  * token 只存 localStorage（`user-info`）。原先还写一份非 HttpOnly cookie，
- * 既不比 localStorage 安全，又会随每个同源请求发给 Pages，故去掉。
+ * 既不比 localStorage 安全，又会随每个同源请求发给服务端，故去掉。
  */
 export function getToken(): DataInfo<number> {
   return storageLocal().getItem<DataInfo<number>>(userKey);

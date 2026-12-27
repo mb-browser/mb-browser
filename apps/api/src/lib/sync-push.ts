@@ -1,6 +1,7 @@
 import { isSafeSyncRelPath } from '@mb-browser/shared'
 import type { BrowserSyncHead, BrowserSyncVersion } from '@mb-browser/shared'
 import { syncObjectKey, syncVersionKey } from './sync-keys.js'
+import type { ObjectStore } from '../ports/object-store.js'
 
 export type SyncPushCheckResult =
   | { ok: true }
@@ -120,7 +121,7 @@ export type SyncPushStorageResult =
  * 只看变化部分，避免大 manifest 触发子请求上限。
  */
 export async function checkSyncPushStorage(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   browserId: string,
   version: BrowserSyncVersion,
 ): Promise<SyncPushStorageResult> {

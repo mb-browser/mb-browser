@@ -8,6 +8,7 @@ import type {
   AdminLockView,
   BrowserExtensionSummary,
   BrowserProxyProfileResponse,
+  ProxyCredentialsReadPurpose,
   ProxyProfileInput,
   ProxyProfileDetail,
   ProxyProfileGrant,
@@ -46,6 +47,8 @@ import {
   API_ROUTES,
   type ApiError,
   type ClientConfig,
+  type StorageTargetInput,
+  type StorageTargetPublic,
   type AdminMetrics,
   type AppLogListQuery,
   type AppLogListResponse,
@@ -60,8 +63,6 @@ import {
   type AdminUserUpdateInput,
   type ChangePasswordInput,
   type CurrentUserResponse,
-  type CloudflareAccountInput,
-  type CloudflareAccountPublic,
   type CreateBrowserInput,
   type DesktopCrashReport,
   type HeartbeatInput,
@@ -750,32 +751,32 @@ export class ApiClient {
     return res.arrayBuffer()
   }
 
-  listCloudflareAccounts(): Promise<CloudflareAccountPublic[]> {
-    return this.request(API_ROUTES.admin.cloudflareAccounts.list)
+  listStorageTargets(): Promise<StorageTargetPublic[]> {
+    return this.request(API_ROUTES.admin.storageTargets.list)
   }
 
-  createCloudflareAccount(input: CloudflareAccountInput): Promise<CloudflareAccountPublic> {
-    return this.request(API_ROUTES.admin.cloudflareAccounts.create, {
+  createStorageTarget(input: StorageTargetInput): Promise<StorageTargetPublic> {
+    return this.request(API_ROUTES.admin.storageTargets.create, {
       method: 'POST',
       headers: this.headers('application/json'),
       body: JSON.stringify(input),
     })
   }
 
-  getCloudflareAccount(id: string): Promise<CloudflareAccountPublic> {
-    return this.request(API_ROUTES.admin.cloudflareAccounts.get(id))
+  getStorageTarget(id: string): Promise<StorageTargetPublic> {
+    return this.request(API_ROUTES.admin.storageTargets.get(id))
   }
 
-  updateCloudflareAccount(id: string, input: Partial<CloudflareAccountInput>): Promise<CloudflareAccountPublic> {
-    return this.request(API_ROUTES.admin.cloudflareAccounts.update(id), {
+  updateStorageTarget(id: string, input: Partial<StorageTargetInput>): Promise<StorageTargetPublic> {
+    return this.request(API_ROUTES.admin.storageTargets.update(id), {
       method: 'PUT',
       headers: this.headers('application/json'),
       body: JSON.stringify(input),
     })
   }
 
-  deleteCloudflareAccount(id: string): Promise<{ ok: boolean }> {
-    return this.request(API_ROUTES.admin.cloudflareAccounts.delete(id), { method: 'DELETE' })
+  deleteStorageTarget(id: string): Promise<{ ok: boolean }> {
+    return this.request(API_ROUTES.admin.storageTargets.delete(id), { method: 'DELETE' })
   }
 
   listAdminGeoLookupTemplates(): Promise<GeoLookupTemplate[]> {
@@ -902,9 +903,15 @@ export class ApiClient {
   }
 
   /** ADR-021：读取 Browser 绑定的代理档案（含密钥）；404 → null。 */
-  async getBrowserProxyProfile(browserId: string): Promise<BrowserProxyProfileResponse | null> {
+  /** `purpose` 只进服务端审计（启动 / 测试），默认 launch。 */
+  async getBrowserProxyProfile(
+    browserId: string,
+    options: { purpose?: ProxyCredentialsReadPurpose } = {},
+  ): Promise<BrowserProxyProfileResponse | null> {
+    const route = API_ROUTES.browsers.proxyProfile(browserId)
+    const path = options.purpose && options.purpose !== 'launch' ? `${route}?purpose=${options.purpose}` : route
     try {
-      return await this.request<BrowserProxyProfileResponse>(API_ROUTES.browsers.proxyProfile(browserId))
+      return await this.request<BrowserProxyProfileResponse>(path)
     }
     catch (err) {
       if (err instanceof ApiHttpError && err.status === 404)
@@ -931,7 +938,7 @@ export class ApiClient {
     })
   }
 
-  /** worker_proxy 模式的 staging 字节上传（presigned 模式不走这里）。 */
+  /** proxy 模式的 staging 字节上传（direct 模式不走这里）。 */
   async uploadExtensionStaging(
     browserId: string,
     originalSha256: string,

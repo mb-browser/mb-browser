@@ -94,7 +94,7 @@ API_PASSWORD=IgNDM84KjGxrcWyT pnpm cli login admin
 |------|------|------|
 | **推荐（开发/运维）** | `pnpm cli <子命令>` | 在仓库根目录，无需全局安装 |
 | **可选（全局）** | `mb-browser <子命令>` | 在 `packages/cli` 执行 `pnpm link --global` 后 |
-| **Desktop** | Settings 界面 | 与 CLI 共用 `~/.mb-browser/settings.json` 的非会话设置（`apiBaseUrl` 除外：Desktop 只用构建期地址）；登录会话各自独立（CLI 在 `cli-session.json`），不必单独装 CLI |
+| **Desktop** | Settings 界面 | 与 CLI 共用 `~/.mb-browser/settings.json` 的非会话设置（`apiBaseUrl` 除外：Desktop 用构建期地址或用户选择的自建服务器 `serverUrl`）；登录会话各自独立（CLI 在 `cli-session.json`），不必单独装 CLI |
 
 配置文件：`~/.mb-browser/settings.json`（CLI 的 `apiBaseUrl`、Desktop 的 JWT、`locale` 等；Desktop 不读也不写其中的 `apiBaseUrl`，`settings set apiBaseUrl` 换地址时会清掉 CLI 会话，需重新 `login`）；CLI 的登录会话在 `~/.mb-browser/cli-session.json`（旧版本 CLI 写在 settings.json 里的 token 不再读取，升级后需重新 `pnpm cli login`）。
 

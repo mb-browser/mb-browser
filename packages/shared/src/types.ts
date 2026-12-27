@@ -31,7 +31,7 @@ export interface Browser extends BrowserAccessView {
   name: string
   userAgent: string | null
   fingerprintSeed: string | null
-  r2Prefix: string
+  storagePrefix: string
   notes: string | null
   groupId: string | null
   groupName: string | null
@@ -297,39 +297,58 @@ export interface BrowserMetadataAuditEntry {
   createdAt: string
 }
 
-/** 公开的 Cloudflare 账号元数据（不含密钥） */
-export interface CloudflareAccountPublic {
+/**
+ * 客户端访问对象存储的方式（ADR-025）：
+ * - `direct`：服务端按本存储目标的 S3 兼容凭据签发预签名 URL，客户端直传，大文件不经服务器；
+ * - `proxy`：客户端经服务端中转读写（服务端用入口注入的对象存储）。
+ */
+export type StorageUploadMode = 'direct' | 'proxy'
+
+/** 存储目标的公开元数据（不含密钥）。 */
+export interface StorageTargetPublic {
   id: string
   name: string
-  accountId: string
-  r2Bucket: string
-  r2Endpoint: string | null
-  r2Prefix: string
+  /** S3 兼容 endpoint（direct 模式必填），如 `https://<account>.r2.cloudflarestorage.com`。 */
+  endpoint: string | null
+  /** S3 签名区域；R2 为 `auto`。 */
+  region: string
+  bucket: string
+  prefix: string
+  uploadMode: StorageUploadMode
+  /** 是否已配置访问密钥（密钥本身不下发）。 */
+  hasCredentials: boolean
   isDefault: boolean
-  useWorkerProxy: boolean
   status: 'active' | 'disabled'
   createdAt: string
   updatedAt: string
 }
 
-/** Admin 创建/更新请求体 */
-export interface CloudflareAccountInput {
+/** Admin 创建/更新请求体。 */
+export interface StorageTargetInput {
   name: string
-  accountId: string
-  r2Bucket: string
-  r2Endpoint?: string | null
-  r2Prefix?: string
+  bucket: string
+  endpoint?: string | null
+  region?: string
+  prefix?: string
+  uploadMode?: StorageUploadMode
   accessKeyId?: string
   secretAccessKey?: string
   isDefault?: boolean
-  useWorkerProxy?: boolean
   status?: 'active' | 'disabled'
 }
 
-/** Worker 下发的客户端运行时配置 */
+/** 客户端可见的默认存储目标摘要。 */
+export interface ClientStorageInfo {
+  name: string
+  bucket: string
+  prefix: string
+  uploadMode: StorageUploadMode
+}
+
+/** 服务端下发的客户端运行时配置 */
 export interface ClientConfig {
   version: number
-  defaultAccount: CloudflareAccountPublic | null
+  storage: ClientStorageInfo | null
 }
 
 /** Desktop 崩溃/未捕获异常上报。 */
@@ -419,10 +438,10 @@ export interface UploadCredentialsRequest {
 }
 
 export interface StorageCredentialsResponse {
-  mode: 'presigned' | 'worker_proxy'
-  accountId: string
+  mode: StorageUploadMode
   bucket: string
-  r2Prefix: string
+  prefix: string
+  /** direct 模式的预签名 URL；proxy 模式为空对象。 */
   objects: Record<string, PresignedObject>
 }
 
@@ -525,16 +544,16 @@ export interface BrowserLaunchConfig {
   geoLookupPending?: boolean
 }
 
-/** ADR-020：扩展 staging 上传凭证（presigned 直传或 worker_proxy 字节通道）。 */
+/** ADR-020：扩展 staging 上传凭证（direct 预签名直传或 proxy 经服务端中转）。 */
 export interface ExtensionUploadCredentialsResponse {
-  mode: 'presigned' | 'worker_proxy'
+  mode: StorageUploadMode
   staging?: PresignedObject
   stagingKey?: string
 }
 
 /** ADR-020：扩展包下载凭证，objects 以规范化 sha256 为键。 */
 export interface ExtensionDownloadCredentialsResponse {
-  mode: 'presigned' | 'worker_proxy'
+  mode: StorageUploadMode
   objects: Record<string, PresignedObject>
 }
 
@@ -711,6 +730,12 @@ export interface ProxyProfileUpdateInput {
   name?: string
   config?: ProxyProfileConfig
 }
+
+/**
+ * 读取绑定档案凭据的用途，写进 `proxy_credentials_read` 审计的 `details.purpose`：
+ * `launch` 启动浏览器（默认），`test` Desktop 配置面板的「测试代理档案」。
+ */
+export type ProxyCredentialsReadPurpose = 'launch' | 'test'
 
 /**
  * ADR-021：启动链读取绑定档案的完整配置（含密钥）。

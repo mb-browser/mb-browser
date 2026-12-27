@@ -1,6 +1,7 @@
 import type { BrowserSyncVersion } from '@mb-browser/shared'
 import { bundleKey, readSyncHead, syncVersionKey } from './sync-keys.js'
 import { assertTrialBrowserQuota, getTrialSettings, TrialLimitError, trialOwnerOf } from './trial.js'
+import type { ObjectStore } from '../ports/object-store.js'
 
 /**
  * ADR-023 §5：试用账号的 R2 存储量。
@@ -29,7 +30,7 @@ function hashFromObjectKey(key: string): string | null {
   return /^[a-f0-9]{64}$/.test(last) ? last : null
 }
 
-async function liveHashesFromHead(bucket: R2Bucket, browserId: string): Promise<Set<string>> {
+async function liveHashesFromHead(bucket: ObjectStore, browserId: string): Promise<Set<string>> {
   const head = await readSyncHead(bucket, browserId)
   if (!head)
     return new Set()
@@ -41,7 +42,7 @@ async function liveHashesFromHead(bucket: R2Bucket, browserId: string): Promise<
 }
 
 export async function measureBrowserStorageBytes(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   browserId: string,
   projection?: StorageProjection,
 ): Promise<number> {
@@ -83,7 +84,7 @@ export async function measureBrowserStorageBytes(
 
 /** owner 名下全部 Browser 的存储量之和。 */
 export async function measureOwnerStorageBytes(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   db: D1Database,
   ownerUserId: string,
   projection?: StorageProjection,
@@ -103,7 +104,7 @@ export async function measureOwnerStorageBytes(
  * extraBytes：本次操作还会新增、但尚不在 owner 名下的字节（例如克隆要复制的源 bundle）。
  */
 export async function assertTrialStorageQuota(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   db: D1Database,
   ownerUserId: string | null,
   options: { projection?: StorageProjection, extraBytes?: number } = {},
@@ -123,7 +124,7 @@ export async function assertTrialStorageQuota(
 
 /** 把已有 Browser 转给 target（转交 / Admin 改 owner）之前：数量与存储都按转入后计算。 */
 export async function assertTrialTransferQuota(
-  bucket: R2Bucket,
+  bucket: ObjectStore,
   db: D1Database,
   targetUserId: string,
   browserId: string,

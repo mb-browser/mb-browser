@@ -7,7 +7,7 @@ import { authRouter } from '../routes/auth.js'
 import { createOAuthRouter } from '../routes/auth-oauth.js'
 import { settingsRouter } from '../routes/settings.js'
 import { usersRouter } from '../routes/users.js'
-import { createSqliteD1, type SqliteD1 } from './sqlite-d1.js'
+import { createTestD1, type TestD1 } from './sqlite-d1.js'
 import { TEST_JWT_SECRET } from './auth-route-harness.js'
 
 /**
@@ -44,7 +44,7 @@ export interface OAuthFlowStart {
 }
 
 export interface OAuthRouteHarness {
-  d1: SqliteD1
+  d1: TestD1
   env: Env
   github: FakeGitHub
   request: (path: string, init?: RequestInit & { ip?: string, token?: string }) => Promise<Response>
@@ -60,7 +60,7 @@ export interface OAuthRouteHarness {
 }
 
 export function createOAuthRouteHarness(opts: { githubEnabled?: boolean, adminOrigin?: string | null } = {}): OAuthRouteHarness {
-  const d1 = createSqliteD1()
+  const d1 = createTestD1()
   const env = {
     DB: d1,
     JWT_SECRET: TEST_JWT_SECRET,
@@ -101,12 +101,11 @@ export function createOAuthRouteHarness(opts: { githubEnabled?: boolean, adminOr
   const request: OAuthRouteHarness['request'] = (path, init = {}) => {
     const { ip, token, ...rest } = init
     const headers = new Headers(rest.headers)
-    headers.set('CF-Connecting-IP', ip ?? '203.0.113.7')
     if (token)
       headers.set('Authorization', `Bearer ${token}`)
     if (rest.body && !headers.has('Content-Type'))
       headers.set('Content-Type', 'application/json')
-    return Promise.resolve(app.request(`http://api.test${path}`, { ...rest, headers }, env))
+    return Promise.resolve(app.request(`http://api.test${path}`, { ...rest, headers }, { ...env, CLIENT_IP: ip ?? '203.0.113.7' }))
   }
 
   const start: OAuthRouteHarness['start'] = async (o = {}) => {

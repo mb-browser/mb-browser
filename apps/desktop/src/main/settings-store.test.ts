@@ -5,9 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resolveBuiltInApiBaseUrl } from '../shared/api-base-url.js'
 
 /**
- * Desktop 的 apiBaseUrl 固定为构建期地址，settings.json 里那份既不读也不写。
+ * Desktop 的 apiBaseUrl 来自构建期地址或用户经 switchServer 选择的自建服务器，settings.json 里 CLI 的那份既不读也不写。
  * 这是一条**安全**约束（防止本地文件把客户端指向别的服务端），而它只由
- * `createPinnedApiBaseUrlStore` 的包装保证 —— 一旦有人去掉那层包装不会报错。
+ * `createDesktopSettingsStore` 的包装保证 —— 一旦有人去掉那层包装不会报错。
  */
 
 const dirs: string[] = []

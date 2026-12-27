@@ -139,24 +139,24 @@ async function uploadProbeExtension(token, browserId) {
   if (!creds.ok)
     throw new Error(`upload-credentials ${creds.status}: ${creds.text.slice(0, 200)}`)
 
-  if (creds.json.mode === 'presigned') {
+  if (creds.json.mode === 'direct') {
     const put = await fetch(creds.json.staging.url, {
       method: 'PUT',
       headers: { 'Content-Type': creds.json.staging.contentType ?? 'application/zip' },
       body: bytes,
     })
     if (!put.ok)
-      throw new Error(`presigned staging PUT ${put.status}`)
+      throw new Error(`direct staging PUT ${put.status}`)
   }
   else {
-    // worker_proxy 需要原始 zip 字节，不能用 JSON helper
+    // proxy 模式需要原始 zip 字节，不能用 JSON helper
     const rawPut = await fetch(`${apiBaseUrl}/api/browsers/${browserId}/extensions/staging/${originalSha256}`, {
       method: 'PUT',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/zip' },
       body: bytes,
     })
     if (!rawPut.ok)
-      throw new Error(`worker_proxy staging PUT ${rawPut.status}`)
+      throw new Error(`proxy staging PUT ${rawPut.status}`)
   }
 
   const commit = await request(`/api/browsers/${browserId}/extensions/commit`, {
@@ -174,33 +174,30 @@ async function main() {
   const adminToken = await login('admin')
   const clientToken = await login('client')
 
-  // 本地隔离 D1 没有平台 R2 凭证：补一个 default + worker_proxy 账户，
-  // 让扩展上传走本地 R2 binding（不访问网络）。已有配置时不动。
-  const accountsRes = await request('/api/admin/cloudflare-accounts', { token: adminToken })
-  const accounts = Array.isArray(accountsRes.json) ? accountsRes.json : []
-  const defaultAccount = accounts.find(a => a.isDefault && a.status === 'active') ?? null
-  if (!defaultAccount) {
-    const created = await request('/api/admin/cloudflare-accounts', {
+  // 本地隔离库没有可直传的存储凭证：补一个默认的中转存储目标，
+  // 让扩展上传走服务端自己的存储（不访问网络）。已有配置时不动。
+  const targetsRes = await request('/api/admin/storage-targets', { token: adminToken })
+  const targets = Array.isArray(targetsRes.json) ? targetsRes.json : []
+  const defaultTarget = targets.find(a => a.isDefault && a.status === 'active') ?? null
+  if (!defaultTarget) {
+    const created = await request('/api/admin/storage-targets', {
       method: 'POST',
       token: adminToken,
       body: {
-        name: 'staging-drill-local-r2',
-        accountId: 'staging-drill-account',
-        r2Bucket: 'mb-browsers',
-        accessKeyId: 'staging-drill-access-key',
-        secretAccessKey: 'staging-drill-secret-key',
+        name: 'staging-drill-local-proxy',
+        bucket: 'mb-browsers',
         isDefault: true,
-        useWorkerProxy: true,
+        uploadMode: 'proxy',
         status: 'active',
       },
     })
-    check('默认 R2 账户可配置（本地 worker_proxy）', created.status === 201, {
-      useWorkerProxy: created.json?.useWorkerProxy ?? null,
+    check('默认存储目标可配置（本地中转）', created.status === 201, {
+      uploadMode: created.json?.uploadMode ?? null,
     })
   }
   else {
-    check('默认 R2 账户已存在', true, {
-      useWorkerProxy: defaultAccount.useWorkerProxy,
+    check('默认存储目标已存在', true, {
+      uploadMode: defaultTarget.uploadMode,
     })
   }
 
@@ -225,7 +222,7 @@ async function main() {
       'name',
       'userAgent',
       'fingerprintSeed',
-      'r2Prefix',
+      'storagePrefix',
       'notes',
       'groupId',
       'groupName',

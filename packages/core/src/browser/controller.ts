@@ -47,7 +47,7 @@ import { SyncLockKeeper, SyncLockLostError } from '../sync/lock-keeper.js'
 import { StartCancelledError } from './start-cancelled.js'
 import { StopAbandonedError } from './stop-abandoned.js'
 import { materializeBrowserExtensions } from './extensions-materialize.js'
-import { LEGACY_PROXY_CORE_DIRNAME, proxyCoreRuntimeDir, startProxyCore, type ProxyCoreHandle } from './proxy-core.js'
+import { appendProxyCoreLogTail, LEGACY_PROXY_CORE_DIRNAME, proxyCoreRuntimeDir, startProxyCore, type ProxyCoreHandle } from './proxy-core.js'
 import { SessionExpiredError } from '../auth/session-refresh.js'
 import {
   assessForceUploadHint,
@@ -613,10 +613,13 @@ export class BrowserController {
 
       // ADR-021 §4：core 档案的 geo 必须经本地内核探测；失败即中止启动（不回退直连）
       if (effectiveConfig.geoLookupPending) {
+        // 经内核查询失败时，真实原因（节点握手超时等）只在内核日志里，拼进错误信息
         const geo = await resolveAutoGeoForProxy({
           api: this.api,
           browserId,
           proxy: effectiveConfig.proxy ?? null,
+        }).catch((err) => {
+          throw appendProxyCoreLogTail(err, managed.proxyCore)
         })
         effectiveConfig = {
           ...effectiveConfig,
