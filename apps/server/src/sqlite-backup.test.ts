@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { loadServerConfig, type ServerConfig } from './config.js'
 import { acquireDataDirLock, DataDirInUseError, isDataDirLocked } from './data-dir-lock.js'
@@ -11,8 +12,8 @@ import { SQLITE_BACKUP_ROOT, type SqliteBackupManifest } from './sqlite-backup.j
 import { listSqliteBackups, restoreSqliteBackup } from './sqlite-restore.js'
 
 const MIGRATION_DIRS = {
-  sqlite: new URL('../../api/migrations', import.meta.url).pathname,
-  postgres: new URL('../../api/migrations-pg', import.meta.url).pathname,
+  sqlite: fileURLToPath(new URL('../../api/migrations', import.meta.url)),
+  postgres: fileURLToPath(new URL('../../api/migrations-pg', import.meta.url)),
 }
 let dataDir: string
 let config: ServerConfig

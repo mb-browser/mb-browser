@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describeObjectStoreContract } from '@mb-browser/api/object-store-contract'
@@ -49,5 +49,41 @@ describe('fs object store specifics', () => {
     await store.delete('deep/a/b/c')
     expect(readdirSync(join(fixture.root, 'objects', 'deep')).sort()).toEqual(['keep'])
     expect(readdirSync(join(fixture.root, '.tmp'))).toEqual([])
+  })
+
+  const dataFiles = (key: string) => readdirSync(join(fixture.root, 'objects', ...key.split('/'))).filter(n => n.startsWith('.mbdata-'))
+
+  it('keeps one immutable body file per object and drops the old one on overwrite', async () => {
+    await store.put('v/k', 'first')
+    const [first] = dataFiles('v/k')
+    await store.put('v/k', 'second')
+    const after = dataFiles('v/k')
+    expect(after).toHaveLength(1)
+    expect(after[0]).not.toBe(first)
+    expect(await (await store.get('v/k'))!.text()).toBe('second')
+  })
+
+  // Windows 不允许删除/替换打开中的文件：正文永不替换，删除对象时读者照样读完
+  it('a body being read survives a delete of the object', async () => {
+    await store.put('d/big', new Uint8Array(2 * 1024 * 1024).fill(7))
+    const got = await store.get('d/big')
+    await store.delete('d/big')
+    expect(await store.get('d/big')).toBeNull()
+    const out = new Uint8Array(await new Response(got!.body).arrayBuffer())
+    expect(out.byteLength).toBe(2 * 1024 * 1024)
+    expect(out.every(b => b === 7)).toBe(true)
+  })
+
+  it('sweep removes body files no pointer refers to', async () => {
+    await store.put('s/live', 'live')
+    await store.put('s/gone', 'gone')
+    // 模拟 Windows 上当时删不掉、遗留下来的正文
+    writeFileSync(join(fixture.root, 'objects', 's', 'live', '.mbdata-stale'), 'old')
+    writeFileSync(join(fixture.root, 'objects', 's', 'gone', '.mbdata-stale'), 'old')
+    rmSync(join(fixture.root, 'objects', 's', 'gone', '.mbobj'))
+    await store.sweep()
+    expect(dataFiles('s/live')).toHaveLength(1)
+    expect(await (await store.get('s/live'))!.text()).toBe('live')
+    expect(readdirSync(join(fixture.root, 'objects', 's'))).toEqual(['live'])
   })
 })

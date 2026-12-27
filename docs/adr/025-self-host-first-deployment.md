@@ -268,6 +268,9 @@ P0–P2 完成时，自建已经可以用（仅 SQLite）；PostgreSQL 放在 P3
 **内置适配器**：
 - `r2ObjectStore`（`apps/api/src/adapters/`）：Cloudflare 入口用，只做形状翻译。`absent` 映射为 `If-None-Match: *`，因为 R2 没有承诺 `R2Conditional` 里的 `*` 是通配。
 - `createFsObjectStore`（`apps/server/src/fs-object-store.ts`）：本地目录。
+  - 布局（2026-12-28 为 Windows 生产调整）：每个 key 一个目录，正文存成不可变的 `.mbdata-<version>`，`.mbobj` 只是指向当前版本的小指针。
+  - 原因：Windows 不允许替换或删除打开中的文件。旧布局「一个对象一个文件、rename 覆盖」在对象正被下载时会写入失败。
+  - 现在覆盖或删除只替换指针，读者占用的正文不受影响。指针撞上读者时短暂重试。删不掉的旧正文留给下次写同一 key 或启动时的 `sweep()`。
 
 **契约测试**：`apps/api/src/ports/object-store.contract.ts`，经 `@mb-browser/api/object-store-contract` 导出。
 - 内存 mock 和本地目录适配器都跑同一套用例，覆盖读写、各种正文类型、空对象、覆盖、互为前缀的 key、快照读、条件写及其并发、list 的各项选项、分片上传。

@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { loadServerConfig } from './config.js'
 import { createServerRuntime, type ServerRuntime } from './runtime.js'
@@ -9,8 +10,8 @@ const ADMIN_PASSWORD = 'Runtime-Test-Pass-2026'
 let dataDir: string
 let runtime: ServerRuntime
 const MIGRATION_DIRS = {
-  sqlite: new URL('../../api/migrations', import.meta.url).pathname,
-  postgres: new URL('../../api/migrations-pg', import.meta.url).pathname,
+  sqlite: fileURLToPath(new URL('../../api/migrations', import.meta.url)),
+  postgres: fileURLToPath(new URL('../../api/migrations-pg', import.meta.url)),
 }
 
 beforeEach(async () => {

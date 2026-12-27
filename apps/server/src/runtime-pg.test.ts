@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { PGlite } from '@electric-sql/pglite'
 import { PGLiteSocketServer } from '@electric-sql/pglite-socket'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -14,8 +15,8 @@ import { RestoreError } from './sqlite-restore.js'
  * 走真实的启动迁移、类型解析与 D1 适配。PGlite 只有一个底层连接，所以连接池设为 1，避免事务交叉。
  */
 const MIGRATION_DIRS = {
-  sqlite: new URL('../../api/migrations', import.meta.url).pathname,
-  postgres: new URL('../../api/migrations-pg', import.meta.url).pathname,
+  sqlite: fileURLToPath(new URL('../../api/migrations', import.meta.url)),
+  postgres: fileURLToPath(new URL('../../api/migrations-pg', import.meta.url)),
 }
 const ADMIN_PASSWORD = 'Runtime-Pg-Pass-2026'
 

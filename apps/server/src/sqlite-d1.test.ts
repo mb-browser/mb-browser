@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { applySqliteMigrations } from './migrate.js'
 import { openSqliteD1 } from './sqlite-d1.js'
@@ -76,7 +77,7 @@ describe('sqlite migrations', () => {
 
   it('applies the real API migrations', () => {
     const db = openSqliteD1(':memory:')
-    const result = applySqliteMigrations(db.sqlite, new URL('../../api/migrations', import.meta.url).pathname)
+    const result = applySqliteMigrations(db.sqlite, fileURLToPath(new URL('../../api/migrations', import.meta.url)))
     expect(result.applied.length).toBe(result.total)
     expect(result.total).toBeGreaterThan(20)
     db.close()

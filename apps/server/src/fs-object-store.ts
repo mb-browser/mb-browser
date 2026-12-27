@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createWriteStream, type WriteStream } from 'node:fs'
-import { type FileHandle, mkdir, open, readdir, readFile, rename, rm, rmdir, stat } from 'node:fs/promises'
+import { type FileHandle, mkdir, open, readdir, readFile, rename, rm, rmdir, stat, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join, sep } from 'node:path'
 import { Readable } from 'node:stream'
+import { setTimeout as delay } from 'node:timers/promises'
 import type {
   MultipartUpload,
   ObjectHttpMetadata,
@@ -21,9 +22,13 @@ import type {
  * ADR-025 `local` 存储适配器：在本地目录上实现 ObjectStore 端口（apps/api/src/ports/object-store.ts），
  * 通过同一套契约测试（object-store.contract.ts）。
  *
- * 布局：`<root>/objects/<key 各段>/.mbobj` 一个文件存一个对象，
- * 内容为「正文 + 元数据 JSON + 8 字节元数据长度」。正文可以边收边写，
- * 写完 rename 原子替换——读者要么看到旧对象、要么看到完整的新对象。
+ * 布局：每个 key 一个目录 `<root>/objects/<key 各段>/`，里面是
+ * - `.mbdata-<version>`：正文，写好后永不改动；
+ * - `.mbobj`：小指针文件（元数据 JSON，含当前 version）。
+ * 写入先落新正文，再 rename 替换指针——读者要么看到旧对象、要么看到完整的新对象。
+ * 正文从不被替换，所以正在下载的对象被覆盖或删除时读者不受影响；这一点对 Windows 是必需的：
+ * Windows 不允许 rename 替换或删除打开中的文件（EPERM）。指针只被读者占用一瞬间，撞上时短暂重试。
+ * 旧正文在换指针后立即删除；删不掉（Windows 上仍有读者）就留给下次写同一 key 或启动时的 sweep。
  * 把对象放在以 key 命名的目录里，`a` 与 `a/b` 这样互为前缀的 key 可以同时存在。
  *
  * 条件写按 key 串行化（进程内锁）：判断条件与 rename 之间不会被同 key 的其它写入插入。
@@ -31,9 +36,11 @@ import type {
  */
 
 const OBJECT_FILE = '.mbobj'
-const TRAILER_BYTES = 8
+const DATA_PREFIX = '.mbdata-'
 
 interface StoredMeta {
+  /** 正文文件 `.mbdata-<version>` 的版本号 */
+  version: string
   key: string
   size: number
   etag: string
@@ -202,8 +209,37 @@ function closeStream(stream: WriteStream): Promise<void> {
   })
 }
 
+/** Windows 上替换/删除打开中的文件会短暂报这些错；其它平台它们是真错误，不重试。 */
+const TRANSIENT_CODES = process.platform === 'win32' ? new Set(['EPERM', 'EACCES', 'EBUSY']) : new Set<string>()
+const TRANSIENT_RETRIES = 20
+const TRANSIENT_DELAY_MS = 50
+
+function isTransient(err: unknown): boolean {
+  return TRANSIENT_CODES.has((err as NodeJS.ErrnoException).code ?? '')
+}
+
+async function retryTransient<T>(fn: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fn()
+    }
+    catch (err) {
+      if (!isTransient(err) || attempt >= TRANSIENT_RETRIES)
+        throw err
+      await delay(TRANSIENT_DELAY_MS)
+    }
+  }
+}
+
+function isMissing(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException).code
+  return code === 'ENOENT' || code === 'ENOTDIR'
+}
+
 export interface FsObjectStore extends ObjectStore {
   readonly root: string
+  /** 清理没有指针引用的旧正文（Windows 上当时删不掉的那些）；启动后跑一次即可。 */
+  sweep: () => Promise<void>
 }
 
 export function createFsObjectStore(root: string): FsObjectStore {
@@ -212,7 +248,7 @@ export function createFsObjectStore(root: string): FsObjectStore {
   const locks = new Map<string, Promise<unknown>>()
 
   function objectPath(key: string): string {
-    return join(objectsRoot, ...keySegments(key), OBJECT_FILE)
+    return join(keyDir(key), OBJECT_FILE)
   }
 
   /** 同 key 的写入串行执行；不同 key 互不影响。 */
@@ -229,41 +265,57 @@ export function createFsObjectStore(root: string): FsObjectStore {
     }
   }
 
-  async function openObject(path: string): Promise<FileHandle | null> {
+  function keyDir(key: string): string {
+    return join(objectsRoot, ...keySegments(key))
+  }
+
+  function dataPath(dir: string, version: string): string {
+    return join(dir, DATA_PREFIX + version)
+  }
+
+  async function readPointer(path: string): Promise<StoredMeta | null> {
     try {
-      return await open(path, 'r')
+      const raw = await retryTransient(() => readFile(path, 'utf8'))
+      const meta = JSON.parse(raw) as StoredMeta
+      if (typeof meta.version !== 'string' || typeof meta.size !== 'number')
+        throw new Error(`corrupted object pointer: ${path}`)
+      return meta
     }
     catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT' || (err as NodeJS.ErrnoException).code === 'ENOTDIR')
+      if (isMissing(err))
         return null
       throw err
     }
   }
 
-  async function readMetaFrom(handle: FileHandle, path: string): Promise<{ meta: StoredMeta, bodyBytes: number }> {
-    const { size } = await handle.stat()
-    if (size < TRAILER_BYTES)
-      throw new Error(`corrupted object file: ${path}`)
-    const trailer = Buffer.alloc(TRAILER_BYTES)
-    await handle.read(trailer, 0, TRAILER_BYTES, size - TRAILER_BYTES)
-    const metaBytes = Number(trailer.readBigUInt64BE(0))
-    if (metaBytes > size - TRAILER_BYTES)
-      throw new Error(`corrupted object file: ${path}`)
-    const metaBuf = Buffer.alloc(metaBytes)
-    await handle.read(metaBuf, 0, metaBytes, size - TRAILER_BYTES - metaBytes)
-    const meta = JSON.parse(metaBuf.toString('utf8')) as StoredMeta
-    return { meta, bodyBytes: size - TRAILER_BYTES - metaBytes }
+  async function writePointer(dir: string, meta: StoredMeta): Promise<void> {
+    await mkdir(tmpRoot, { recursive: true })
+    const tmp = join(tmpRoot, randomUUID())
+    await writeFile(tmp, JSON.stringify(meta), 'utf8')
+    try {
+      await retryTransient(() => rename(tmp, join(dir, OBJECT_FILE)))
+    }
+    catch (err) {
+      await rm(tmp, { force: true })
+      throw err
+    }
   }
 
-  async function readMeta(path: string): Promise<{ meta: StoredMeta, bodyBytes: number } | null> {
-    const handle = await openObject(path)
-    if (!handle)
-      return null
+  /** 删掉 dir 里除 keep 以外的正文；删不掉的（Windows 上仍被读）留给以后。 */
+  async function removeStaleData(dir: string, keep: string | null): Promise<void> {
+    let names: string[]
     try {
-      return await readMetaFrom(handle, path)
+      names = await readdir(dir)
     }
-    finally {
-      await handle.close()
+    catch (err) {
+      if (isMissing(err))
+        return
+      throw err
+    }
+    for (const name of names) {
+      if (!name.startsWith(DATA_PREFIX) || name === (keep === null ? null : DATA_PREFIX + keep))
+        continue
+      await unlink(join(dir, name)).catch(() => {})
     }
   }
 
@@ -300,10 +352,11 @@ export function createFsObjectStore(root: string): FsObjectStore {
     return { tmp, size, md5: hash.digest('hex'), stream }
   }
 
-  /** 追加元数据尾部后原子替换目标对象。 */
+  /** 正文落到新的版本文件，再替换指针；最后清理旧正文。调用方持有 key 锁。 */
   async function commit(key: string, spooled: Awaited<ReturnType<typeof spool>>, etag: string, options?: { httpMetadata?: ObjectHttpMetadata, customMetadata?: Record<string, string> }): Promise<StoredMeta> {
     const httpMetadata = options?.httpMetadata?.contentType ? { contentType: options.httpMetadata.contentType } : undefined
     const meta: StoredMeta = {
+      version: randomUUID(),
       key,
       size: spooled.size,
       etag,
@@ -311,31 +364,30 @@ export function createFsObjectStore(root: string): FsObjectStore {
       ...(httpMetadata ? { httpMetadata } : {}),
       ...(options?.customMetadata ? { customMetadata: { ...options.customMetadata } } : {}),
     }
-    const metaBuf = Buffer.from(JSON.stringify(meta), 'utf8')
-    const trailer = Buffer.alloc(TRAILER_BYTES)
-    trailer.writeBigUInt64BE(BigInt(metaBuf.byteLength), 0)
+    const dir = keyDir(key)
+    const data = dataPath(dir, meta.version)
     try {
-      await writeChunk(spooled.stream, metaBuf)
-      await writeChunk(spooled.stream, trailer)
       await closeStream(spooled.stream)
-      const target = objectPath(key)
-      await mkdir(dirname(target), { recursive: true })
+      await mkdir(dir, { recursive: true })
       try {
-        await rename(spooled.tmp, target)
+        await rename(spooled.tmp, data)
       }
       catch (err) {
         // 别的 key 删除时可能刚好清理掉了这一级空目录：重建后再试一次
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT')
           throw err
-        await mkdir(dirname(target), { recursive: true })
-        await rename(spooled.tmp, target)
+        await mkdir(dir, { recursive: true })
+        await rename(spooled.tmp, data)
       }
+      await writePointer(dir, meta)
     }
     catch (err) {
       spooled.stream.destroy()
       await rm(spooled.tmp, { force: true })
+      await rm(data, { force: true }).catch(() => {})
       throw err
     }
+    await removeStaleData(dir, meta.version)
     return meta
   }
 
@@ -391,34 +443,78 @@ export function createFsObjectStore(root: string): FsObjectStore {
   const store: FsObjectStore = {
     root,
 
+    async sweep() {
+      const dirs: string[] = []
+      async function collect(dir: string, segments: string[]): Promise<void> {
+        let entries: import('node:fs').Dirent[]
+        try {
+          entries = await readdir(dir, { withFileTypes: true })
+        }
+        catch (err) {
+          if (isMissing(err))
+            return
+          throw err
+        }
+        if (segments.length > 0 && entries.some(e => e.isFile() && e.name.startsWith(DATA_PREFIX)))
+          dirs.push(segments.join('/'))
+        for (const entry of entries) {
+          if (entry.isDirectory() && !entry.name.startsWith('.mb'))
+            await collect(join(dir, entry.name), [...segments, entry.name])
+        }
+      }
+      await collect(objectsRoot, [])
+      for (const key of dirs) {
+        const dir = join(objectsRoot, ...key.split('/'))
+        await withKeyLock(key, async () => {
+          const meta = await readPointer(join(dir, OBJECT_FILE)).catch(() => undefined)
+          if (meta === undefined)
+            return // 指针读不了：宁可留着正文
+          await removeStaleData(dir, meta?.version ?? null)
+        })
+        await pruneEmptyDirs(dir)
+      }
+    },
+
     async head(key: string) {
-      const found = await readMeta(objectPath(key))
-      return found ? toObject(found.meta) : null
+      const meta = await readPointer(objectPath(key))
+      return meta ? toObject(meta) : null
     },
 
     async get(key: string) {
-      const path = objectPath(key)
-      // 元数据与正文都从同一个句柄读：并发 put 用 rename 换掉文件后，
-      // 已打开的句柄仍指向旧 inode，读到的一定是 get 那一刻的完整对象
-      const handle = await openObject(path)
-      if (!handle)
-        return null
+      const dir = keyDir(key)
+      // 先读指针再打开它指向的正文；正文从不被替换，打开后读到的一定是这一版。
+      // 读指针与打开之间若被覆盖或删除（旧正文已删），重新读指针。
+      let meta: StoredMeta | null = null
+      let handle: FileHandle | null = null
+      for (let attempt = 0; attempt < TRANSIENT_RETRIES && !handle; attempt++) {
+        meta = await readPointer(join(dir, OBJECT_FILE))
+        if (!meta)
+          return null
+        try {
+          handle = await open(dataPath(dir, meta.version), 'r')
+        }
+        catch (err) {
+          if (isTransient(err))
+            await delay(TRANSIENT_DELAY_MS)
+          else if (!isMissing(err))
+            throw err
+        }
+      }
+      if (!handle || !meta)
+        throw new Error(`object kept changing while opening: ${key}`)
       let handleOwned = false
       try {
-        const { meta, bodyBytes } = await readMetaFrom(handle, path)
-        const start = 0
-        const length = bodyBytes
-
+        const length = meta.size
         let source: ObjectBodySource
         if (length <= INLINE_BODY_BYTES) {
           // 小对象当场读完，不占句柄
           const buf = Buffer.alloc(length)
           if (length > 0)
-            await handle.read(buf, 0, length, start)
+            await handle.read(buf, 0, length, 0)
           source = inlineSource(buf)
         }
         else {
-          source = handleSource(handle, start, length)
+          source = handleSource(handle, 0, length)
           handleOwned = true
         }
         const body: StoredObjectBody = {
@@ -447,8 +543,8 @@ export function createFsObjectStore(root: string): FsObjectStore {
       const spooled = await spool(chunksOf(value))
       return withKeyLock(key, async () => {
         if (options?.onlyIf) {
-          const existing = await readMeta(objectPath(key))
-          if (!passesConditional(options.onlyIf, existing?.meta ?? null)) {
+          const existing = await readPointer(objectPath(key))
+          if (!passesConditional(options.onlyIf, existing)) {
             await discard(spooled)
             return null
           }
@@ -460,11 +556,12 @@ export function createFsObjectStore(root: string): FsObjectStore {
 
     async delete(keys: string | string[]) {
       for (const key of Array.isArray(keys) ? keys : [keys]) {
-        const path = objectPath(key)
+        const dir = keyDir(key)
         await withKeyLock(key, async () => {
-          await rm(path, { force: true })
+          await retryTransient(() => rm(join(dir, OBJECT_FILE), { force: true }))
+          await removeStaleData(dir, null)
         })
-        await pruneEmptyDirs(dirname(path))
+        await pruneEmptyDirs(dir)
       }
     },
 
@@ -503,9 +600,9 @@ export function createFsObjectStore(root: string): FsObjectStore {
       for (const entry of slice) {
         if (entry.kind !== 'object')
           continue
-        const found = await readMeta(objectPath(entry.key))
-        if (found)
-          objects.push(toObject(found.meta, includeCustom))
+        const meta = await readPointer(objectPath(entry.key))
+        if (meta)
+          objects.push(toObject(meta, includeCustom))
       }
       return {
         objects,

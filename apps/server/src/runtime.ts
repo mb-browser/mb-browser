@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import type { DatabaseBackup } from '@mb-browser/api/backup-kit'
 import type { ObjectStore } from '@mb-browser/api/object-store'
 import { applyPgMigrations, openPgD1 } from '@mb-browser/api/pg-kit'
-import { createFsObjectStore } from './fs-object-store.js'
+import { createFsObjectStore, type FsObjectStore } from './fs-object-store.js'
 import { applySqliteMigrations, type MigrationResult } from './migrate.js'
 import { createPgPoolExecutor } from './pg-executor.js'
 import { sqliteSnapshotBackup } from './sqlite-backup.js'
@@ -20,7 +20,7 @@ import { openSqliteD1 } from './sqlite-d1.js'
  */
 
 /** 对象存储适配器的唯一装配点（服务端运行与 restore 命令共用）。 */
-export function createObjectStore(config: ServerConfig): ObjectStore {
+export function createObjectStore(config: ServerConfig): FsObjectStore {
   return createFsObjectStore(config.storageDir)
 }
 /** 两种驱动的迁移目录（同名成对，见 apps/api/migrations/README.md）。 */
@@ -104,6 +104,8 @@ export async function createServerRuntime(config: ServerConfig, dirs: MigrationD
     RUNTIME: 'node',
   } as unknown as Env
   const background = createBackgroundTracker(err => log('error', 'background task failed', err))
+  // 清理上次运行留下的旧正文（Windows 上当时仍被读、删不掉的那些）
+  background.waitUntil(storage.sweep())
 
   return {
     env,

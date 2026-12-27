@@ -1,3 +1,4 @@
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createBackgroundTracker } from './background.js'
 import { resolvePeerIp } from './client-ip.js'
@@ -63,8 +64,8 @@ describe('loadServerConfig', () => {
     const config = loadServerConfig({ JWT_SECRET: 'j', CONFIG_ENCRYPTION_KEY: 'k', MB_PORT: '9000', MB_TRUST_PROXY: 'true', MB_DATA_DIR: '/srv/mb', MB_SCHEDULER: 'off' })
     expect(config.port).toBe(9000)
     expect(config.trustProxyHops).toBe(1)
-    expect(config.databasePath).toBe('/srv/mb/mb-browser.sqlite')
-    expect(config.storageDir).toBe('/srv/mb/storage')
+    expect(config.databasePath).toBe(resolve('/srv/mb', 'mb-browser.sqlite'))
+    expect(config.storageDir).toBe(resolve('/srv/mb', 'storage'))
     expect(config.scheduler).toBe(false)
     expect(config.vars.ENVIRONMENT).toBe('production')
     expect(() => loadServerConfig({ JWT_SECRET: 'j', CONFIG_ENCRYPTION_KEY: 'k', MB_PORT: 'x' })).toThrow(/MB_PORT/)
