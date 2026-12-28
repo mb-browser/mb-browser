@@ -1,99 +1,8 @@
-# 生产部署
+# Cloudflare 部署与发版
 
-mb-browser API 部署与客户端配置清单。
+Cloudflare Workers + D1 + R2 部署（官方试用环境使用），以及 Desktop 发版流程。
 
-部署形态（[ADR-025](./adr/025-self-host-first-deployment.md)）：**自建 Node 服务端为首选**，Cloudflare Workers 为次选（官方试用环境使用）。下面先说明自建，之后的编号章节都属于 Cloudflare 部署。
-
-## 自建（Node 服务端）
-
-当前能力：SQLite（默认）或 PostgreSQL 数据库，存储用本地目录，单实例运行。服务端同源托管 Admin（`/admin/`），不需要另外部署。对象存储是可替换的端口：需要 S3 等存储时，按 `ObjectStore` 接口实现适配器并通过契约测试（见 ADR-025「修订：对象存储端口」）。
-
-### 自建：Docker（推荐）
-
-```bash
-cp deploy/.env.example deploy/.env      # 填 JWT_SECRET、CONFIG_ENCRYPTION_KEY、INITIAL_ADMIN_PASSWORD
-docker compose -f deploy/compose.yaml up -d --build
-```
-
-- Admin：`http://<主机>:8787/admin/`；Desktop / CLI 的服务器地址填 `http://<主机>:8787`。
-- 数据（SQLite 数据库、`storage/`、备份）都在卷 `mb-data`（容器内 `/data`）里，备份时整卷一起备份。
-- 改用 PostgreSQL：在 `deploy/.env` 里填 `POSTGRES_PASSWORD` 和 `MB_DATABASE_URL`（示例在 `.env.example`），再加 `--profile postgres` 启动。
-- 对外服务请在前面放 HTTPS 反向代理，并设 `MB_TRUST_PROXY=1`。
-- 容器内运行恢复命令：先 `docker compose -f deploy/compose.yaml stop server`，再 `docker compose -f deploy/compose.yaml run --rm server node main.js restore latest`。
-- 镜像只构建、不发布；多架构用 `docker buildx build --platform linux/amd64,linux/arm64 .`。
-
-### 自建：直接运行 Node
-
-```bash
-pnpm install
-pnpm build:selfhost                # 产物：apps/server/dist/{main.js, migrations/, migrations-pg/, admin/}
-JWT_SECRET=… CONFIG_ENCRYPTION_KEY=… INITIAL_ADMIN_PASSWORD=… \
-MB_DATA_DIR=/srv/mb-browser node apps/server/dist/main.js
-```
-
-`dist/` 可以整个拷到目标机器运行，不需要 `node_modules`（Node ≥ 22.23）。只要 API、不要 Admin 时用 `pnpm build:server`。
-
-| 变量 | 默认 | 说明 |
-|------|------|------|
-| `JWT_SECRET`、`CONFIG_ENCRYPTION_KEY` | — | 生产必填；缺失时拒绝启动（`ENVIRONMENT=local` 时使用开发默认值） |
-| `INITIAL_ADMIN_PASSWORD` | — | 首次启动、用户表为空时创建 `admin` |
-| `MB_DATA_DIR` | `./data` | 数据根目录：数据库 `mb-browser.sqlite` 和存储目录 `storage/` 都放在这里 |
-| `MB_DATABASE_PATH`、`MB_STORAGE_DIR` | 见上 | 相对 `MB_DATA_DIR` 解析，也可写绝对路径 |
-| `MB_DATABASE_URL` | — | 设了即改用 PostgreSQL（`postgres://user:pass@host:5432/db`），与 `MB_DATABASE_PATH` 互斥；见下文「自建：PostgreSQL」 |
-| `MB_DATABASE_POOL_MAX` | `10` | PostgreSQL 连接池上限 |
-| `MB_HOST`、`MB_PORT`（或 `PORT`） | `0.0.0.0`、`8787` | 监听地址 |
-| `MB_TRUST_PROXY` | 关 | 部署在反向代理后面时设为代理层数（`true` 等于 1），限流按 `X-Forwarded-For` 倒数第 n 项取客户端 IP；不经代理时不要打开 |
-| `MB_SCHEDULER` | 开 | 进程内计划任务：每 15 分钟检查错误率，每天 03:00 UTC 维护和备份 |
-| `MB_SHUTDOWN_TIMEOUT_MS` | `25000` | 收到 SIGTERM 后，等待后台任务完成的上限 |
-| `MB_ADMIN_DIR` | `dist/admin` | 托管的 Admin 目录；默认用打包产物旁的 `admin/`，没有则不托管（日志里 `admin: null`） |
-
-其余业务变量（`ALERT_WEBHOOK_URL`、`GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`、`ADMIN_ORIGIN`、许可相关密钥等）与 Worker 同名同义，原样透传。
-
-- 每次启动都会自动应用未执行的迁移。
-- 日志以 JSON 行输出到 stdout。
-- 本地开发用 `pnpm dev:server`，数据放在 `apps/server/.data`；`pnpm dev:desktop` 默认也连它。
-- 同一数据目录只能跑一个服务端进程（操作系统文件锁 `MB_DATA_DIR/server.lock`，进程崩溃时自动释放；共享同一卷的多个容器同样互斥），第二个进程会拒绝启动。数据目录不要放在 NFS 等网络文件系统上，那里的文件锁不可靠。
-- 收到 SIGTERM 后先等进行中的请求与计划任务（含正在上传的备份）结束，再等后台任务，最后关闭数据库；总时长受 `MB_SHUTDOWN_TIMEOUT_MS` 限制。
-- 默认存储目标 `local-default` 经服务端中转上传，这是自建的正常形态，不影响 `/health`。
-
-### 自建：PostgreSQL
-
-适合已有 PostgreSQL 运维与备份体系的场合；仍是单实例，选它不是为了横向扩展。
-
-```bash
-createdb --locale=C.UTF-8 --template=template0 mb_browser   # 排序规则见下
-MB_DATABASE_URL=postgres://mb:…@db.internal:5432/mb_browser \
-JWT_SECRET=… CONFIG_ENCRYPTION_KEY=… INITIAL_ADMIN_PASSWORD=… \
-MB_DATA_DIR=/srv/mb-browser node apps/server/dist/main.js
-```
-
-- 需要 PostgreSQL 13+；账号要能在目标库里建表。启动时自动应用 `migrations-pg/`，记录表同为 `d1_migrations`。
-- `MB_DATA_DIR` 仍然需要：存放本地存储目录和数据目录锁。
-- 排序规则：建议用 `C` / `C.UTF-8` 建库，列表排序与 SQLite 一致；其它 locale 功能不受影响，只是带中文或大小写混排的排序可能不同。
-- **备份不由服务端负责**：用 `pg_dump`、托管服务的快照或 PITR。服务端的日备任务会记录「外部管理」并跳过，Setup 的 `db_backup` 检查显示「外部管理」，`restore` 子命令只处理 SQLite。
-- 日志里只记录库的主机与库名，不输出连接串里的口令。
-
-### 自建：备份与恢复（SQLite）
-
-每天 03:00 UTC（或 Admin → 设置 → 立即备份）对 SQLite 做 `VACUUM INTO` 整库快照，写入对象存储 `backups/sqlite/<时间戳>/`，保留 30 天：
-
-- `mb-browser.sqlite.gz`：gzip 压缩的数据库文件。快照里会话、令牌、限流计数、实例心跳、热日志等表只保留结构、不留数据（清单同 D1 备份的排除表）。
-- `manifest.json`：sha256、大小、各表行数、最后一条迁移；最后写入，`ok: true` 才可恢复。
-- 快照在独立线程里做，不影响在线请求；需要临时目录（`MB_DATA_DIR/tmp`）所在盘有约「数据库大小 × 1.5 + 64 MiB」的剩余空间，不够时本次备份失败并告警。
-
-恢复（服务端必须先停止，运行中会拒绝）：
-
-```bash
-node apps/server/dist/main.js restore --list            # 列出备份：前缀、状态、大小、迁移版本
-node apps/server/dist/main.js restore latest            # 恢复最新的成功备份
-node apps/server/dist/main.js restore backups/sqlite/<时间戳>/
-```
-
-- 恢复命令读取与服务端相同的环境变量（`MB_DATA_DIR` 等）。
-- 先在数据库旁解压并校验 sha256 和 `integrity_check`，任何一步失败都不动原库。
-- 原库（连同 `-wal` / `-shm`）改名为 `mb-browser.sqlite.pre-restore-<时间戳>` 保留，确认无误后再手动删除。
-- 恢复后照常启动；快照之后新增的迁移会在启动时补上。所有用户需要重新登录。
-- 备份和数据放在同一块盘上并不安全：应把 `MB_STORAGE_DIR`（至少 `backups/`）同步到另一台机器或离线介质。
+部署形态见 [ADR-025](./adr/025-self-host-first-deployment.md)：**自建 Node 服务端为首选**，见 [self-host.md](./self-host.md)；本文是次选的 Cloudflare 形态。版本升级（含 0.2.x → 0.3.0 切换清单）见 [upgrade.md](./upgrade.md)，密钥见 [secrets.md](./secrets.md)。
 
 ## 前置条件（Cloudflare）
 
@@ -300,7 +209,7 @@ Admin 不单独部署：`pnpm deploy:api` 先以 base `/admin/`、空 `VITE_API_
    - 新增存储目标：上传方式选**预签名直传**，Endpoint 填 `https://<account_id>.r2.cloudflarestorage.com`，填 bucket 与 R2 API token
    - 设为**默认**
 
-   分步说明（Dashboard 创建 R2 Token、Admin 字段、验证与排错）：**[runbooks/production-cloudflare-r2-setup.md](./runbooks/production-cloudflare-r2-setup.md)**。
+   分步说明（Dashboard 创建 R2 Token、Admin 字段、验证与排错）：**[runbooks/cloudflare-r2-direct-upload.md](./runbooks/cloudflare-r2-direct-upload.md)**。
 
 产品边界见 [product.md](./product.md)（部署 vs 运维）。
 
@@ -314,12 +223,12 @@ pnpm cli settings set apiBaseUrl https://<your-worker>.workers.dev
 API_PASSWORD=<password> pnpm cli login <username>
 ```
 
-或在 Desktop **Settings** 填写 Worker URL 并登录（与 CLI 共用 `~/.mb-browser/settings.json`）。  
-**Settings → 对象存储（来自服务器）** 上传模式应显示直传对象存储。
+Desktop 在登录页或 **设置 → 服务器** 填写 Worker 地址（Desktop 不读 CLI 的 `apiBaseUrl`，见 [desktop-guide.md](./desktop-guide.md)）。  
+**设置 → 对象存储（来自服务器）** 上传模式应显示直传对象存储。
 
 ## 9. 验证直连 R2 上传
 
-API 运行且已配置生产 CF 账号时：
+API 运行且默认存储目标为预签名直传时：
 
 ```bash
 API_BASE_URL=https://<worker> API_PASSWORD=<password> pnpm test:r2
@@ -333,7 +242,7 @@ API_BASE_URL=https://<worker> API_PASSWORD=<password> pnpm test:r2
 
 ### 发布到 GitHub Release
 
-推送与 `apps/desktop/package.json` 版本一致的 tag（如 `0.2.0`，不带 `v`）会触发 `.github/workflows/release.yml`：
+推送与 `apps/desktop/package.json` 版本一致的 tag（如 `0.3.0`，不带 `v`）会触发 `.github/workflows/release.yml`：
 
 1. 先建草稿 Release；
 2. macOS（arm64 `dmg`）、Windows（x64 安装器）、Linux（x64 `AppImage` / `deb`）各自打包上传，每个文件另传一份不带版本号的固定名副本（如 `MB-Browser-macOS-arm64.dmg`），供 Admin 登录页的下载按钮使用；
@@ -357,7 +266,7 @@ node scripts/fetch-proxy-core.mjs --all           # 三端全量（各自目录�
 
 ## 11. 上线门槛（ADR-020/021）
 
-**发布顺序固定：** D1 `0010`/`0011`/`0012`/`0013` → Worker → Admin → Desktop。新 Desktop 依赖 `proxy_profile_id` / 扩展权限列等，不能先于 API 发布。
+**发布顺序：** 先迁移数据库并发布服务端（Admin 随服务端一起发布），再发布 Desktop。新 Desktop 依赖新的接口与表结构，不能先于服务端发布。版本提高了客户端协议（`MIN_CLIENT_PROTOCOL_VERSION`）时，旧 Desktop 在服务端升级后立即被要求升级，两者要紧挨着发布，按 [upgrade.md](./upgrade.md) 对应版本的清单操作。
 
 上线前至少通过：
 
@@ -401,7 +310,7 @@ pnpm --filter @mb-browser/desktop exec playwright test e2e/proxy-profile-real-no
 
 **扩展信任：** 默认 `EXTENSION_POLICY=open`（兼容）；生产建议 `EXTENSION_POLICY=allowlist` + `EXTENSION_ALLOWLIST=<sha256 或规范化名称,...>`。allowlist 为空会拒绝所有扩展；上传被拒会清理 staging 并记录 `browser.extension.policy_deny`。
 
-**回滚：** D1 增量只向前；`0010`/`0011`/`0013` 为新增表/列，回滚 Worker/Admin/Desktop 时不要删除扩展或代理档案数据。生产密钥轮换见 [secrets.md](./secrets.md)。
+**回滚：** D1 增量只向前；回滚 Worker 前确认旧版本能读当前 schema。`0027` 改了表名，0.3.0 之后不能回滚到 0.2.x Worker。生产密钥轮换见 [secrets.md](./secrets.md)。
 
 ## 部署前脚本
 
@@ -409,7 +318,7 @@ pnpm --filter @mb-browser/desktop exec playwright test e2e/proxy-profile-real-no
 pnpm deploy:check
 ```
 
-运行 `wrangler whoami` 并打印迁移/密钥提醒。
+检查：`CLOUDFLARE_ACCOUNT_ID` 已设置、本地 `wrangler.jsonc` 存在且 D1 `database_id` 不是占位符、与 `wrangler.jsonc.example` 除标识外一致、`vars.ADMIN_ORIGIN` 没有遗留在 Cloudflare Pages、Wrangler 已登录且能访问该账户；最后打印发布步骤提醒。
 
 ## 回滚
 

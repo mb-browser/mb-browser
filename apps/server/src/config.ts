@@ -1,4 +1,10 @@
+import { isIP } from 'node:net'
 import { resolve } from 'node:path'
+import { DEFAULT_MAX_UPLOAD_BYTES } from './body-limit.js'
+import { DEFAULT_TRUSTED_PROXIES, parseTrustedProxies, type TrustedProxies, TrustedProxiesError } from './client-ip.js'
+
+/** Node 默认 300 秒会掐断慢速上行的大包上传；默认放宽到 1 小时。 */
+export const DEFAULT_REQUEST_TIMEOUT_MS = 60 * 60 * 1000
 
 /**
  * ADR-025：自建服务端配置，全部来自环境变量（Docker / systemd 友好）。
@@ -44,8 +50,14 @@ export interface ServerConfig {
   lockPath: string
   /** 信任的反向代理层数：0 = 直接取 socket 地址；n = 取 X-Forwarded-For 倒数第 n 项。 */
   trustProxyHops: number
+  /** 只有来自这些地址的连接才采信 X-Forwarded-For（MB_TRUSTED_PROXIES，默认本机与内网）。 */
+  trustedProxies: TrustedProxies
   /** 是否在进程内跑计划任务（多副本时只让一个副本开）。 */
   scheduler: boolean
+  /** 上传类请求（同步 / 扩展 / 诊断包）的正文上限，见 body-limit.ts。 */
+  maxUploadBytes: number
+  /** 单个请求的处理时限（毫秒，0 = 不限）；大包经 proxy 上传时需要足够长。 */
+  requestTimeoutMs: number
   /** 优雅退出时等待后台任务的上限。 */
   shutdownTimeoutMs: number
   vars: Record<string, string>
@@ -79,6 +91,16 @@ function boolVar(env: RawEnv, name: string, fallback: boolean): boolean {
   throw new ServerConfigError(`${name} must be a boolean, got ${JSON.stringify(raw)}`)
 }
 
+/** 回环地址字面量或 localhost；其他主机名可能解析到外网地址，不放行。 */
+export function isLoopbackHost(host: string): boolean {
+  const bare = host.replace(/^\[|\]$/g, '').toLowerCase()
+  if (bare === 'localhost')
+    return true
+  if (isIP(bare) === 4)
+    return bare.startsWith('127.')
+  return bare === '::1'
+}
+
 /** MB_TRUST_PROXY：true 视为 1 层；数字为层数；未设为 0。 */
 function trustProxyVar(env: RawEnv): number {
   const raw = env.MB_TRUST_PROXY?.trim().toLowerCase()
@@ -87,6 +109,19 @@ function trustProxyVar(env: RawEnv): number {
   if (raw === 'true' || raw === 'yes' || raw === 'on')
     return 1
   return intVar(env, 'MB_TRUST_PROXY', 0, 0)
+}
+
+function trustedProxiesVar(env: RawEnv): TrustedProxies {
+  const raw = env.MB_TRUSTED_PROXIES?.trim()
+  const entries = raw ? raw.split(',').map(part => part.trim()).filter(Boolean) : DEFAULT_TRUSTED_PROXIES
+  try {
+    return parseTrustedProxies(entries)
+  }
+  catch (err) {
+    if (err instanceof TrustedProxiesError)
+      throw new ServerConfigError(err.message)
+    throw err
+  }
 }
 
 /** MB_DATABASE_URL 设了即用 PostgreSQL；否则 SQLite。与 MB_DATABASE_PATH 同时设视为配置错误。 */
@@ -110,15 +145,20 @@ export function loadServerConfig(env: RawEnv = process.env as RawEnv): ServerCon
       vars[name] = value
   }
   vars.ENVIRONMENT ??= 'production'
+  const local = vars.ENVIRONMENT === 'local'
   // 生产必须显式配置签名密钥：缺失时启动即失败，而不是每个请求 503
-  if (vars.ENVIRONMENT !== 'local') {
+  if (!local) {
     const missing = ['JWT_SECRET', 'CONFIG_ENCRYPTION_KEY'].filter(name => !vars[name])
     if (missing.length > 0)
-      throw new ServerConfigError(`missing required environment variables: ${missing.join(', ')} (set ENVIRONMENT=local for development defaults)`)
+      throw new ServerConfigError(`missing required environment variables: ${missing.join(', ')}`)
   }
+  // local 模式会回退到仓库里公开的开发密钥与默认管理员口令：只允许监听本机回环地址
+  const host = env.MB_HOST?.trim() || (local ? '127.0.0.1' : '0.0.0.0')
+  if (local && !isLoopbackHost(host))
+    throw new ServerConfigError(`ENVIRONMENT=local uses public development secrets and may only listen on a loopback address, got MB_HOST=${JSON.stringify(host)}`)
   const databasePath = resolve(dataDir, env.MB_DATABASE_PATH?.trim() || 'mb-browser.sqlite')
   return {
-    host: env.MB_HOST?.trim() || '0.0.0.0',
+    host,
     port: intVar(env, 'MB_PORT', intVar(env, 'PORT', 8787, 1), 1),
     dataDir,
     database: databaseVar(env, databasePath),
@@ -126,7 +166,10 @@ export function loadServerConfig(env: RawEnv = process.env as RawEnv): ServerCon
     storageDir: resolve(dataDir, env.MB_STORAGE_DIR?.trim() || 'storage'),
     lockPath: resolve(dataDir, 'server.lock'),
     trustProxyHops: trustProxyVar(env),
+    trustedProxies: trustedProxiesVar(env),
     scheduler: boolVar(env, 'MB_SCHEDULER', true),
+    maxUploadBytes: intVar(env, 'MB_MAX_UPLOAD_BYTES', DEFAULT_MAX_UPLOAD_BYTES, 1),
+    requestTimeoutMs: intVar(env, 'MB_REQUEST_TIMEOUT_MS', DEFAULT_REQUEST_TIMEOUT_MS, 0),
     shutdownTimeoutMs: intVar(env, 'MB_SHUTDOWN_TIMEOUT_MS', 25_000, 0),
     vars,
   }

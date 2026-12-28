@@ -45,6 +45,9 @@ function validateInput(c: Context<AppEnv>, body: Partial<StorageTargetInput>, ex
     return apiError(c, 400, 'invalid_body', 'uploadMode must be "direct" or "proxy"')
 
   const mode = body.uploadMode ?? existing?.upload_mode ?? 'proxy'
+  // 本地目录存储：客户端直传的桶不是服务端读写的地方，同步必然失败
+  if (mode === 'direct' && c.env.STORAGE_LOCAL)
+    return apiError(c, 400, 'storage_direct_unsupported', 'This server stores objects in a local directory; direct upload is not available, use proxy')
   if (mode === 'direct') {
     const endpoint = body.endpoint !== undefined ? body.endpoint : existing?.endpoint
     const hasKey = body.accessKeyId !== undefined ? body.accessKeyId !== '' : (existing?.access_key_id ?? '') !== ''

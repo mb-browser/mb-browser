@@ -21,7 +21,7 @@ export default ({ mode }: ConfigEnv): UserConfigExport => {
     // 服务端渲染
     server: {
       // 端口号
-      port: VITE_PORT,
+      port: VITE_PORT || 8848,
       host: "0.0.0.0",
       // 本地跨域代理 https://cn.vitejs.dev/config/server-options.html#server-proxy
       proxy: {

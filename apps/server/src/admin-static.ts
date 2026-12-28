@@ -63,13 +63,14 @@ export function createAdminStatic(dir: string): AdminStaticHandler {
       const info = await stat(file)
       if (!info.isFile())
         return new Response('Not Found', { status: 404 })
-      const isIndex = file === join(root, 'index.html')
+      // 只有 static/ 下的构建产物文件名带哈希，可长期缓存；入口页、platform-config.json、
+      // logo / favicon 等文件名固定，每次都要验证，升级后才能拿到新内容
+      const hashed = file.startsWith(join(root, 'static') + sep)
       const headers = new Headers({
         ...ADMIN_SECURITY_HEADERS,
         'Content-Type': CONTENT_TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream',
         'Content-Length': String(info.size),
-        // 构建产物文件名带哈希，可长期缓存；入口页每次都要拿新的，才能换到新版本的资源
-        'Cache-Control': isIndex ? 'no-cache' : 'public, max-age=31536000, immutable',
+        'Cache-Control': hashed ? 'public, max-age=31536000, immutable' : 'no-cache',
       })
       const body = request.method === 'HEAD' ? null : await readFile(file)
       return new Response(body, { status: 200, headers })

@@ -29,6 +29,8 @@ const PUBLIC_OAUTH_PATH_RE = /^\/api\/auth\/oauth\/[\w-]+\/(?:start|callback)$/
 
 /** 试用到期后仍允许退出登录（撤销本端会话）。 */
 const TRIAL_EXPIRED_ALLOWED_PATHS = new Set(['/api/auth/logout'])
+/** 过旧客户端也要能登出：否则服务端会话与 refresh token 一直有效到过期。 */
+const UPGRADE_EXEMPT_PATHS = new Set(['/api/auth/logout'])
 
 export const authMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
   const path = new URL(c.req.url).pathname
@@ -56,7 +58,7 @@ export const authMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (!session || session.userId !== row.id)
     return c.json({ error: 'Session expired. Please sign in again.' }, 401)
   // 过旧的 Desktop / CLI：明确要求升级，而不是让后续接口以各种形状失败
-  if (clientUpgradeRequired(c, session.audience))
+  if (clientUpgradeRequired(c, session.audience) && !UPGRADE_EXEMPT_PATHS.has(path))
     return c.json({ error: CLIENT_UPGRADE_MESSAGE, code: 'client_upgrade_required' }, 426)
   await touchSession(c.env.DB, session.id)
 

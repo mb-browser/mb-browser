@@ -178,7 +178,8 @@ export async function createLoginCode(
  * 校验并消费一次性登录码：先核对 PKCE（错误的 verifier 不会烧掉别人手里的码），再原子消费。
  * 码不存在 / 已过期 / 已用 / intent 不符 / verifier 不匹配一律返回 null。
  */
-export async function redeemLoginCode(
+/** 校验登录码与 PKCE 但不消费；用于在消费之前先做不依赖结果的拒绝（如客户端版本过旧）。 */
+export async function peekLoginCode(
   db: D1Database,
   code: string,
   codeVerifier: string,
@@ -194,6 +195,20 @@ export async function redeemLoginCode(
     return null
   if (!constantTimeEqual(await computePkceChallenge(codeVerifier), row.code_challenge))
     return null
+  return row
+}
+
+export async function redeemLoginCode(
+  db: D1Database,
+  code: string,
+  codeVerifier: string,
+  intent: OAuthIntent,
+  nowMs: number = Date.now(),
+): Promise<OAuthFlowRow | null> {
+  const row = await peekLoginCode(db, code, codeVerifier, intent, nowMs)
+  if (!row)
+    return null
+  const id = row.id
   return await db.prepare(
     `UPDATE oauth_flows SET consumed_at = ?
      WHERE id = ? AND consumed_at IS NULL AND expires_at > ?

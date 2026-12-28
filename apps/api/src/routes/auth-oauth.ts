@@ -28,6 +28,7 @@ import {
   isValidClientState,
   linkIdentity,
   listUserIdentities,
+  peekLoginCode,
   redeemLoginCode,
   unlinkIdentity,
   validateRedirectUri,
@@ -303,6 +304,10 @@ export function createOAuthRouter(deps: OAuthRouterDeps = {}) {
       return c.json(authFail('Invalid request body', 'invalid_body'), 400)
 
     const nowMs = Date.now()
+    // 过旧的客户端先拒绝、不消费登录码（与 /login 一致：版本检查先于任何有副作用的步骤）
+    const pending = await peekLoginCode(c.env.DB, body.code, body.codeVerifier, 'login', nowMs)
+    if (pending && clientUpgradeRequired(c, pending.client === 'admin' ? 'admin' : 'client'))
+      return c.json(authFail(CLIENT_UPGRADE_MESSAGE, 'client_upgrade_required'), 426)
     const flow = await redeemLoginCode(c.env.DB, body.code, body.codeVerifier, 'login', nowMs)
     if (!flow?.user_id)
       return c.json(authFail('Sign-in code is invalid or expired', 'oauth_code_invalid'), 400)
@@ -315,8 +320,6 @@ export function createOAuthRouter(deps: OAuthRouterDeps = {}) {
       return c.json(authFail(state.message, state.code), 403)
 
     const audience = flow.client === 'admin' ? 'admin' : 'client'
-    if (clientUpgradeRequired(c, audience))
-      return c.json(authFail(CLIENT_UPGRADE_MESSAGE, 'client_upgrade_required'), 426)
     if (audience === 'admin' && user.role !== 'admin')
       return c.json(authFail('Admin console is for administrators only. Use the desktop client to sign in.', 'admin_only'), 403)
 

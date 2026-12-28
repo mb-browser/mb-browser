@@ -71,7 +71,7 @@ function toNotice(release: { version: string }): UpdateNotice {
   return { currentVersion: app.getVersion(), version: release.version }
 }
 
-function broadcast(channel: 'update:available' | 'update:required', notice: UpdateNotice | UpgradeRequiredNotice): void {
+function broadcast(channel: 'update:available' | 'update:required', notice: UpdateNotice | UpgradeRequiredNotice | null): void {
   for (const win of BrowserWindow.getAllWindows()) {
     try {
       if (!win.isDestroyed() && !win.webContents.isDestroyed())
@@ -111,6 +111,20 @@ export function reportClientUpgradeRequired(): void {
   upgradeRequired = true
   console.log('[update] server requires a newer client')
   broadcast('update:required', upgradeRequiredNotice())
+}
+
+/** 错误带 client_upgrade_required（ApiHttpError / SessionLoginError 都有 code）时上报。 */
+export function noteClientUpgradeRequired(err: unknown): void {
+  if ((err as { code?: unknown } | null)?.code === 'client_upgrade_required')
+    reportClientUpgradeRequired()
+}
+
+/** 切换服务器后：新服务器可能接受当前版本，撤掉提示（再收到 426 会重新提示）。 */
+export function clearClientUpgradeRequired(): void {
+  if (!upgradeRequired)
+    return
+  upgradeRequired = false
+  broadcast('update:required', null)
 }
 
 /**

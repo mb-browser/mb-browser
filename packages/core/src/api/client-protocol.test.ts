@@ -20,6 +20,13 @@ function captureHeaders(body: unknown): { seen: Headers[] } {
 
 const session = { success: true, data: { accessToken: 'a', refreshToken: 'r', expires: '2030-01-01T00:00:00.000Z' } }
 
+describe('client upgrade required', () => {
+  it('a 426 during token refresh keeps its error code', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ success: false, message: 'upgrade', code: 'client_upgrade_required' }), { status: 426 })))
+    await expect(refreshSessionTokens('http://test.local', 'r')).rejects.toMatchObject({ status: 426, code: 'client_upgrade_required' })
+  })
+})
+
 describe('client protocol header', () => {
   it('API client requests carry it', async () => {
     const { seen } = captureHeaders([])

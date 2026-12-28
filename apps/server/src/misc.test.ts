@@ -1,7 +1,7 @@
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createBackgroundTracker } from './background.js'
-import { resolvePeerIp } from './client-ip.js'
+import { parseTrustedProxies, resolvePeerIp } from './client-ip.js'
 import { loadServerConfig, ServerConfigError } from './config.js'
 import { nextRunAt } from './scheduler.js'
 
@@ -10,6 +10,27 @@ describe('resolvePeerIp', () => {
     expect(resolvePeerIp('::ffff:10.0.0.2', '1.2.3.4', 0)).toBe('10.0.0.2')
     expect(resolvePeerIp('10.0.0.2', '198.51.100.6, 1.2.3.4', 1)).toBe('1.2.3.4')
     expect(resolvePeerIp('10.0.0.2', '198.51.100.6, 1.2.3.4, 10.0.0.9', 2)).toBe('1.2.3.4')
+  })
+
+  it('ignores X-Forwarded-For from peers that are not trusted proxies', () => {
+    // 端口误暴露在公网：直连的客户端伪造头部无效
+    expect(resolvePeerIp('203.0.113.9', '198.51.100.6', 1)).toBe('203.0.113.9')
+    expect(resolvePeerIp('::1', '198.51.100.6', 1)).toBe('198.51.100.6')
+    const cdn = parseTrustedProxies(['203.0.113.0/24'])
+    expect(resolvePeerIp('203.0.113.9', '198.51.100.6', 1, cdn)).toBe('198.51.100.6')
+    expect(resolvePeerIp('10.0.0.2', '198.51.100.6', 1, cdn)).toBe('10.0.0.2')
+    expect(resolvePeerIp('203.0.113.9', '198.51.100.6', 1, parseTrustedProxies(['any']))).toBe('198.51.100.6')
+  })
+
+  it('strips ports that some proxies append', () => {
+    expect(resolvePeerIp('10.0.0.2', '198.51.100.6:5678', 1)).toBe('198.51.100.6')
+    expect(resolvePeerIp('10.0.0.2', '[2001:db8::1]:443', 1)).toBe('2001:db8::1')
+  })
+
+  it('rejects malformed trusted proxy entries', () => {
+    for (const entry of ['10.0.0.0/33', 'example.test', '10.0.0.0/8/1', 'fc00::/129'])
+      expect(() => parseTrustedProxies([entry])).toThrow(/MB_TRUSTED_PROXIES/)
+    expect(() => loadServerConfig({ JWT_SECRET: 'j', CONFIG_ENCRYPTION_KEY: 'k', MB_TRUSTED_PROXIES: 'nope' })).toThrow(ServerConfigError)
   })
 
   it('falls back to the socket when the chain is short or invalid', () => {
@@ -58,6 +79,15 @@ describe('loadServerConfig', () => {
   it('requires secrets outside local development', () => {
     expect(() => loadServerConfig({})).toThrow(ServerConfigError)
     expect(loadServerConfig({ ENVIRONMENT: 'local' }).vars.ENVIRONMENT).toBe('local')
+  })
+
+  it('keeps local development on loopback', () => {
+    expect(loadServerConfig({ ENVIRONMENT: 'local' }).host).toBe('127.0.0.1')
+    for (const host of ['127.0.0.1', '::1', '[::1]', 'localhost'])
+      expect(loadServerConfig({ ENVIRONMENT: 'local', MB_HOST: host }).host).toBe(host)
+    for (const host of ['0.0.0.0', '::', '192.168.1.10', 'example.test'])
+      expect(() => loadServerConfig({ ENVIRONMENT: 'local', MB_HOST: host })).toThrow(/loopback/)
+    expect(loadServerConfig({ JWT_SECRET: 'j', CONFIG_ENCRYPTION_KEY: 'k' }).host).toBe('0.0.0.0')
   })
 
   it('reads MB_ settings', () => {

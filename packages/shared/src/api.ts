@@ -369,6 +369,7 @@ export type ApiErrorCode =
   | 'storage_prefix_invalid'
   | 'storage_endpoint_invalid'
   | 'storage_direct_incomplete'
+  | 'storage_direct_unsupported'
   // 系统设置
   | 'token_ttl_required'
   | 'snapshot_max_required'

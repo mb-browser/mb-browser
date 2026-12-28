@@ -13,14 +13,25 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
-- Storage configuration moves from "Cloudflare accounts" to storage targets with an upload mode: `direct` (presigned URLs to any S3-compatible bucket) or `proxy` (through the server). Migration `0027` converts existing rows.
+- Storage configuration moves from "Cloudflare accounts" to storage targets with an upload mode: `direct` (presigned URLs to an S3-compatible bucket such as R2) or `proxy` (through the server). Migration `0027` converts existing rows. A self-hosted server with local storage only accepts `proxy`.
 - On Cloudflare, Admin is served by the Worker at `/admin/`. Cloudflare Pages, Pages Functions and `PROXY_SHARED_SECRET` are removed, and `ADMIN_ORIGIN` must be the Worker's own origin.
 - Proxy core start failures and geo lookup failures now include the specific reason, using the kept proxy core log.
+- Daily database backups never delete the newest complete backup, even when every backup is past the 30-day retention.
+- `pnpm deploy:check` fails when `ADMIN_ORIGIN` still points to Cloudflare Pages.
+
+### Security
+
+- The self-hosted server limits request bodies (`MB_MAX_UPLOAD_BYTES`, 4 GiB by default for uploads; 16 MiB for other requests) and raises Node's request timeout to one hour (`MB_REQUEST_TIMEOUT_MS`) so large uploads are not cut off.
+- `X-Forwarded-For` is only honoured from trusted proxy addresses (`MB_TRUSTED_PROXIES`, loopback and private ranges by default), so clients reaching an exposed port directly cannot bypass per-IP sign-in limits.
+- `ENVIRONMENT=local`, which falls back to public development secrets, only listens on loopback addresses.
+- The local object store syncs files to disk before renaming them into place and refuses to serve a truncated body after a crash.
 
 ### Compatibility
 
 - Desktop 0.3.0 and the server must be upgraded together; there is no compatibility with 0.2.x.
-- Clients now send a protocol version (`X-MB-Protocol`). The server answers older clients with `426 client_upgrade_required` at sign-in and on every request, so Desktop 0.2.x shows "please upgrade to 0.3.0 or later" instead of failing in other ways. Desktop 0.3.0 and later show a persistent upgrade notice with a download link.
+- Clients now send a protocol version (`X-MB-Protocol`). The server answers older clients with `426 client_upgrade_required` at sign-in and on every request (sign-out still works), so Desktop 0.2.x shows "please upgrade to 0.3.0 or later" instead of failing in other ways. Desktop 0.3.0 and later show a persistent upgrade notice with a download link.
+- Renamed in the API: `/health` checks `d1` / `r2_binding` → `database` / `storage`; setup checks `proxy_secret`, `cf_default`, `r2_direct`, `d1_backup` → `storage_default`, `storage_upload`, `db_backup`; `/api/admin/cloudflare-accounts` → `/api/admin/storage-targets`; upload credential modes `presigned` / `worker_proxy` → `direct` / `proxy`; client config `defaultAccount` → `storage`.
+- After migration `0027` the Worker cannot be rolled back to 0.2.x. Cut-over steps: [docs/upgrade.md](docs/upgrade.md).
 
 ## [0.2.2] - 2026-12-26
 

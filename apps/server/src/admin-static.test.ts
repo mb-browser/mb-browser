@@ -13,6 +13,7 @@ beforeAll(() => {
   mkdirSync(join(dir, 'static/js'), { recursive: true })
   writeFileSync(join(dir, 'index.html'), '<!doctype html><title>admin</title>')
   writeFileSync(join(dir, 'static/js/app.123.js'), 'console.log(1)')
+  writeFileSync(join(dir, 'platform-config.json'), '{}')
   writeFileSync(join(base, 'secret.txt'), 'outside')
   serve = createAdminStatic(dir)
 })
@@ -40,6 +41,9 @@ describe('admin static hosting', () => {
     const js = (await get('/admin/static/js/app.123.js'))!
     expect(js.headers.get('content-type')).toContain('text/javascript')
     expect(js.headers.get('cache-control')).toContain('immutable')
+
+    // 文件名不带哈希：升级后必须拿到新内容
+    expect((await get('/admin/platform-config.json'))!.headers.get('cache-control')).toBe('no-cache')
   })
 
   it('redirects the bare mount to the trailing-slash path', async () => {

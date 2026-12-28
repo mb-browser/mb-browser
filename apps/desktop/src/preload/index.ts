@@ -225,8 +225,9 @@ const api = {
   dismissUpdate: (): Promise<void> => ipcRenderer.invoke('update:dismiss'),
   /** 服务端要求升级客户端：先取一次（可能已发生），再订阅。 */
   getUpgradeRequired: (): Promise<UpgradeRequiredNotice | null> => ipcRenderer.invoke('update:required-get'),
-  onUpgradeRequired: (callback: (notice: UpgradeRequiredNotice) => void) => {
-    const listener = (_event: Electron.IpcRendererEvent, notice: UpgradeRequiredNotice) => callback(notice)
+  /** notice 为 null：切换到了接受当前版本的服务器，撤掉提示。 */
+  onUpgradeRequired: (callback: (notice: UpgradeRequiredNotice | null) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, notice: UpgradeRequiredNotice | null) => callback(notice)
     ipcRenderer.on('update:required', listener)
     return () => ipcRenderer.removeListener('update:required', listener)
   },

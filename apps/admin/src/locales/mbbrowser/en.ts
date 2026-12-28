@@ -81,6 +81,7 @@ export default {
         storage_prefix_invalid: "Prefix may only contain letters, digits, \".\", \"_\", \"-\" and \"/\", with no empty, \".\" or \"..\" segments",
         storage_endpoint_invalid: "Endpoint must be an http(s) URL without query, fragment or credentials",
         storage_direct_incomplete: "Presigned direct upload needs an endpoint, access key ID and secret access key",
+        storage_direct_unsupported: "This server stores objects in a local directory; direct upload is not available — use proxy",
         token_ttl_required: "Token lifetime is required",
         snapshot_max_required: "Snapshot retention count is required",
         ids_required: "Select at least one Browser",
@@ -791,6 +792,7 @@ export default {
         storage_failed: "Object storage unavailable",
         storage_upload_no_target: "No default storage target",
         storage_upload_proxy_native: "Through this server (normal for self-hosting)",
+        storage_upload_direct_unsupported: "The default storage target uses direct upload, but this server stores objects in a local directory — switch it to proxy",
         storage_upload_proxy_worker: "Uploads go through the Worker; switch the default storage target to presigned direct before high-volume production use",
         storage_upload_missing_endpoint: "Set an endpoint on the default storage target",
         storage_upload_missing_keys: "Set the access key / secret on the default storage target",
@@ -835,7 +837,7 @@ export default {
         currentTtl: "Current TTL",
         currentTtlSeconds: "{seconds} seconds",
         ttlHint:
-          "Max {maxHours} hours. One active session per user; a new sign-in revokes the previous token (admin and client)."
+          "Max {maxHours} hours. One session per device and client (Admin, Desktop, CLI): signing in again on the same device replaces the previous session; other devices are not affected."
       },
       backup: {
         title: "Database backup",

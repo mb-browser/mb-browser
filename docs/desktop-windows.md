@@ -1,6 +1,6 @@
 # Desktop — Windows 开发与使用指南
 
-> 控制面板（Electron）与 CloakBrowser 外置窗口的 Windows 行为说明。架构分层见 [ARCHITECTURE.md](../ARCHITECTURE.md)；本地环境见 [setup-guide.md](./setup-guide.md)。
+> 控制面板（Electron）与 CloakBrowser 外置窗口的 Windows 行为说明。架构分层见 [ARCHITECTURE.md](../ARCHITECTURE.md)；本地开发见 [development.md](./development.md)，使用说明见 [desktop-guide.md](./desktop-guide.md)。
 
 ## 平台支持
 
@@ -92,7 +92,7 @@ pnpm run pack:win
 - [ ] Alt+F4 有 browser 运行时先同步再退出
 - [ ] Ctrl+C / Ctrl+Break 一次：Desktop 先退出；API 后退出
 - [ ] 安装包（NSIS）正常安装并启动
-- [ ] 首次运行 Settings → Worker URL → 登录成功后创建/启动浏览器
+- [ ] 首次运行在登录页或设置 →「服务器地址」填服务端地址（检查 → 切换）→ 登录成功后创建/启动浏览器
 
 ## 故障排查（Windows）
 

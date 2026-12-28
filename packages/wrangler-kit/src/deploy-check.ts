@@ -1,4 +1,4 @@
-import { diffAgainstExample, parseJsonc, readApiWranglerConfig, readLocalDatabaseId } from './wrangler-config.js'
+import { diffAgainstExample, parseJsonc, readApiWranglerConfig, readLocalDatabaseId, staleAdminOrigin } from './wrangler-config.js'
 import { MissingAccountIdError, resolveCloudflareAccountId, runWrangler, whoami } from './wrangler.js'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -48,9 +48,15 @@ export async function deployCheck(apiCwd: string): Promise<DeployCheckResult> {
   else {
     messages.push(`✓ D1 database_id configured (${dbState.databaseId})`)
     const examplePath = join(apiCwd, 'wrangler.jsonc.example')
+    const localConfig = parseJsonc(readFileSync(join(apiCwd, 'wrangler.jsonc'), 'utf8')) as Record<string, unknown>
+    const pagesOrigin = staleAdminOrigin(localConfig)
+    if (pagesOrigin) {
+      ok = false
+      messages.push(`✗ vars.ADMIN_ORIGIN still points to Cloudflare Pages (${pagesOrigin}) — Admin is now served by the Worker at /admin/; set it to the Worker's own origin (docs/upgrade.md)`)
+    }
     if (existsSync(examplePath)) {
       const drift = diffAgainstExample(
-        parseJsonc(readFileSync(join(apiCwd, 'wrangler.jsonc'), 'utf8')),
+        localConfig,
         parseJsonc(readFileSync(examplePath, 'utf8')),
       )
       if (drift.length > 0) {

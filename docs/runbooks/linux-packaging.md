@@ -1,6 +1,7 @@
 # Runbook — Linux deb 打包（无 root / 最小镜像）
 
-- **适用**：Ubuntu 24.04 x64 / arm64 测试机或无 sudo 的最小 Linux 环境；应用已能产出 AppImage，只需补 deb target
+- **适用（部署形态）**：两者——Desktop 打包，与服务端是自建还是 Cloudflare 无关
+- **适用（环境）**：Ubuntu 24.04 x64 / arm64 测试机或无 sudo 的最小 Linux 环境；应用已能产出 AppImage，只需补 deb target
 - **关联**：[desktop-linux.md](../desktop-linux.md) · [desktop-release-hardening.md](./desktop-release-hardening.md) · [electron-builder.yml](../../apps/desktop/electron-builder.yml)
 
 > **arm64**：`electron-builder.yml` 的 Linux target 不固定 arch，`pack:linux` 也按宿主架构拉取 mihomo；在 Ubuntu arm64 主机直接 `pnpm pack:linux` 即产出 arm64 的 AppImage / deb（`${arch}` 为 `arm64`，deb `Architecture: arm64`）。不承诺 x64→arm64 交叉构建。下文 §2 的 `binutils-x86-64-linux-gnu` 是 x64 方案，arm64 机器通常自带 `/usr/bin/ar`，缺少时对应包名为 `binutils-aarch64-linux-gnu` / `aarch64-linux-gnu-ar`。另：electron-builder 26.15.0 的 arm64 AppImage runtime 依赖未版本化 `libz.so`（Ubuntu 24.04 默认只有 `libz.so.1`）；缺它会报 `libz.so: cannot open shared object file`，可安装 `zlib1g-dev`（或 `ln -s libz.so.1 libz.so`）后运行，或直接使用 deb（无此附加依赖）。
@@ -66,16 +67,17 @@ pnpm run pack:linux
 产物：
 
 ```text
-apps/desktop/release/MB Browser-0.1.0-amd64.deb   # x64 主机
-apps/desktop/release/MB Browser-0.1.0-arm64.deb   # arm64 主机
+apps/desktop/release/MB Browser-<version>-amd64.deb   # x64 主机
+apps/desktop/release/MB Browser-<version>-arm64.deb   # arm64 主机
 ```
 
-命名来自 `electron-builder.yml` 的 `${productName}-${version}-${arch}.${ext}`；deb 架构随宿主（x64→`amd64`，arm64→`arm64`）。x64 deb 约 100 MiB 量级（AppImage 同目录产出）。
+`<version>` 是 `apps/desktop/package.json` 的 `version`。命名来自 `electron-builder.yml` 的 `${productName}-${version}-${arch}.${ext}`；deb 架构随宿主（x64→`amd64`，arm64→`arm64`）。x64 deb 约 100 MiB 量级（AppImage 同目录产出）。
 
 ## 4. 验证（不需要 root）
 
 ```bash
-D="apps/desktop/release/MB Browser-0.1.0-amd64.deb"
+VERSION=$(node -p "require('./apps/desktop/package.json').version")
+D="apps/desktop/release/MB Browser-${VERSION}-amd64.deb"
 
 dpkg-deb --info "$D"
 dpkg-deb --contents "$D" | grep -E \
@@ -127,18 +129,19 @@ E2E_PROXY_NODE_JSON=/abs/path/node.json \
 手工兜底示例：
 
 ```bash
+VERSION=$(node -p "require('./package.json').version")   # 当前目录 apps/desktop
 rm -rf /tmp/mb-deb-manual
 mkdir -p /tmp/mb-deb-manual/DEBIAN /tmp/mb-deb-manual/opt
 cp -a release/linux-unpacked "/tmp/mb-deb-manual/opt/MB Browser"
 
-cat > /tmp/mb-deb-manual/DEBIAN/control <<'EOF'
+cat > /tmp/mb-deb-manual/DEBIAN/control <<EOF
 Package: mb-browser
-Version: 0.1.0
+Version: ${VERSION}
 Architecture: amd64
 Maintainer: mb-browser@example.com
 Description: MB Browser
 EOF
 
-dpkg-deb --build /tmp/mb-deb-manual "/tmp/MB Browser-0.1.0-amd64.manual.deb"
-dpkg-deb --info "/tmp/MB Browser-0.1.0-amd64.manual.deb"
+dpkg-deb --build /tmp/mb-deb-manual "/tmp/MB Browser-${VERSION}-amd64.manual.deb"
+dpkg-deb --info "/tmp/MB Browser-${VERSION}-amd64.manual.deb"
 ```

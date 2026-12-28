@@ -172,3 +172,20 @@ export function parseD1DatabaseId(stdout: string, name: string): string | null {
   const hit = list.find(db => db?.name === name)
   return typeof hit?.uuid === 'string' ? hit.uuid : null
 }
+
+/**
+ * Admin 改由 Worker 同源托管（ADR-025）后，ADMIN_ORIGIN 仍指向 Cloudflare Pages 是升级遗留：
+ * 删掉 Pages 项目后那个名字可能被别人注册，Admin 的 OAuth 登录码会被送到别人的站点。
+ */
+export function staleAdminOrigin(config: Record<string, unknown>): string | null {
+  const vars = config.vars as Record<string, unknown> | undefined
+  const origin = typeof vars?.ADMIN_ORIGIN === 'string' ? vars.ADMIN_ORIGIN : ''
+  if (!origin)
+    return null
+  try {
+    return new URL(origin).hostname.endsWith('.pages.dev') ? origin : null
+  }
+  catch {
+    return null
+  }
+}

@@ -1,10 +1,12 @@
 # 导出包许可与 Windows 单应用
 
+> **适用**：两者。许可服务是 API 的一部分，自建与 Cloudflare 都提供；区别只在三份服务端密钥怎么设置（见 §1）。
+
 ADR-022：单个 Browser 导出为与云端断离的 Windows 独立应用。浏览器数据完全本地；许可服务只裁决启动次数/到期并发放 DEK。
 
 ## 1. 生成服务端密钥
 
-三份密钥只存在 Worker secret / 本机构建环境，不进仓库：
+三份密钥只存在服务端（自建环境变量 / Cloudflare Worker secret）与本机构建环境，不进仓库：
 
 ```bash
 # LICENSE_KEK：base64(32 字节)
@@ -13,7 +15,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 # LICENSE_KEY_PEPPER：任意高熵字符串
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 
-# ECDSA P-256 签名密钥对；私钥给 Worker，公钥进 standalone 构建
+# ECDSA P-256 签名密钥对；私钥给服务端，公钥进 standalone 构建
 node --input-type=module -e "
 const pair = await crypto.subtle.generateKey({ name:'ECDSA', namedCurve:'P-256' }, true, ['sign','verify'])
 const pkcs8 = Buffer.from(await crypto.subtle.exportKey('pkcs8', pair.privateKey)).toString('base64')
@@ -23,7 +25,9 @@ console.log('MB_PACKAGE_LICENSE_PUBLIC_KEY=' + spki)
 "
 ```
 
-生产一键上传：
+**自建**：把 `LICENSE_KEK`、`LICENSE_KEY_PEPPER`、`LICENSE_SIGNING_PRIVATE_KEY` 写进 `deploy/.env`（或服务进程的环境变量）后重启服务端；公钥 `MB_PACKAGE_LICENSE_PUBLIC_KEY` 不给服务端，只在构建壳时使用。三个值都是单行，直接 `NAME=value` 即可。设置后 Admin → Setup 的 `license_secrets` 应为 OK。
+
+**Cloudflare** 一键上传：
 
 ```bash
 pnpm cf:put-license-secrets
@@ -45,7 +49,7 @@ MB_PACKAGE_LICENSE_PUBLIC_KEY=... \
 pnpm cf:put-license-secrets
 ```
 
-本地：写入 `apps/api/.dev.vars`（gitignored）。
+本地：`pnpm dev:api` 写入 `apps/api/.dev.vars`（gitignored）；`pnpm dev:server` 用进程环境变量。
 
 > 轮换 `LICENSE_KEY_PEPPER` 会使已有 license key 失效；轮换 `LICENSE_KEK` 会使已有 DEK 无法解包。两者都需要迁移/重发，当前不支持热轮换。
 > 脚本只在显式 `--rotate LICENSE_KEK` / `--rotate LICENSE_KEY_PEPPER` 时覆盖，且会打印后果并要求输入 `ROTATE`；非交互环境须加 `--yes`。

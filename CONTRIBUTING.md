@@ -5,15 +5,14 @@
 ## 开发环境
 
 - Node.js ≥ 22.23，pnpm ≥ 9。本仓只用 **pnpm**，不要用 npm 或 yarn。
-- 安装依赖并准备本地数据库：
+- 安装依赖并启动：
 
   ```bash
   pnpm install
-  pnpm migrate:local
-  pnpm dev:desktop        # 同时启动本地 API 和 Desktop
+  pnpm dev:desktop        # 同时启动本机 Node 服务端（数据在 apps/server/.data，启动时自动迁移）和 Desktop
   ```
 
-  更多说明见 [docs/setup-guide.md](./docs/setup-guide.md) 和 [docs/development.md](./docs/development.md)。
+  只有用 `pnpm dev:api` 跑 Cloudflare Worker 形态（Desktop E2E 用它）时才需要先 `pnpm migrate:local`。更多说明见 [docs/development.md](./docs/development.md)。
 
 ## 分层约定
 
@@ -21,7 +20,7 @@
 - `packages/cli`、`apps/desktop`、`apps/admin` 只做入口，不复制 core 的逻辑。
 - `apps/desktop/src/renderer` 不 import `@mb-browser/core`。业务走 IPC → main → core；纯类型和纯函数用 `@mb-browser/shared`。
 - `apps/api` 只依赖 `@mb-browser/shared`。新增 API 时先补类型和 `API_ROUTES`。
-- D1 迁移只追加，不改写：已发布的迁移文件不再修改，需要变更就新增一个编号更大的文件。
+- 数据库迁移只追加，不改写：已发布的迁移文件不再修改，需要变更就新增一个编号更大的文件；SQLite（`apps/api/migrations/`）与 PostgreSQL（`apps/api/migrations-pg/`）成对新增同名文件。
 
 ## 代码风格
 
@@ -35,7 +34,7 @@
 
 ```bash
 pnpm typecheck
-pnpm test               # 七个包串行，和 CI 一致
+pnpm test               # 八个包串行（api 跑 SQLite + PGlite 两遍），和 CI 一致
 pnpm check:i18n
 pnpm check:identifiers
 pnpm check:e2e-selectors

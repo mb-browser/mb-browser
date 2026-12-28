@@ -1,9 +1,16 @@
 import { describe, expect, it, vi } from 'vitest'
-import { checkForUpdate } from './update-check'
+import { checkForUpdate, clearClientUpgradeRequired, noteClientUpgradeRequired } from './update-check'
+
+const sent = vi.hoisted(() => [] as Array<[string, unknown]>)
 
 vi.mock('electron', () => ({
   app: { getVersion: () => '0.2.0', isPackaged: false },
-  BrowserWindow: { getAllWindows: () => [] },
+  BrowserWindow: {
+    getAllWindows: () => [{
+      isDestroyed: () => false,
+      webContents: { isDestroyed: () => false, send: (channel: string, payload: unknown) => sent.push([channel, payload]) },
+    }],
+  },
   net: { fetch: vi.fn() },
   shell: { openExternal: vi.fn() },
   ipcMain: { handle: vi.fn() },
@@ -31,5 +38,23 @@ describe('checkForUpdate', () => {
   it('treats network errors as no update', async () => {
     const fetchJson = vi.fn().mockRejectedValue(new Error('offline'))
     await expect(checkForUpdate({ repo, currentVersion: '0.2.0', fetchJson })).resolves.toBeNull()
+  })
+})
+
+describe('client upgrade required notice', () => {
+  it('is raised once for errors carrying the code and cleared after switching servers', () => {
+    sent.length = 0
+    noteClientUpgradeRequired(new Error('offline'))
+    expect(sent).toEqual([])
+    noteClientUpgradeRequired(Object.assign(new Error('API 426'), { code: 'client_upgrade_required' }))
+    noteClientUpgradeRequired({ code: 'client_upgrade_required' })
+    expect(sent).toEqual([['update:required', { currentVersion: '0.2.0', canDownload: false }]])
+    clearClientUpgradeRequired()
+    clearClientUpgradeRequired()
+    expect(sent.at(-1)).toEqual(['update:required', null])
+    expect(sent).toHaveLength(2)
+    // 新服务器再次要求升级：重新提示
+    noteClientUpgradeRequired({ code: 'client_upgrade_required' })
+    expect(sent).toHaveLength(3)
   })
 })

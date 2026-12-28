@@ -18,6 +18,11 @@ declare global {
      * 「经服务端中转上传」是否算降级（Worker 的 CPU / 请求体限制下才算）。
      */
     RUNTIME?: 'node'
+    /**
+     * 对象存储是服务端本机目录（apps/server 本地适配器）。客户端无法直传到这里，
+     * 所以 direct 上传模式不可用：存储目标拒绝保存为 direct，健康检查报错。
+     */
+    STORAGE_LOCAL?: true
   }
 }
 

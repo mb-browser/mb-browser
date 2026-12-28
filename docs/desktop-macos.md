@@ -1,6 +1,6 @@
 # Desktop — macOS 开发与使用指南
 
-> 控制面板（Electron）与 CloakBrowser 外置窗口的 macOS 行为说明。架构分层见 [ARCHITECTURE.md](../ARCHITECTURE.md)；本地环境见 [setup-guide.md](./setup-guide.md)。
+> 控制面板（Electron）与 CloakBrowser 外置窗口的 macOS 行为说明。架构分层见 [ARCHITECTURE.md](../ARCHITECTURE.md)；本地开发见 [development.md](./development.md)，使用说明见 [desktop-guide.md](./desktop-guide.md)。
 
 ## 平台支持
 
@@ -90,7 +90,7 @@ pnpm test:e2e:desktop
 
 | 环境变量 | 默认 | 说明 |
 |----------|------|------|
-| `E2E_API_URL` | `http://127.0.0.1:8787` | Worker 地址 |
+| `E2E_API_URL` | `http://127.0.0.1:8787` | API 地址（global-setup 先 `pnpm migrate:local`，没在跑时自动起 Worker，即 `dev:api`） |
 | `E2E_USERNAME` / `E2E_PASSWORD` | `admin` / `IgNDM84KjGxrcWyT` | 登录凭据 |
 | `E2E_SKIP_BUILD` | — | `1` = 跳过 global-setup 内 build |
 
@@ -99,10 +99,10 @@ pnpm test:e2e:desktop
 ## 本地开发
 
 ```bash
-# 推荐：自动启动 API + Desktop
+# 推荐：自动启动本机 Node 服务端（apps/server/.data，启动时自动迁移）+ Desktop
 pnpm dev:desktop
 
-# 仅 Desktop（需另开终端 pnpm dev:api）
+# 仅 Desktop（另开终端 pnpm dev:server；要测 Worker 形态则先 pnpm migrate:local 再 pnpm dev:api，E2E 用的就是它）
 pnpm --filter @mb-browser/desktop dev
 ```
 
@@ -150,7 +150,7 @@ pnpm run pack:mac
 
 ### Electron 无法启动（`ENOENT`）
 
-见 [setup-guide.md § Desktop Electron](./setup-guide.md#desktop-electron-enoent--无法启动)。
+见 [development.md § Desktop Electron](./development.md#desktop-electron-enoent--无法启动)。
 
 ### CloakBrowser 被 Gatekeeper 拦截
 
@@ -229,5 +229,5 @@ xattr -dr com.apple.quarantine ~/.cloakbrowser
 
 - [ARCHITECTURE.md](../ARCHITECTURE.md) — 分层与数据存储
 - [development.md](./development.md) — 通用开发规范
-- [setup-guide.md](./setup-guide.md) — 环境搭建
+- [development.md](./development.md) — 本地开发环境
 - [ADR-002](./adr/002-cloakbrowser-external-window.md) — 外置 CloakBrowser 窗口

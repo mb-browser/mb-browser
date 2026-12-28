@@ -1,5 +1,7 @@
 # Desktop 发布硬化
 
+> **适用**：两者——Desktop 打包与发布，与服务端是自建还是 Cloudflare 无关。
+
 - **状态**：mihomo + CloakBrowser 运行时 hash / `check:binaries` / 平台 pin 已在 Windows/macOS/Linux 落地；签名/公证/自动更新需在发布环境执行
 - **关联**：[ADR-021](../adr/021-proxy-core-and-leak-hardening.md) · [security](../security.md) · [deployment](../deployment.md)
 
@@ -83,7 +85,7 @@ Get-AuthenticodeSignature "release\MB Browser-<version>-x64-setup.exe" | Format-
 
 1. 更新元数据签名（macOS EdDSA / Windows Authenticode）。
 2. 灰度/回滚：按版本号与渠道；失败可回退上一版。
-3. 兼容顺序：D1 migration → Worker/Admin → Desktop；旧 Desktop 不因新 API 崩溃。
+3. 兼容顺序：数据库迁移 → 服务端（含 Admin）→ Desktop。服务端按 `X-MB-Protocol` 拒绝低于 `MIN_CLIENT_PROTOCOL_VERSION` 的客户端（`426 client_upgrade_required`，Desktop 显示「需要升级」横幅），所以提高最低协议版本前要让更新通道先把客户端带上来；0.3.0 起 Desktop 与服务端须一起升级，见 [upgrade.md](../upgrade.md)。
 4. 更新失败不阻塞启动；下载/校验失败保留旧版本。
 5. 更新日志与崩溃上报不包含 token/profile。
 

@@ -2,113 +2,83 @@
 
 [English](./README.md) · **简体中文**
 
-**基于 Cloudflare 云端服务的多浏览器实例持久化控制平台**
+**多浏览器实例持久化控制平台：可自建在自己的服务器上，也可跑在 Cloudflare 上。**
 
-在云端保存每套浏览器环境的完整状态，在本地通过控制面板启动、编排与同步。
-
-| 文档 | 用途 |
-|------|------|
-| [ARCHITECTURE.md](./ARCHITECTURE.md) | **现行架构地图** |
-| [product.md](./docs/product.md) | **产品定位**、能力清单、路线图 |
-| [setup-guide.md](./docs/setup-guide.md) | 本地开发、部署、排错 |
-| [docs/](./docs/README.md) | 开发规范与完整文档索引 |
+每套浏览器环境的完整状态保存在服务端，在本地通过桌面控制面板启动、编排与同步。
 
 ## 是什么
 
-- **云端持久化**：Worker 后端 + **D1**（元数据）+ **R2**（Browser 大文件与同步对象）
-- **多用户归属**：Browser 可归 owner、按完整账号分享 / 转交；Admin 维护共享池并分配；普通用户只看自己的 + 分享给我的 + 共享池
-- **双端管理**：**Admin**（Web 管理后台）+ **Desktop**（Electron 控制面板；浏览器在 **CloakBrowser 独立 OS 窗口**中运行，非内嵌）
-- **统一逻辑**：`@mb-browser/core` 封装 API、同步、生命周期；**CLI** 与 **REST** 可外放供脚本或第三方集成（Desktop 直接引用 core，不经过 CLI 子进程）
+- **服务端持久化**：元数据存数据库，Browser 数据与同步对象存对象存储。
+  - **自建（推荐）**：`apps/server` Node 服务端，SQLite（默认）或 PostgreSQL + 本机存储目录；可用 Docker 或直接 Node 运行，Windows 也可用。
+  - **Cloudflare（次选）**：Worker + **D1** + **R2**。两种形态跑的是 `apps/api` 里同一个 Hono 应用。
+- **多用户归属**：Browser 归 owner，可按完整账号分享 / 转交；Admin 维护共享池并分配；普通用户只看自己的 + 分享给我的 + 共享池。
+- **双端管理**：
+  - **Admin**：Web 管理后台。
+  - **Desktop**：Electron 控制面板；浏览器在 **CloakBrowser 独立 OS 窗口**中运行，非内嵌。
+- **统一逻辑**：`@mb-browser/core` 封装 API 客户端、同步、生命周期；**CLI** 与 **REST API** 可供脚本或第三方集成。Desktop 直接引用 core，不经过 CLI 子进程。
 
-## 系统一览
+## 组件
 
 | 组件 | 路径 | 职责 |
 |------|------|------|
 | 管理后台 | `apps/admin` | 标签、浏览器元数据/配置、归属与共享池、留言收件箱、实例监控、系统就绪检查 |
 | 客户端 | `apps/desktop` | Browser 列表、启动/停止、同步、配置、分享 / 转交 / 留言 |
-| 独立应用 | `apps/standalone` | 单 Browser 导出后的 Windows 薄壳（ADR-022；无登录/无同步） |
-| 后端 | `apps/api` | Hono Worker：鉴权、API、预签名 URL |
-| 领域逻辑 | `packages/core` | 单一事实来源（同步、Browser 生命周期、ApiClient） |
+| 独立应用 | `apps/standalone` | 单 Browser 导出后的 Windows 薄壳，无登录、无同步（ADR-022） |
+| API | `apps/api` | 与运行时无关的 Hono 应用：鉴权、API、存储凭证；同时是 Cloudflare Worker 入口 |
+| 服务端 | `apps/server` | 自建 Node 入口：SQLite 或 PostgreSQL、本机存储，同源托管 Admin 于 `/admin/`（ADR-025） |
+| 领域逻辑 | `packages/core` | 单一事实来源（同步、Browser 生命周期、`ApiClient`） |
 | CLI | `packages/cli` | 终端 `mb-browser` |
+| 共享 | `packages/shared` | 类型与 API 契约 |
+| Wrangler kit | `packages/wrangler-kit` | Wrangler 引导（Cloudflare 部署） |
 
-架构细节：[ARCHITECTURE.md](./ARCHITECTURE.md)。设计决策（ADR）：[docs/adr/](./docs/adr/README.md)。
-
-## 仓库结构
-
-```text
-mb-browser/
-├── apps/
-│   ├── desktop/      # Electron 壳（Vue + UnoCSS + Pinia）
-│   ├── standalone/   # 导出包 Windows 薄壳（ADR-022）
-│   ├── api/          # Cloudflare Worker（D1 + R2）
-│   └── admin/        # Web 管理端（pure-admin-thin）
-└── packages/
-    ├── core/         # 领域逻辑
-    ├── cli/          # mb-browser CLI
-    ├── shared/       # 类型与 API 契约
-    └── wrangler-kit/ # Wrangler 引导
-```
+架构见 [ARCHITECTURE.md](./ARCHITECTURE.md)，设计决策见 [docs/adr/](./docs/adr/README.md)。
 
 ## 环境要求
 
-- 支持平台（仅此四种，其余启动/安装时检测 → 提示 → 强制退出）：macOS **Apple Silicon（M 系列）**、Windows **x64**、**Ubuntu 系列 x64 / arm64**（详见 [docs/product.md](./docs/product.md)「支持平台」）
-- Node.js ≥ 22.23 · pnpm ≥ 9（下限来自 `node:sqlite`：22.5–22.22 之间的部分版本绑定不了编号占位符 `?1`/`?2`，会让 API 测试报 `column index out of range`；`pnpm check:runtime` 会先替你判一次）
-- Cloudflare 账号（部署时需要；本地开发不需要 Cloudflare 账号，但应用本身仍要登录——用本地种子账号，见 [docs/security.md](./docs/security.md)）
+- 支持平台（其余平台启动 / 安装时会拒绝）：
+  - macOS Apple Silicon
+  - Windows x64
+  - Ubuntu x64 / arm64
+- Node.js ≥ 22.23、pnpm ≥ 9。22.5–22.22 之间的部分 Node 版本绑定不了 `node:sqlite` 的编号占位符，`pnpm check:runtime` 会检查。
+- 自建：服务器上有 Docker 或 Node.js 即可；只有 Cloudflare 部署才需要 Cloudflare 账号。本地开发连本机 Node 服务端，自带种子本地存储目标。
 
 ## 快速开始
 
+用 Docker 自建（默认 SQLite，加 `--profile postgres` 用 PostgreSQL）：
+
 ```bash
-pnpm install
-pnpm migrate:local
-
-pnpm dev:desktop       # Electron + 本地 API 一并启动
-pnpm build:cli && pnpm cli api test
-
-pnpm cf:bootstrap      # 首次部署：创建 D1/R2
+cp deploy/.env.example deploy/.env    # 填写密钥
+docker compose -f deploy/compose.yaml up -d --build
+# Admin：http://<host>:8787/admin/   Desktop 服务器地址：http://<host>:8787
 ```
 
-## 常用脚本
+不用 Docker 时，`pnpm build:selfhost` 把服务端与 Admin 构建到 `apps/server/dist`，在该目录 `node main.js` 启动。详见 [docs/self-host.md](./docs/self-host.md)。
 
-| 脚本 | 说明 |
-|------|------|
-| `pnpm dev:desktop` | Desktop 开发（含本地 API） |
-| `pnpm dev:api` | 仅 Worker 本地开发 |
-| `pnpm dev:admin` | Admin 开发 |
-| `pnpm migrate:local` / `migrate:remote` | D1 迁移 |
-| `pnpm deploy:api` | 构建 Admin 并部署 Worker（Admin 随 Worker 发布在 `https://<your-worker>.workers.dev/admin/`） |
-| `pnpm build:admin` | 构建同源挂载在 `/admin/` 的 Admin（自建与 Cloudflare 共用） |
-| `pnpm cf:put-secrets` | 上传 Worker 生产密钥 |
-| `pnpm build:desktop` · `pnpm run pack:mac` | 构建 Desktop；`pack:mac` 产出 macOS `.dmg`/`.zip`（见 [desktop-macos.md](./docs/desktop-macos.md)） |
-| `pnpm run pack:win` | Windows NSIS 安装包（见 [desktop-windows.md](./docs/desktop-windows.md)） |
-| `pnpm --filter @mb-browser/standalone pack:win` | 构建导出包 Windows 壳（需 `MB_PACKAGE_LICENSE_PUBLIC_KEY` 与 `MB_PACKAGE_LICENSE_SERVER_ORIGIN`） |
-| `node scripts/assemble-standalone-win.mjs ...` | 把加密包 + 壳 + 运行时组装成单应用（见 [runbook](./docs/runbooks/standalone-package.md)） |
-| `pnpm build:cli` · `pnpm cli` | 构建并运行 CLI |
-| `pnpm test` · `pnpm test:e2e:desktop` | 单元测试 · Desktop E2E（本机） |
-| `pnpm test:e2e:matrix` | 三端原生 E2E（任意平台执行，见 [runbook](./docs/runbooks/e2e-native-matrix.md)） |
-| `pnpm test:e2e:three-node` | 三端联动接管（Windows + Ubuntu + macOS，见 [runbook](./docs/runbooks/e2e-three-node.md)） |
-| `pnpm test:e2e:three-contention` | 三端并发争抢（B/C 同时请求，一个赢、另一个 expired） |
-| `pnpm test:e2e:three-conflict` | 三端同步冲突三选（保留云端/本机/分叉） |
-| `pnpm typecheck` | 全包 TypeScript 检查 |
+本地开发：
 
-> 跑单元测试请用 `pnpm test`（7 个包**串行**，与 CI/提交前一致）。不要用 `pnpm -r test`：那是七包并行，CPU 被占满时 `vi.waitFor` 的 1s 默认超时（以及未改默认值的包里 vitest 的 5s 单测超时；core 已设 30s）会先到，出来的是**假红**（相关用例已显式放宽超时，但并行仍不是受支持的跑法）。
+```bash
+pnpm install
+pnpm dev:desktop       # 本机 Node 服务端（数据在 apps/server/.data，启动时自动迁移）+ Electron
+pnpm build:cli && pnpm cli api test
+```
 
-CLI：在仓库根目录用 `pnpm build:cli && pnpm cli <cmd>`（默认**未**装到 PATH；可选 `packages/cli` 下 `pnpm link --global`）。`apiBaseUrl` 等设置与 Desktop 共用 `~/.mb-browser/settings.json`；登录会话单独存在 `~/.mb-browser/cli-session.json`，自动 refresh，`pnpm cli logout` 撤销会话。详见 [development.md §CLI](./docs/development.md#cli-调用方式)。
+单元测试用 `pnpm test`，按包串行执行，与 CI 一致。详见 [docs/development.md](./docs/development.md)。
 
-## 进一步了解
+## 文档
 
 | 主题 | 文档 |
 |------|------|
-| **产品定位与路线图** | [product.md](./docs/product.md) |
-| 分层与数据模型 | [ARCHITECTURE.md](./ARCHITECTURE.md) |
-| 全量 + 增量同步 | [incremental-sync.md](./docs/incremental-sync.md) |
-| 浏览器配置（代理、geo） | [adr/007](./docs/adr/007-browser-config.md) |
-| 代理档案（VLESS 本地内核） | [adr/021](./docs/adr/021-proxy-core-and-leak-hardening.md) |
-| 标签、备注、元数据 | [adr/008](./docs/adr/008-browser-metadata-single-r2.md) |
-| History（仅 Admin） | [adr/010](./docs/adr/010-browser-history-admin-only.md) |
-| 浏览器分组 | [adr/009](./docs/adr/009-browser-groups.md) |
-| 归属、分享与共享池 | [adr/018](./docs/adr/018-browser-ownership-and-shared-pool.md) |
-| HTTP API | [api.md](./docs/api.md) |
-| 导出包许可 / Windows 单应用 | [ADR-022](./docs/adr/022-portable-package-license.md) · [runbook](./docs/runbooks/standalone-package.md) |
+| 产品定位与路线图 | [docs/product.md](./docs/product.md) |
+| 自建部署 | [docs/self-host.md](./docs/self-host.md) |
+| Cloudflare 部署与发版 | [docs/deployment.md](./docs/deployment.md) |
+| 版本升级（0.2.x → 0.3.0） | [docs/upgrade.md](./docs/upgrade.md) |
+| Admin 使用 | [docs/admin-guide.md](./docs/admin-guide.md) |
+| Desktop 使用 | [docs/desktop-guide.md](./docs/desktop-guide.md) |
+| 本地开发、CI、排错 | [docs/development.md](./docs/development.md) |
+| HTTP API | [docs/api.md](./docs/api.md) |
+| 全量与增量同步 | [docs/incremental-sync.md](./docs/incremental-sync.md) |
+| 安全模型 | [docs/security.md](./docs/security.md) |
+| 文档索引 | [docs/README.md](./docs/README.md) |
 
 ## 参与贡献
 
@@ -116,4 +86,6 @@ CLI：在仓库根目录用 `pnpm build:cli && pnpm cli <cmd>`（默认**未**�
 
 ## 许可证
 
-[MIT](./LICENSE)。`apps/admin` 基于 [pure-admin-thin](https://github.com/pure-admin/pure-admin-thin)（MIT，原版权声明见 [apps/admin/LICENSE](./apps/admin/LICENSE)）。
+[MIT](./LICENSE)。
+
+`apps/admin` 基于 [pure-admin-thin](https://github.com/pure-admin/pure-admin-thin)（同为 MIT），原版权声明保留在 [apps/admin/LICENSE](./apps/admin/LICENSE)。

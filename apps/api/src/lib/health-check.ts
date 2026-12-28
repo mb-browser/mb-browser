@@ -114,6 +114,8 @@ async function checkUploadPath(env: Env): Promise<HealthCheckItem> {
     }
   }
 
+  if (env.STORAGE_LOCAL)
+    return { ...base, ok: false, messageCode: 'storage_upload_direct_unsupported', message: 'The default storage target uses direct upload, but this server stores objects in a local directory — switch it to proxy' }
   if (!target.endpoint)
     return { ...base, ok: false, messageCode: 'storage_upload_missing_endpoint', message: 'Set the S3 endpoint on the default storage target' }
   if (!target.access_key_id || !target.secret_access_key)

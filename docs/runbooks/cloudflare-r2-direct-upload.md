@@ -1,11 +1,13 @@
-# 生产环境：主 Cloudflare 账号 R2 配置指引
+# Cloudflare：R2 预签名直传配置
 
-本文说明 mb-browser **上线后一次性**在 Admin 配置平台 R2 直连凭证的步骤。  
+> **适用**：Cloudflare（Worker + D1 + R2）。自建版对象存储是本机目录，只能用 `proxy`（经服务器中转）上传模式：保存 `direct` 存储目标会返回 `400 storage_direct_unsupported`，Setup 的 `storage_upload` 也会报错。自建不需要本文，见 [self-host.md](../self-host.md)。
+
+本文说明 Cloudflare 部署**上线后一次性**在 Admin 配置平台 R2 直连凭证的步骤。  
 适用对象：运维、平台管理员。
 
 > **不是日常 Browser 管理。** Admin → 对象存储 录入的是**全平台共用的 master R2**（见 [ADR-008](../adr/008-browser-metadata-single-r2.md)），与单个 Browser 无关。
 
-相关文档：[deployment.md](../deployment.md) · [secrets.md](../secrets.md) · [product.md](../product.md) · [setup-guide.md §8.2](../setup-guide.md#82-对象存储平台-r2--生产就绪一次性)
+相关文档：[deployment.md](../deployment.md) · [secrets.md](../secrets.md) · [product.md](../product.md) · [admin-guide.md](../admin-guide.md#对象存储)
 
 ---
 
@@ -177,10 +179,9 @@ pnpm test:r2
 
 **方式 A — Desktop 界面（推荐）**
 
-1. 打开 Desktop → **Settings**
-2. **Worker URL** 填 `https://<your-worker>.workers.dev` → **Save**
-3. 登录（若尚未登录）
-4. **对象存储（来自服务器）** 点 **刷新**，上传模式应显示 **直传对象存储**
+1. 在登录页或 Desktop **设置 → 服务器地址** 填 `https://<your-worker>.workers.dev` → **检查** → **切换到此服务器**（构建时已内置该地址则跳过）
+2. 登录（若尚未登录）
+3. **设置 → 对象存储（来自服务器）** 点 **刷新**，上传模式应显示 **直传对象存储**
 
 **方式 B — CLI**（未全局安装时用 `pnpm cli`，见 [development.md §CLI 调用方式](../development.md#cli-调用方式)）
 
@@ -190,7 +191,7 @@ pnpm cli settings set apiBaseUrl https://<your-worker>.workers.dev
 API_PASSWORD=<password> pnpm cli login <username>
 ```
 
-CLI 与 Desktop 共用 `~/.mb-browser/settings.json`。
+CLI 的服务器地址存在 `~/.mb-browser/settings.json` 的 `apiBaseUrl`；Desktop 不读这个字段，两者的服务器地址各自设置。
 
 ---
 
@@ -208,7 +209,7 @@ CLI 与 Desktop 共用 `~/.mb-browser/settings.json`。
 
 常见原因：先用 dev `CONFIG_ENCRYPTION_KEY` 加密入库，后更换生产密钥。
 
-**处理：** 在 Admin → 对象存储 **重新保存**各生产条目的 Access Key / Secret（触发重新加密）。详见 [setup-guide §14](../setup-guide.md#轮换-config_encryption_key-后-presign-失败)。
+**处理：** 在 Admin → 对象存储 **重新保存**各生产条目的 Access Key / Secret（触发重新加密）。详见 [secrets.md §CONFIG_ENCRYPTION_KEY 轮换](../secrets.md#轮换-config_encryption_key)。
 
 ### 是否可以用 Workers API Token 代替 R2 Access Key？
 

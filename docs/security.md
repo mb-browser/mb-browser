@@ -1,16 +1,18 @@
 # 安全
 
-## API Worker
+本文是安全基线，覆盖服务端（自建 Node 服务端与 Cloudflare Worker 共用同一套 API 代码）、Desktop / CLI 与 Admin。密钥的设置与轮换见 [secrets.md](./secrets.md)；自建部署见 [self-host.md](./self-host.md)。下文未注明运行形态的规则两种部署都适用；「数据库」指自建的 SQLite / PostgreSQL 或 Cloudflare 的 D1，「对象存储」指自建的本机目录存储或 Cloudflare 的 R2。
+
+## API 服务端
 
 | 允许 | 禁止 |
 |------|------|
-| `POST /login` 后使用 `Authorization: Bearer <JWT>` | 明文令牌进入 Git 或 R2 |
-| 公开 `POST /login`、`POST /refresh-token` | 未鉴权写入 browsers/sync/R2 |
-| 仅 `/health` 可无鉴权（只返回总体状态与 D1 / R2 / 迁移的连通性，不透露各密钥是否已配置） | 提交生产 `JWT_SECRET` |
+| `POST /login` 后使用 `Authorization: Bearer <JWT>` | 明文令牌进入 Git 或对象存储 |
+| 公开 `POST /login`、`POST /refresh-token` | 未鉴权写入 browsers/sync/对象存储 |
+| 仅 `/health` 可无鉴权（只返回总体状态与数据库 / 对象存储 / 迁移的连通性，不透露各密钥是否已配置） | 提交生产 `JWT_SECRET` |
 
 ### 登录 / 刷新限流
 
-应用层（D1 计数器，兜底）：
+应用层（数据库计数器，兜底）：
 
 - `POST /login`：每 IP **5 次/分钟**；同一 **(用户名, 客户端 IP)** 在 15 分钟窗口内失败 **≥10** 锁定该组合 **15 分钟**（`429 rate_limited` + `Retry-After`）；失败响应额外延迟约 400ms。按用户名的跨 IP 计数**只告警、不拒绝**——攻击者从自己的 IP 刷错误密码锁不住真实用户；现行规则见下文「账号受攻击时只告警并收紧」，早先的「20 次/分钟 + `auth.login.user_flood` 事件」已被它取代，服务端不再发出该事件。用户不存在时也对固定假盐跑一次 PBKDF2，消除用户名枚举的时序差。用户名超过 128 个字符直接返回 `401 invalid_credentials`，不写限流表。
 - **计数是原子的**：IP 桶与失败计数各是一条 `INSERT … ON CONFLICT DO UPDATE … RETURNING`，窗口过期的重置也在同一条语句里，是否放行只看 `RETURNING` 的结果。(用户名, IP) 计数在**验密之前**先加一（验密成功后删除该行），所以并发请求也无法超过阈值；此前「先读、验密失败后再写回」的实现下，单 IP 并发 40 次错误密码会全部进入验密。计数列 `login_lockouts.window_started_at` 由迁移 `0017` 加入。
@@ -20,7 +22,7 @@
   - **正确密码始终可以登录**（来自未被锁的 IP）。不存在的用户名同样计数与告警，响应不泄露账号是否存在。
   - 登录成功只清当前 (用户名, IP) 的计数，账号级计数靠时间窗过期；管理员重置该用户密码会清掉该账号的全部计数与锁定。
 - **为什么不做账号级锁定**：曾考虑「同一账号连续失败 20 次即锁 30 分钟、期间正确密码也拒绝」，最终放弃。原因有二：默认管理员用户名固定为 `admin`，4 个 IP 各 5 次即可锁住它，且每 30 分钟补 20 次可无限续锁，等于一个公开的拒绝服务入口；而原实现的计数可被并发绕过，并没有真正限制猜测次数。错误码 `account_locked` 仍保留在 shared 类型与客户端文案里一个版本，服务端不再返回。
-- **解锁某个 (用户名, IP)**：等 15 分钟，或在 Admin 里重置该用户密码；也可直接删 D1 里的行：`DELETE FROM login_lockouts WHERE username LIKE '<小写用户名>|%'`（用 `wrangler d1 execute` 执行，生产库加 `--remote`）。
+- **解锁某个 (用户名, IP)**：等 15 分钟，或在 Admin 里重置该用户密码；也可直接删库里的行：`DELETE FROM login_lockouts WHERE username LIKE '<小写用户名>|%'`（Cloudflare 用 `wrangler d1 execute` 执行，生产库加 `--remote`；自建 SQLite 用 `sqlite3` 打开数据目录里的 `mb-browser.sqlite`，PostgreSQL 用 `psql`）。
 - **限流表清理**：每日 Cron 的 `runtime_tables_prune` 步骤删除窗口与锁定都已过期超过 1 天的 `rate_limit_buckets` / `login_lockouts` 行。
 - **畸形登录请求也计数**：每 IP 的桶在读请求体之前消耗；`username` / `password` / `machineId` 不是字符串、`audience` 不是 `admin` / `client` 时返回 `400 invalid_body`（此前 `.trim()` 抛错变成 500，且不受限流约束）。
 - **IPv6 按 /64 计**：限流键里的客户端地址若是 IPv6，取前 64 位（如 `2001:db8:1:2::/64`）——一个 IPv6 用户通常拿到整段 /64，逐地址计数等于不限流。每 IP 桶与 (用户名, IP) 锁定都用归一后的键；IPv4 映射地址（`::ffff:a.b.c.d`）按 IPv4 计；无法识别的值原样使用。日志与审计里的地址不归一。
@@ -28,7 +30,7 @@
 - `POST /refresh-token`：先验签，再按 **会话（`sid`）30 次/分钟** 计数；伪造 / 畸形 token 不消耗任何会话的额度。
 - 畸形 JWT（非 base64url 签名、段数不对、非 JSON payload）一律按无效 token 返回 401，不再 500。
 
-**客户端 IP**：限流键只来自运行入口注入的对端 IP（`env.CLIENT_IP`，ADR-025）。Worker 入口取 `CF-Connecting-IP`；自建 Node 入口取 socket 地址，只有设置了 `MB_TRUST_PROXY=n` 才取 `X-Forwarded-For` 倒数第 n 项，客户端自带的转发头默认不采信。业务代码不直接读任何转发头。Admin 与 API 同源、由同一个服务端直接响应，中间没有转发层，所以经 Admin 登录看到的也是用户的真实对端 IP。
+**客户端 IP**：限流键只来自运行入口注入的对端 IP（`env.CLIENT_IP`，ADR-025）。Worker 入口取 `CF-Connecting-IP`；自建 Node 入口取 socket 地址，只有设置了 `MB_TRUST_PROXY=n`、**并且**连接来自 `MB_TRUSTED_PROXIES` 内的地址时才取 `X-Forwarded-For` 倒数第 n 项，客户端自带的转发头默认不采信（见下文「自建服务端的额外防护」）。业务代码不直接读任何转发头。Admin 与 API 同源、由同一个服务端直接响应，中间没有转发层，所以经 Admin 登录看到的也是用户的真实对端 IP。
 
 - 登录、OAuth 和导出包许可接口（`/api/package-licenses/*`）都经 `requestClientIp` 取 IP，规则一致。
 
@@ -36,9 +38,9 @@
 
 ### 第三方登录（ADR-023）
 
-- **client secret 只在 Worker**：GitHub OAuth App 只登记 Worker 自己的回调地址；客户端永远拿不到 `GITHUB_CLIENT_SECRET`。GitHub 返回的 access token 只用来读一次 `/user`，不落库、不进日志；申请的 scope 为空。
+- **client secret 只在服务端**：GitHub OAuth App 只登记服务端自己的回调地址（`<服务端 origin>/api/auth/oauth/github/callback`）；客户端永远拿不到 `GITHUB_CLIENT_SECRET`。GitHub 返回的 access token 只用来读一次 `/user`，不落库、不进日志；申请的 scope 为空。
 - **回跳地址白名单**：desktop 只接受 `http://127.0.0.1:<端口>/…`（RFC 8252 回环，必须显式端口，`localhost` 也拒绝，避免被解析到别处）；admin 只接受 `ADMIN_ORIGIN` 中的来源。拒绝 userinfo 与 fragment。没有有效 state 的回调直接报错，**不做任何重定向**，所以不存在开放重定向。
-- **state 与 PKCE**：发给 GitHub 的 state 由服务端生成（与客户端 state 无关），D1 记录 10 分钟、单次消费（条件 `UPDATE … RETURNING`）；服务端与 GitHub 之间另有一层 PKCE。回给客户端的是一次性登录码：60 秒、单次、绑定客户端第 1 步的 `code_challenge`，库里只存它的 SHA-256。即使本机其他程序截获回环回调里的登录码，没有 `code_verifier` 也换不到会话；verifier 错误不会烧掉登录码。
+- **state 与 PKCE**：发给 GitHub 的 state 由服务端生成（与客户端 state 无关），数据库记录 10 分钟、单次消费（条件 `UPDATE … RETURNING`）；服务端与 GitHub 之间另有一层 PKCE。回给客户端的是一次性登录码：60 秒、单次、绑定客户端第 1 步的 `code_challenge`，库里只存它的 SHA-256。即使本机其他程序截获回环回调里的登录码，没有 `code_verifier` 也换不到会话；verifier 错误不会烧掉登录码。
 - **不自动合并账号**：按 GitHub 不可变的数字 id 识别；邮箱一律不用。已有账号只能在登录状态下主动绑定，绑定码必须由同一用户凭 Bearer 完成（防止把攻击者的 GitHub 身份塞进受害者账号，或反之）。账号没有可用口令时禁止解绑，避免把自己锁在外面。
 - **新账号默认不可用**：首次登录建的是 `pending` 账号，`isUserActive` 只认 `active`，所以在 Admin 放行前它在所有接口上都被拒绝。口令字段写入不可验证的占位值（不是 `salt:hash` 格式，`verifyPassword` 直接返回 false，登录时仍跑一次假 PBKDF2 消除时序差）。
 - **防刷**：start / callback / exchange / link 各自按 IP 每分钟 20 次；待审批账号总数上限 `trial.max_pending`（与插入在同一条条件 `INSERT` 里判断）；可选 `trial.min_github_account_age_days`。
@@ -48,8 +50,8 @@
 
 - `users.trial_expires_at` 非空即试用账号。到期在 `authMiddleware`、refresh、登录与 exchange 里判断（`403 trial_expired`），不依赖定时任务改状态；到期时间无法解析时按已过期处理。
 - 配额按 Browser **owner** 计：共享给别人使用的试用 Browser，同步写入仍记在 owner 名下；共享池不受约束。
-- **存储量的统计口径**（`lib/trial-storage.ts`）：只用 R2 list 返回的对象大小，不信客户端 manifest 里声明的 size；统计「当前可用数据」——被当前 head（提交时为新版本）引用的 sync 对象、正式 bundle（full 提交时换成暂存 bundle）、storage-state、manifest、head 与版本记录。
-- **已知缺口**（配额偏宽，R2 实际占用可能高于 `trial.max_storage_bytes`）：
+- **存储量的统计口径**（`lib/trial-storage.ts`）：只用对象存储 list 返回的对象大小，不信客户端 manifest 里声明的 size；统计「当前可用数据」——被当前 head（提交时为新版本）引用的 sync 对象、正式 bundle（full 提交时换成暂存 bundle）、storage-state、manifest、head 与版本记录。
+- **已知缺口**（配额偏宽，对象存储实际占用可能高于 `trial.max_storage_bytes`）：
   - 快照（`snapshots/`）不计入，它们由全局快照保留数（`snapshotMaxCount`，至少 5）约束，最坏情况约为配额 × (1 + 保留数)；
   - 只被历史版本（最多保留 150 个版本记录）引用的 sync 对象不计入，GC 只回收不被保留版本引用的对象；
   - 扩展包（`extensions/<sha256>.zip`）全局共享，不计入任何人；
@@ -80,19 +82,27 @@
 
 在 `POST /login` 后签发与校验用户 JWT（Admin、CLI、Desktop）。切勿暴露给客户端。轮换会使所有活跃会话失效。
 
-**缺失即拒绝服务**：只有 `ENVIRONMENT=local`（`pnpm dev:api` 通过 `--var` 注入；生产 `wrangler.jsonc` 的 `vars` 为 `production`，未设置也按生产处理）才回退到开发默认密钥。生产缺 `JWT_SECRET` 时登录与所有鉴权接口返回 503 `server_misconfigured`，Setup 的 `jwt_secret` 检查项未就绪。
+**缺失即拒绝服务**：只有 `ENVIRONMENT=local`（`pnpm dev:api` 通过 `--var` 注入，`pnpm dev:server` 默认设置；生产 `wrangler.jsonc` 的 `vars` 为 `production`，未设置也按生产处理）才回退到开发默认密钥。自建服务端生产缺 `JWT_SECRET` 或 `CONFIG_ENCRYPTION_KEY` 时**拒绝启动**；Worker 生产缺 `JWT_SECRET` 时登录与所有鉴权接口返回 503 `server_misconfigured`，Setup 的 `jwt_secret` 检查项未就绪。
+
+**local 模式只听回环地址**：开发默认密钥与默认管理员口令都公开在仓库里，所以自建服务端在 `ENVIRONMENT=local` 下只允许 `MB_HOST` 为回环地址（默认 `127.0.0.1`），否则拒绝启动。
 
 ### CONFIG_ENCRYPTION_KEY
 
-加密 D1 中静态存储的 R2 API 凭证、代理口令与代理档案。仅 Worker 使用。生产未配置时**拒绝写入**这些加密字段（503 `server_misconfigured`），不再静默存明文；历史明文值仍可读。本地开发未配置时使用开发默认 key。生产就绪时在 Admin → 对象存储 **一次性**录入平台 R2 凭证；轮换 `CONFIG_ENCRYPTION_KEY` 后须重新保存。见 [secrets.md](./secrets.md)。
+加密数据库中静态存储的存储目标凭证、代理口令与代理档案，只有服务端持有。未配置时**拒绝写入**这些加密字段（Worker 返回 503 `server_misconfigured`；自建服务端生产缺它不会启动），不再静默存明文；历史明文值仍可读。本地开发未配置时使用开发默认 key。必须在 Admin 录入任何凭证之前设置；轮换 `CONFIG_ENCRYPTION_KEY` 后须重新保存。见 [secrets.md](./secrets.md)。
 
-### D1 → R2 元数据备份
+### 数据库备份
 
-Worker Cron（`0 3 * * *`）将 D1 白名单表导出为 JSON，写入同一 R2 桶前缀 `backups/d1/{timestamp}/`（保留 30 天）。恢复前须确认该前缀 `manifest.json` 的 `ok: true`。
+每天 03:00 UTC 的计划任务（Cloudflare：Worker Cron `0 3 * * *`；自建：进程内调度，`MB_SCHEDULER` 默认开启）把数据库备份到同一个对象存储里。恢复前须确认该前缀 `manifest.json` 的 `ok: true`。
 
-- **含** `users.password_hash`：恢复账号需要；**与浏览器 profile 数据共享桶 ACL**。勿将桶设为公开读。
-- **不含** `refresh_tokens`、`sync_locks`、`oauth_flows`（ADR-023 OAuth 短期状态）等短暂态表；`user_identities` 会备份（漏掉的话恢复后 GitHub 登录会建出重复账号）。
-- Admin 可手动触发：`POST /api/admin/ops/d1-backup`（JWT admin）。
+| 形态 | 内容 | 前缀 |
+|------|------|------|
+| Cloudflare（D1） | 白名单表导出为 JSON | `backups/d1/{timestamp}/`，保留 30 天 |
+| 自建 SQLite | 整库快照（gzip） | `backups/sqlite/{timestamp}/`，保留 30 天，始终保留最新一份完成的备份；恢复用 `node main.js restore --list` / `restore latest`（需先停服务），见 [self-host.md §6](./self-host.md#6-数据与备份) |
+| 自建 PostgreSQL | 不做 | 由运维用 `pg_dump`、托管商快照或 PITR 负责 |
+
+- **含** `users.password_hash` 与加密凭证的密文：恢复账号需要；**与浏览器 profile 数据共享存储的访问权限**。R2 桶勿设为公开读；自建数据目录（含 `storage/`）只给服务账号读写。
+- D1 备份**不含** `refresh_tokens`、`sync_locks`、`oauth_flows`（ADR-023 OAuth 短期状态）等短暂态表；`user_identities` 会备份（漏掉的话恢复后 GitHub 登录会建出重复账号）。SQLite 快照是整库，包含这些表。
+- Admin 可手动触发：`POST /api/admin/ops/d1-backup`（JWT admin；路由名沿用旧称，自建 SQLite 下触发快照）。
 
 ### 存储与同步越权防护
 
@@ -102,11 +112,27 @@ Worker Cron（`0 3 * * *`）将 D1 白名单表导出为 JSON，写入同一 R2 
 ### 首个管理员种子（ADR-003）
 
 - 只在 `users` 表**为空**时于首次 `POST /login` 创建 `admin`；删除或改名 `admin` 后不会复活。
-- 口令来自 Worker secret `INITIAL_ADMIN_PASSWORD`（`INITIAL_ADMIN_PASSWORD=... pnpm cf:put-secrets`，从环境变量读，不走 argv）。
+- 口令来自 `INITIAL_ADMIN_PASSWORD`：自建为环境变量（`deploy/.env`）；Cloudflare 为 Worker secret（`INITIAL_ADMIN_PASSWORD=... pnpm cf:put-secrets`，从环境变量读，不走 argv）。
 - 生产未配置则不创建任何账号，Setup 的 `admin_user` 显示 `admin_user_no_initial_password`。
-- 口令按上面的[口令规则](#口令规则)校验（至少 **12 位**）；不满足时在任何环境都不创建，Setup 显示 `admin_user_initial_password_too_short`，`pnpm cf:put-secrets` 也会在上传前拒绝。这里唯一的例外是 secret 值会先 `trim` 再校验：它是运维经 `wrangler secret` 写入的，粘贴带进来的换行不属于口令，`put-secrets` 上传前也做同样的 trim。
+- 口令按上面的[口令规则](#口令规则)校验（至少 **12 位**）；不满足时在任何环境都不创建，Setup 显示 `admin_user_initial_password_too_short`，`pnpm cf:put-secrets` 也会在上传前拒绝。这里唯一的例外是该值会先 `trim` 再校验：它是运维经环境变量或 `wrangler secret` 写入的，粘贴带进来的换行不属于口令，`put-secrets` 上传前也做同样的 trim。
 - 空库上并发的两次首登不会再有一次返回 500：输掉 `INSERT` 竞争的一方按「已创建」继续。
 - 仅本地开发（`ENVIRONMENT=local`）未配置时回退到开发口令 `IgNDM84KjGxrcWyT`（16 位，满足口令规则）。
+
+### 客户端协议门禁
+
+客户端请求带 `X-MB-Protocol` 头（`API_PROTOCOL_VERSION`，当前为 `2`，`packages/shared/src/api.ts`）。服务端要求 client audience 的登录、refresh、OAuth exchange 与已登录请求带上该头且版本不低于 `MIN_CLIENT_PROTOCOL_VERSION`（当前 `2`），否则返回 `426 client_upgrade_required`。OAuth exchange 在消费一次性登录码之前检查，被拒的旧客户端不会烧掉登录码。admin audience（Admin 站点）不检查；`/api/auth/logout` 不检查，旧客户端也能登出。Desktop 0.3.0 与服务端必须一起升级，见 [upgrade.md](./upgrade.md)。
+
+## 自建服务端的额外防护
+
+Cloudflare 在边缘替 Worker 做了请求体大小限制、TLS 与客户端 IP 识别；自建 Node 服务端（`apps/server`）自己承担这些，相关参数见 [self-host.md §3 环境变量](./self-host.md#3-环境变量)、反向代理见 [§4](./self-host.md#4-https-与反向代理)。
+
+- **请求体上限**（`apps/server/src/body-limit.ts`）：上传类路由（同步对象 / bundle / storage-state 暂存、扩展暂存、诊断包 `POST /api/client/logs`）上限为 `MB_MAX_UPLOAD_BYTES`（默认 4 GiB）；其他请求固定 16 MiB。超限返回 `413 payload_too_large`。有 `Content-Length` 时直接比较；分块传输时边读边计数，超限即中止，不会把超大正文缓冲进内存或写满磁盘。非法 `Content-Length` 返回 400。
+- **单请求时限**：`MB_REQUEST_TIMEOUT_MS`（默认 1 小时，`0` = 不限）。Node 默认 300 秒会掐断慢速上行的大包上传，这里放宽；也不要设成不限后直接暴露在公网。
+- **客户端 IP**：`MB_TRUST_PROXY=n` 只在连接来自 `MB_TRUSTED_PROXIES` 内的地址时生效（默认回环、私有网段、链路本地与 `100.64.0.0/10`；`any` 表示全部信任，不建议）。直连公网的客户端伪造 `X-Forwarded-For` 不会改变限流键。
+- **local 模式只听回环地址**：`ENVIRONMENT=local` 使用公开的开发密钥，`MB_HOST` 不是回环地址时拒绝启动；生产缺 `JWT_SECRET` / `CONFIG_ENCRYPTION_KEY` 时拒绝启动。
+- **对象存储落盘**（`apps/server/src/fs-object-store.ts`）：正文写入后 fsync，再 rename 到位、替换指针并 fsync 目录（Windows 除外），断电后要么是旧对象、要么是完整的新对象；读取时核对正文长度，截断的正文报错而不是返回残缺数据。只支持单实例（数据目录锁保证）。
+- **TLS 与监听地址**：服务端只提供 HTTP，对外服务时放在 HTTPS 反向代理之后，并只让反向代理能连到服务端：直接运行时设 `MB_HOST=127.0.0.1`；Docker Compose 下容器内必须监听 `0.0.0.0`，改为在宿主机侧只发布到回环（`deploy/.env` 里 `MB_PUBLISH_PORT=127.0.0.1:8787`）。
+- **Admin 安全响应头**由服务端附加在 `/admin/` 下（见下文「Admin 站点 → 响应头」）。
 
 ## 客户端（desktop / CLI）
 
@@ -143,9 +169,9 @@ CLI 设置存于 `~/.mb-browser/settings.json`，CLI 会话（access / refresh t
 - 代理内核日志平时只在进程内存里保留最近 50 行（每行去掉 UUID 与 URL 凭据），不单独落盘；启动或测试失败时最后几行随错误信息写进应用日志，因此也会出现在诊断包里。
 - 未解决：能拿到凭据的人可以把它带走。每人一份凭据（节点侧子账号）或自建中继是后续选项。
 
-**代理节点（ADR-021）**：只支持手动单节点设置（`vless://` 或单个 `proxies:` YAML），不做订阅导入/自动更新。节点配置中的 UUID/Reality key/密码加密存 D1；节点运营方可以看到该 Browser 的流量与目标域名，必须使用可信节点。代理起不来/端口不通即启动失败，不静默直连；CloakBrowser 的 WebRTC 构建级禁用是主保护，`--force-webrtc-ip-handling-policy` 仅纵深。
+**代理节点（ADR-021）**：只支持手动单节点设置（`vless://` 或单个 `proxies:` YAML），不做订阅导入/自动更新。节点配置中的 UUID/Reality key/密码加密存数据库；节点运营方可以看到该 Browser 的流量与目标域名，必须使用可信节点。代理起不来/端口不通即启动失败，不静默直连；CloakBrowser 的 WebRTC 构建级禁用是主保护，`--force-webrtc-ip-handling-policy` 仅纵深。
 
-**Browser profile / R2**：R2 中是完整浏览器 profile（Cookie、storageState 等），按 Browser 隔离；桶必须私有，生产使用 Direct R2 凭证并加密存 D1。D1 备份包含 `users.password_hash` 与加密凭证，恢复包按敏感数据管理。`CONFIG_ENCRYPTION_KEY` 轮换需按 [secrets.md](./secrets.md) 重新保存平台凭证；旧备份中的密文仍需旧 key 或重存。**删除 Browser 不可恢复**：D1 删除成功后立即异步清理 `browsers/<id>/` 整个前缀（profile、同步历史与 History 快照一并删除），误删只能依赖桶级版本化或独立备份，见 [data-recovery-drill](./runbooks/data-recovery-drill.md)。
+**Browser profile / 对象存储**：对象存储中是完整浏览器 profile（Cookie、storageState 等），按 Browser 隔离。Cloudflare：R2 桶必须私有，生产使用 direct 模式的 R2 凭证并加密存 D1。自建：对象在数据目录的 `storage/` 下，只能用 proxy 模式，目录权限只给服务账号。数据库备份包含 `users.password_hash` 与加密凭证，恢复包按敏感数据管理。`CONFIG_ENCRYPTION_KEY` 轮换需按 [secrets.md](./secrets.md) 重新保存平台凭证；旧备份中的密文仍需旧 key 或重存。**删除 Browser 不可恢复**：数据库删除成功后立即异步清理 `browsers/<id>/` 整个前缀（profile、同步历史与 History 快照一并删除），误删只能依赖桶级版本化或独立备份，见 [data-recovery-drill](./runbooks/data-recovery-drill.md)。
 
 **测试节点**：测试用 Xray/mihomo 节点（自签证书、私网 `finalRules`、测试 UUID）不得作为生产节点；生产需 systemd/正式证书/防火墙/强 UUID，并移除私网 allow。
 
@@ -160,7 +186,7 @@ CLI 设置存于 `~/.mb-browser/settings.json`，CLI 会话（access / refresh t
 - `@mb-browser/shared` logger 统一脱敏：`authorization/token/password/secret/cookie/storageState/apiKey/privateKey/licenseKey` 等 key（子串匹配），`uuid/link/proxyConfig/dek/wrappedDek/kek/pepper` 按完整键名匹配；`Bearer <token>` / `token=<value>` 模式、`scheme://user:pass@host` 的 userinfo（代理 URL、vless 链接）、配置的本机路径。
 - 登录失败只记录 `sha256(lowercase(username)).slice(0,16)`，不落明文用户名；成功登录记录 `userId`。
 - API 请求带 `X-Request-Id`/`traceId`；错误体返回 `traceId`，便于用户在 support pack 中提供定位信息。
-- D1 `app_logs` 默认持久化 `warn/error`；`error` 始终落库（错误率告警依赖），`debug` 始终不落库。自 `0009` 起 `event/trace_id/user_id/instance_id/route/status/duration_ms/err_json` 为独立列（旧行可为 NULL）。级别可用 `app_settings.log_persist_levels`（60s 缓存）开启 `info`，环境变量 `LOG_PERSIST_LEVELS` 优先于 D1。排障流程见 [runbooks/logging.md](./runbooks/logging.md)。
+- 数据库表 `app_logs` 默认持久化 `warn/error`；`error` 始终落库（错误率告警依赖），`debug` 始终不落库。自 `0009` 起 `event/trace_id/user_id/instance_id/route/status/duration_ms/err_json` 为独立列（旧行可为 NULL）。级别可用 `app_settings.log_persist_levels`（60s 缓存）开启 `info`，环境变量 `LOG_PERSIST_LEVELS` 优先于库里的设置。服务端实时日志：自建为 stdout JSON 行，Cloudflare 为 `wrangler tail`。排障流程见 [runbooks/logging.md](./runbooks/logging.md)。
 
 Desktop 崩溃上报（`POST /api/client/crash`）只发送错误消息、堆栈、进程类型、退出码、应用/Electron 版本、平台、machineId 与时间：
 
@@ -172,7 +198,7 @@ Desktop 诊断包上传（`POST /api/client/logs`，默认关闭）：
 
 - 仅在用户于设置页显式开启「自动上传诊断」且已登录时触发；关闭后崩溃只写本地日志。设置可随时关闭；登出、会话过期或切换账号会清除该同意，重新登录需再次开启。
 - 内容：`meta.json`（版本/平台/架构/machineId/apiBaseUrl/locale）+ 最近日志文件，上限 15 MB；不含 profile、Cookie、storageState、token，也**不含原生崩溃转储**（minidump 含进程内存片段，只进入用户手动导出的 support pack）。
-- 日志在写入前已经过统一脱敏；服务端再限制 20 MB、每用户 5 次/24h，写入 R2 `client-logs/` 并保留 30 天，Admin 可列出/下载。
+- 日志在写入前已经过统一脱敏；服务端再限制 20 MB、每用户 5 次/24h，写入对象存储 `client-logs/` 并保留 30 天，Admin 可列出/下载。
 - 上传失败只记本地 warn，不阻塞崩溃处理或退出。
 - 崩溃触发的自动上传每 10 分钟最多一次（进程内计），反复出现的 `unhandledRejection` 不会连续打包上传；手动上传不受限。
 

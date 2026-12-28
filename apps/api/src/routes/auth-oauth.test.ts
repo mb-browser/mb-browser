@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { generateOAuthRandom } from '@mb-browser/shared'
+import { API_PROTOCOL_HEADER, generateOAuthRandom } from '@mb-browser/shared'
 import { UNUSABLE_PASSWORD_HASH, verifyPassword } from '../lib/password.js'
 import {
   ADMIN_REDIRECT,
@@ -248,6 +248,21 @@ describe('state and login code integrity', () => {
     const wrong = await h.exchange(code, generateOAuthRandom())
     expect(wrong.status).toBe(400)
     expect(await errorCode(wrong)).toBe('oauth_code_invalid')
+    await tokens(await h.exchange(code, verifier))
+  })
+
+  it('an outdated client gets 426 without burning the code', async () => {
+    const { redirect, verifier } = await h.authorize()
+    expect((await approve('gh-octo')).status).toBe(200)
+    const code = redirect.searchParams.get('code')!
+    const old = await h.request('/api/auth/oauth/exchange', {
+      method: 'POST',
+      headers: { [API_PROTOCOL_HEADER]: '1' },
+      body: JSON.stringify({ code, codeVerifier: verifier, machineId: 'm' }),
+    })
+    expect(old.status).toBe(426)
+    expect(await errorCode(old)).toBe('client_upgrade_required')
+    // 升级后的客户端（同一次授权）仍能完成登录
     await tokens(await h.exchange(code, verifier))
   })
 

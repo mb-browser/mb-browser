@@ -113,6 +113,14 @@ describe('buildPublicHealth', () => {
     expect((await buildPublicHealth(used.env)).status).toBe('degraded')
   })
 
+  it('a direct default target on local-directory storage is reported, not shown as healthy', async () => {
+    const { d1, env } = healthEnv({ RUNTIME: 'node', STORAGE_LOCAL: true })
+    makeProductionReady(d1)
+    const setup = await buildSetupStatus(env)
+    expect(setup.checks.find(c => c.id === 'storage_upload')).toMatchObject({ ok: false, messageCode: 'storage_upload_direct_unsupported' })
+    expect((await buildPublicHealth(env)).status).toBe('degraded')
+  })
+
   it('the setup status keeps the per-secret detail for administrators', async () => {
     const { env } = healthEnv()
     const setup = await buildSetupStatus(env)

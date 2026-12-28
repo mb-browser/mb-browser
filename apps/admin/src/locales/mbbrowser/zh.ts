@@ -81,6 +81,7 @@ export default {
         storage_prefix_invalid: "前缀只能包含字母、数字、.、_、- 和 /，且不能有空段、. 或 .. 段",
         storage_endpoint_invalid: "Endpoint 必须是不带查询串、片段或凭据的 http(s) 地址",
         storage_direct_incomplete: "预签名直传需要 Endpoint、Access Key ID 和 Secret Access Key",
+        storage_direct_unsupported: "本服务器把对象存在本机目录，不支持直传，请使用经服务器中转",
         token_ttl_required: "请填写令牌有效期",
         snapshot_max_required: "请填写快照保留数",
         ids_required: "请选择至少一个 Browser",
@@ -787,6 +788,7 @@ export default {
         storage_failed: "对象存储不可用",
         storage_upload_no_target: "没有默认存储目标",
         storage_upload_proxy_native: "经本服务器中转（自建部署的常规形态）",
+        storage_upload_direct_unsupported: "默认存储目标设为直传，但本服务器把对象存在本机目录，请改为经服务器中转",
         storage_upload_proxy_worker: "当前经 Worker 中转；高并发生产上传前建议把默认存储目标改为预签名直传",
         storage_upload_missing_endpoint: "请为默认存储目标设置 Endpoint",
         storage_upload_missing_keys: "请为默认存储目标设置 Access Key / Secret",
@@ -830,7 +832,7 @@ export default {
         sessionMaxAgeHint: "持续使用时令牌会自动续期，但登录满该天数后必须重新登录。",
         currentTtl: "当前 TTL",
         currentTtlSeconds: "{seconds} 秒",
-        ttlHint: "最大 {maxHours} 小时。每个用户仅允许一个活动会话，新登录会使旧 token 失效（admin 和 client 都会失效）。"
+        ttlHint: "最大 {maxHours} 小时。每台设备的每种客户端（Admin、Desktop、CLI）各一个会话：在同一设备上重新登录会替换旧会话，其他设备不受影响。"
       },
       backup: {
         title: "数据库备份",

@@ -1,5 +1,7 @@
 # Runbook — 三端联动接管（Windows + Ubuntu + macOS）
 
+> **适用**：两者——开发测试，与生产部署形态无关（本地 API 由编排机启动）。
+
 > 与 [双端 E2E](./e2e-two-node.md)、[三端原生矩阵](./e2e-native-matrix.md) 并列的另一条线路。
 > 三个平台的 Desktop 同时连同一个 API，都由 Windows 上的 Playwright 通过 CDP 驱动，模拟真实用户接力。
 

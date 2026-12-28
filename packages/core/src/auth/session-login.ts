@@ -1,4 +1,5 @@
 import { API_PROTOCOL_HEADER, API_PROTOCOL_VERSION } from '@mb-browser/shared'
+import { SessionLoginError } from './session-error.js'
 import { resolveLocalExpiresMs } from './session-refresh.js'
 
 export interface SessionLoginResult {
@@ -13,17 +14,7 @@ export interface SessionLoginResult {
  * 登录失败的结构化错误。
  * code 为 API 稳定错误码；无 HTTP 响应（网络失败）时 status 为 0。
  */
-export class SessionLoginError extends Error {
-  readonly code?: string
-  readonly status: number
-
-  constructor(message: string, status: number, code?: string) {
-    super(message)
-    this.name = 'SessionLoginError'
-    this.status = status
-    this.code = code
-  }
-}
+export { SessionLoginError }
 
 export type SessionClientType = 'desktop' | 'cli' | 'admin' | 'api'
 

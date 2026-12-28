@@ -153,7 +153,7 @@ API 侧（迁移 `0026_oauth_identities_and_trial.sql`）按本 ADR 实施，以
 
 Admin 侧：
 
-- `redirect_uri` 用 Admin 站点根地址（`origin + BASE_URL`），不用 `#/login`。原因是 API 拒绝带 `#` 的地址，而根地址总由 Pages 直接返回 `index.html`。
+- `redirect_uri` 用 Admin 站点根地址（`origin + BASE_URL`），不用 `#/login`。原因是 API 拒绝带 `#` 的地址，而根地址总由 Pages 直接返回 `index.html`。（已修订，见 [ADR-025](./025-self-host-first-deployment.md)「修订：Cloudflare 也由 Worker 托管 Admin」：Pages 已不用，`/admin/` 根地址现由 Worker Static Assets 或自建的 `apps/server/src/admin-static.ts` 返回 `index.html`，结论不变。）
 - `src/oauth-callback-capture.ts` 在路由创建前执行：先把回跳参数收进 `sessionStorage`，再用 `history.replaceState` 清掉查询串，然后按发起时的意图（登录或绑定）跳到对应页面。这样一次性登录码不会留在地址栏和浏览历史里。
 - 登录方式的绑定和解绑在账号页 `/mbbrowser/account`，入口在右上角用户菜单的「登录方式」。
 

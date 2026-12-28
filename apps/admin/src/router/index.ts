@@ -77,7 +77,8 @@ export const remainingPaths = Object.keys(remainingRouter).map(v => {
 
 /** 创建路由实例 */
 export const router: Router = createRouter({
-  history: getHistoryMode(import.meta.env.VITE_ROUTER_HISTORY),
+  // .env.* 不入库：新克隆的仓库直接 dev 时没有这个变量，默认 hash（与正式构建一致）
+  history: getHistoryMode(import.meta.env.VITE_ROUTER_HISTORY || "hash"),
   routes: constantRoutes.concat(...(remainingRouter as any)),
   strict: true,
   scrollBehavior(to, from, savedPosition) {

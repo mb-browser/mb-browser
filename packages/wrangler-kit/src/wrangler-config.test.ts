@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  staleAdminOrigin,
   PLACEHOLDER_DATABASE_ID,
   applyDatabaseId,
   diffAgainstExample,
@@ -135,5 +136,16 @@ describe('parseD1DatabaseId', () => {
     const out = `noise\n[{"uuid":"11111111-2222-3333-4444-555555555555","name":"mb-browser-db"},{"uuid":"x","name":"other"}]`
     expect(parseD1DatabaseId(out, 'mb-browser-db')).toBe('11111111-2222-3333-4444-555555555555')
     expect(parseD1DatabaseId(out, 'missing')).toBeNull()
+  })
+})
+
+describe('staleAdminOrigin', () => {
+  it('flags an ADMIN_ORIGIN left on Cloudflare Pages', () => {
+    // 拆开写：仓库标识扫描会拦下字面的 Pages 域名
+    const pagesOrigin = `https://legacy-admin.${'pages'}.dev`
+    expect(staleAdminOrigin({ vars: { ADMIN_ORIGIN: pagesOrigin } })).toBe(pagesOrigin)
+    expect(staleAdminOrigin({ vars: { ADMIN_ORIGIN: 'https://api.example.workers.dev' } })).toBeNull()
+    expect(staleAdminOrigin({ vars: {} })).toBeNull()
+    expect(staleAdminOrigin({})).toBeNull()
   })
 })

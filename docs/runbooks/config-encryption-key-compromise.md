@@ -1,13 +1,15 @@
 # CONFIG_ENCRYPTION_KEY 被恶意篡改 — 事件响应方案
 
+> **适用**：两者。§2–§4 以 Cloudflare（Worker secret + D1 + R2）为例；自建服务端的对应操作见 [§5 自建服务端](#5-自建服务端)。
+
 本文描述 **`CONFIG_ENCRYPTION_KEY` 被非授权方修改**（或怀疑已泄露）时的检测、遏制、恢复与加固步骤。
 
 适用对象：运维、平台管理员。  
 与 **[secrets.md](../secrets.md)**（密钥说明）、**[security.md](../security.md)**（安全基线）配合使用。
 
 > **与误操作轮换的区别**  
-> 误改密钥通常只需恢复服务（见 [setup-guide.md §14](../setup-guide.md#轮换-config_encryption_key-后-presign-失败)）。  
-> **恶意篡改必须按「已入侵」处理**：在恢复服务的同时，假定攻击者可能已解密 D1 中的 R2 凭证，并同步轮换 Cloudflare 侧凭据与 Worker 其它 secret。
+> 误改密钥通常只需改回原值，或按计划内轮换重新保存凭证（见 [secrets.md §轮换 CONFIG_ENCRYPTION_KEY](../secrets.md#轮换-config_encryption_key)）。  
+> **恶意篡改必须按「已入侵」处理**：在恢复服务的同时，假定攻击者可能已解密库里的存储凭证与代理凭据，并同步轮换对象存储凭据、代理节点凭据与服务端其它密钥。
 
 ---
 
@@ -18,7 +20,8 @@
 | D1 字段 | 表 | 泄露后可做什么 |
 |---------|-----|----------------|
 | R2 Access Key / Secret | `storage_targets` | 直接读写 R2 bucket（浏览器 profile、同步包、metadata 等） |
-| 代理密码 | `browser_config.proxy_password_enc` | 使用对应 browser 的代理认证（Per ADR-007） |
+| 代理密码 | `browsers.proxy_password_enc` | 使用对应 browser 的代理认证（Per ADR-007） |
+| 代理档案配置 | `proxy_profiles.config_json_enc` | 节点 UUID / Reality key / 口令，可直接使用该代理节点（ADR-021） |
 
 加密实现：`apps/api/src/lib/secret-crypto.ts`（AES-GCM，`enc:v1:` 前缀）。
 
@@ -139,6 +142,7 @@ D1 内 **`enc:v1:` 密文无法用新密钥解密**，且无自动重加密工�
 |------|----------|------|
 | R2 凭证 | Admin → **对象存储** | 对每个 `storage_targets` 记录重新保存 Access Key ID 与 Secret（使用 Phase 2 新建的 Token） |
 | 代理密码 | Admin / Desktop → Browser 配置 | 逐个重新填写 `proxy password` 并保存 |
+| 代理档案 | Admin → 代理档案 | 更新会先解密旧配置，换密钥后必然失败：**删除旧档案 → 新建（建议同时在节点侧换新凭据）→ 重新绑定 Browser**，见 [data-recovery-drill §4.2](./data-recovery-drill.md) |
 | 默认存储目标 | 确认 `is_default = 1` 且 `status = active` | 与 [deployment.md](../deployment.md) 一致 |
 
 **R2 上的浏览器对象无需重新上传**；凭证正确后 sync / presign 应能访问 **原有对象**（bucket 未删的前提下）。
@@ -207,7 +211,48 @@ FROM storage_targets;
 
 ---
 
-## 5. 当前产品限制（无自动恢复）
+## 5. 自建服务端
+
+自建（`apps/server`）没有 Wrangler secret：`CONFIG_ENCRYPTION_KEY` 是服务端进程的环境变量（Docker Compose 在 `deploy/.env`），密文在 SQLite / PostgreSQL 里。处理原则与上文相同，操作换成下面这些。
+
+**典型攻击路径**：攻击者拿到宿主机、Docker 守护进程或 `deploy/.env` 的读写权限 → 读出 / 改写密钥，和/或复制数据库文件（或备份 `backups/sqlite/`）离线解密。
+
+**检测**：服务端无法解密时，启动含代理口令 / 代理档案的 Browser 失败（`launch-secrets` / `proxy-profile` 接口 500）；`deploy/.env` 或 systemd 环境文件的修改时间、宿主机登录记录异常。
+
+**遏制**：
+
+1. 收回宿主机与 Docker 访问权限（SSH key、sudo、`docker` 组），检查 `deploy/.env` 的权限是否为 0600。
+2. 轮换 `JWT_SECRET`，使所有会话失效。
+3. 在代理节点侧更换所有代理档案与代理口令用到的凭据（UUID / 口令 / Reality key）。
+4. 若存储目标填过外部 S3 兼容凭证，在提供方撤销并新建；默认的本机目录存储没有凭证需要撤销。
+5. 审查 `users` 表（未知账户、异常 `role`）。
+
+**轮换与恢复**：
+
+```bash
+openssl rand -base64 32   # 新 CONFIG_ENCRYPTION_KEY，先存入密码管理器
+openssl rand -base64 32   # 新 JWT_SECRET
+# 编辑 deploy/.env，替换两项
+docker compose -f deploy/compose.yaml up -d   # 重建容器使新环境生效（直接运行则重启服务）
+```
+
+然后在 Admin 重新录入密文（与 §3 Phase 3 相同）：
+
+| 项目 | 操作 |
+|------|------|
+| 存储目标凭证（如填过） | Admin → 对象存储，重新保存 Access Key ID / Secret |
+| 代理密码 | Admin / Desktop → Browser 配置，重新填写并保存 |
+| 代理档案 | 删除旧档案 → 用新节点凭据新建 → 重新绑定 Browser |
+
+本机目录存储中的 Browser 数据不受该密钥加密，无需重新上传。
+
+**验证**：Admin → Setup（`/api/setup/status`）中 `encryption_key` 与 `jwt_secret` 为 OK；含代理的 Browser 能启动；Desktop 同步上传 + 下载 smoke test 通过。
+
+**备份**：轮换前的 SQLite 快照（`backups/sqlite/`）里的密文只能用旧密钥解开。用旧快照恢复（`node main.js restore …`）后需要重新录入上述密文。备份所在的数据目录与 `deploy/.env` 不要放在同一个易被一起拿走的位置。
+
+---
+
+## 6. 当前产品限制（无自动恢复）
 
 | 能力 | 状态 |
 |------|------|
@@ -220,7 +265,7 @@ FROM storage_targets;
 
 ---
 
-## 6. 检查清单
+## 7. 检查清单
 
 **遏制**
 
@@ -234,6 +279,7 @@ FROM storage_targets;
 - [ ] 新 `CONFIG_ENCRYPTION_KEY` 已写入 Wrangler 与密码管理器
 - [ ] Admin → 对象存储 已重新保存 **全部** R2 凭证
 - [ ] 含代理密码的 browser 已重新保存密码
+- [ ] 代理档案已删除重建并重新绑定，节点侧凭据已更换
 - [ ] `/health` 与 `/api/setup/status` 通过
 - [ ] Desktop / CLI sync smoke test 通过
 
@@ -245,13 +291,13 @@ FROM storage_targets;
 
 ---
 
-## 7. 相关文档
+## 8. 相关文档
 
 | 文档 | 内容 |
 |------|------|
 | [secrets.md](../secrets.md) | 密钥职责、设置、计划内轮换 |
 | [security.md](../security.md) | API 鉴权与日志 |
-| [deployment.md](../deployment.md) | 生产部署与回滚 |
-| [setup-guide.md §14](../setup-guide.md#轮换-config_encryption_key-后-presign-失败) | presign 失败排错 |
+| [deployment.md](../deployment.md) | Cloudflare 部署 |
+| [self-host.md](../self-host.md) | 自建环境变量、备份与恢复 |
 | [adr/004-master-cf-direct-r2.md](../adr/004-master-cf-direct-r2.md) | R2 直连与加密存储决策 |
 | [adr/007-browser-config.md](../adr/007-browser-config.md) | 代理密码共用 `CONFIG_ENCRYPTION_KEY` |

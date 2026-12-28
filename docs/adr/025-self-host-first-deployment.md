@@ -1,7 +1,7 @@
 # ADR-025：自建优先的部署形态，Cloudflare 降为次选
 
-- **状态**：已接受（实施中）
-- **修订**：[ADR-004](./004-master-cf-direct-r2.md)（存储配置模型与上传路径不再绑定 Cloudflare R2）· [ADR-015](./015-d1-incremental-after-squash.md)（迁移改为 SQLite / PostgreSQL 成对维护）
+- **状态**：已接受（已实施）。待真实环境验证：Cloudflare 真实部署冒烟、`docker compose up` 两种 profile（默认 SQLite / `--profile postgres`）、Windows 原生运行服务端、Desktop E2E 全量回归
+- **修订**：[ADR-004](./004-master-cf-direct-r2.md)（存储配置模型与上传路径不再绑定 Cloudflare R2）· [ADR-015](./015-d1-incremental-after-squash.md)（迁移改为 SQLite / PostgreSQL 成对维护）· [ADR-008](./008-browser-metadata-single-r2.md)（单一 master R2 改为默认存储目标）· [ADR-023](./023-github-oauth-and-trial-accounts.md)（Admin 同源托管在 `/admin/`，`ADMIN_ORIGIN` 填服务器自身地址）
 - **被修订**：无
 
 ## 背景
@@ -12,7 +12,7 @@
 
 - 业务代码只经四个口子碰到 Workers：`c.env.DB`（D1，343 处）、`c.env.BROWSERS_BUCKET`（R2，47 处）、`waitUntil`（20 处）、一个 `scheduled` 入口；另有限流读 `CF-Connecting-IP`。
 - D1 就是 SQLite。路由测试早已跑在 `node:sqlite` 实现的 D1 替身上（`apps/api/src/test/sqlite-d1.ts`，跑全部迁移），整套 API 测试一直在验证「Node + SQLite」这条路。
-- 客户端直传已经走 S3 协议：`r2-presign.ts` 用 aws4fetch 签名，账号表有 `r2_endpoint`；「经服务端中转上传」（`use_worker_proxy`）也已存在。
+- 客户端直传已经走 S3 协议：`r2-presign.ts`（现为 `apps/api/src/lib/presign.ts`）用 aws4fetch 签名，账号表有 `r2_endpoint`；「经服务端中转上传」（`use_worker_proxy`）也已存在。
 - Admin 的 Pages Functions 只做透明转发（登录、刷新、`/api/*`），没有业务逻辑。
 - 客户端配置里的存储账号信息（`defaultAccount`）只在 Desktop 设置面板展示，同步走哪条路由由服务端决定。
 
@@ -25,7 +25,7 @@
 
 ### 1. 定位
 
-- **自建为默认推荐**：Node 服务端，Docker 交付，数据库 SQLite（默认）或 PostgreSQL，对象存储为本地磁盘或任意 S3 兼容存储。
+- **自建为默认推荐**：Node 服务端，Docker 交付，数据库 SQLite（默认）或 PostgreSQL，对象存储为本地磁盘或任意 S3 兼容存储（已修订，见文末「修订：对象存储端口」：S3 兼容存储只提供端口，不内置实现）。
 - **Cloudflare 为次选**：用于官方托管的试用环境，以及想要 serverless、零运维的部署方。继续支持、继续测试，文档排在自建之后。
 - 一套代码、两个运行入口，功能对齐。Cloudflare 入口固定使用 D1 + R2，不接 PostgreSQL。
 
@@ -42,14 +42,14 @@ apps/server/               Node 入口：@hono/node-server + 下面几个适配
 | 端口 | 内容 | Cloudflare | Node |
 |------|------|------------|------|
 | `SqlDatabase` | `prepare/bind/first/all/run/batch`：D1 现有用法的子集 | D1 原生满足 | SQLite 适配（`node:sqlite`，WAL）/ PostgreSQL 适配（`pg`） |
-| `ObjectStore` | `get/put/head/list/delete` 等：现有 R2 用法的子集 | R2 绑定原生满足 | `s3` 驱动 / `local` 驱动 |
+| `ObjectStore` | `get/put/head/list/delete` 等：现有 R2 用法的子集 | R2 绑定原生满足 | `s3` 驱动 / `local` 驱动（已修订，见文末：只内置 `local`，S3 按端口接入） |
 | `Background` | 请求结束后继续跑的任务 | `waitUntil` | 进程内登记，优雅退出时等待完成 |
 | `Scheduler` | 每日维护 + 15 分钟错误率 | `scheduled` cron | 进程内定时，复用同一组 cron 步骤 |
 | `ClientIp` | 限流与审计用的真实来源 IP | 入口把 `CF-Connecting-IP` 注入为 `env.CLIENT_IP` | 默认取 socket 地址；`MB_TRUST_PROXY=n` 时取 `X-Forwarded-For` 倒数第 n 项 |
 
 接口形状沿用 D1 / R2，现有 343 + 47 处调用基本不用改，类型系统保证适配层覆盖了全部用法。
 
-业务代码不读任何平台专属请求头：`resolveClientIp` 只认入口注入的 `CLIENT_IP`，以及带共享 secret 的同源代理头 `X-MB-Client-IP`。`app.ts` 导出 `runScheduledTask(task, env, ctx)`，两个入口按各自的计时方式调用它。
+业务代码不读任何平台专属请求头：`resolveClientIp` 只认入口注入的 `CLIENT_IP`，以及带共享 secret 的同源代理头 `X-MB-Client-IP`（已修订，见文末「修订：Cloudflare 也由 Worker 托管 Admin」：该头与共享 secret 已删除）。`app.ts` 导出 `runScheduledTask(task, env, ctx)`，两个入口按各自的计时方式调用它。
 
 ### 3. 数据库：SQLite + PostgreSQL
 
@@ -250,6 +250,7 @@ P0–P2 完成时，自建已经可以用（仅 SQLite）；PostgreSQL 放在 P3
   - 客户端 IP 只取运行入口注入的对端地址。
   - GitHub OAuth 的 `ADMIN_ORIGIN` 改为服务器自己的公开地址；Admin 回跳地址是 `<服务器>/admin/`。
   - 已部署的 Pages 项目需要手动删除。项目尚未正式上线，不做迁移。
+  - （2026-12-28 更正）上句不再成立：0.2.x 已发布，官方试用环境也已部署。0.2.x → 0.3.0 的升级步骤（删除 Pages 项目、改 `ADMIN_ORIGIN` 与 OAuth Homepage URL、Desktop 与服务端一起升级）见 [upgrade.md](../upgrade.md)。
 - 验证：
   - 本地 `wrangler dev` 下 `/admin` 重定向到 `/admin/`，静态资源带 CSP，同源 `/login` 正常。
   - `wrangler deploy --dry-run` 读到静态资源目录。
@@ -278,8 +279,32 @@ P0–P2 完成时，自建已经可以用（仅 SQLite）；PostgreSQL 放在 P3
 - 真实 S3 / R2 要求非末片至少 5 MiB，用 `multipartPartBytes` 调整分片大小。
 
 **不变**：
-- 客户端直传（预签名 URL，`r2-presign.ts` + aws4fetch）仍按存储目标配置工作。它属于「存储目标」的能力，不属于端口，P4 改存储目标表时一并整理。
+- 客户端直传（预签名 URL，`r2-presign.ts`（现为 `apps/api/src/lib/presign.ts`）+ aws4fetch）仍按存储目标配置工作。它属于「存储目标」的能力，不属于端口，P4 改存储目标表时一并整理。
 - 数据库端口仍沿用 D1 形状，P3 引入 PostgreSQL 时再按同样方式抽象。
+
+## 修订：客户端协议版本（2026-12-28）
+
+§5 写了「旧客户端连新服务端时按版本不匹配处理」，但当时没有任何机制能识别旧客户端：0.2.x Desktop 连 0.3.0 服务端只会在各个接口上以不同形状失败。0.3.0 不做兼容层，直接放弃 0.2.x，因此需要一道明确的门禁。
+
+- **协议头**：客户端每个请求带 `X-MB-Protocol: <n>`。常量在 `packages/shared/src/api.ts`：`API_PROTOCOL_HEADER`、`API_PROTOCOL_VERSION`（当前 2）、`MIN_CLIENT_PROTOCOL_VERSION`（当前 2）。
+- **只检查 `client` audience**（Desktop / CLI）：登录、refresh、OAuth exchange 与已登录请求缺头或版本低于下限时返回 426 `client_upgrade_required`。`admin` audience 不检查，因为 Admin 随服务端一起构建发布，不会出现版本错配。
+- **例外**：`/api/auth/logout` 不检查，旧客户端也能登出、撤销自己的会话。
+- **OAuth exchange 先检查再消费登录码**：先只读地查登录码属于哪个 audience，版本不够就拒绝，登录码不被消费；用户升级后不必重走 GitHub 授权。与 `/login` 一致：版本检查先于任何有副作用的步骤。
+- **Desktop**：收到 426 时显示常驻「需要升级」横幅（构建配置了 Release 仓库时带下载按钮）；切换服务器后横幅撤销。
+- **规则**：客户端与服务端之间有破坏性变更时把 `API_PROTOCOL_VERSION` 加一；需要切断旧客户端时再把 `MIN_CLIENT_PROTOCOL_VERSION` 提到同一值。只加新字段、旧客户端能正常工作的变更不动版本号。
+- **后果**：Desktop 0.3.0 与服务端必须一起升级，不兼容 0.2.x；服务端升到 0.3.0 之后也不能回滚到 0.2.x（迁移 `0027` 已改表名）。升级步骤见 [upgrade.md](../upgrade.md)。
+
+## 修订：Node 服务端的防护（2026-12-28）
+
+Cloudflare 在边缘替 Worker 挡掉了超大请求、慢连接和伪造来源 IP，也由 R2 / D1 负责持久性。自建 Node 入口没有这一层，要自己补上：
+
+- **请求体上限**（`apps/server/src/body-limit.ts`）：同步 / 扩展 / 诊断包上传走 `MB_MAX_UPLOAD_BYTES`（默认 4 GiB），其余请求固定 16 MiB，超限 413 `payload_too_large`。分块传输边读边计数。否则几个超大请求就能占满内存或磁盘。
+- **请求时限**：`MB_REQUEST_TIMEOUT_MS`（默认 1 小时，0 = 不限）。Node 默认 300 秒会掐断慢速上行的大包上传，完全不限又会被慢连接拖住。
+- **受信代理**（`apps/server/src/client-ip.ts`）：只有 socket 对端在 `MB_TRUSTED_PROXIES` 里（默认回环、私有网段、链路本地、100.64/10；`any` = 全信）时才采信 `X-Forwarded-For`。否则直连的客户端可以伪造来源 IP，绕过登录限流。
+- **local 模式只监听回环**（`apps/server/src/config.ts`）：`ENVIRONMENT=local` 用的是仓库公开的开发密钥和默认 admin 口令，`MB_HOST` 不是回环地址时拒绝启动。
+- **对象存储持久性**（`apps/server/src/fs-object-store.ts`）：正文与指针都 fsync 后再 rename，非 Windows 再 fsync 目录；读取时核对正文长度，截断的正文报错而不是返回残缺数据；启动时 `sweep()` 清理中断写入留下的过期临时文件与分片。断电后要么是旧对象，要么是完整的新对象。
+- **本地存储不支持直传**：Node 入口注入 `env.STORAGE_LOCAL`，保存 `direct` 存储目标返回 400 `storage_direct_unsupported`，Setup 的 `storage_upload` 检查报错。本地目录没有可供客户端直连的 S3 接口，直传配置只会让同步失败。
+- **备份保留最新一份完成的**（`apps/api/src/lib/backup-prefix.ts`）：按 30 天清理时始终保留最新一份 `manifest.json` 为 `ok: true` 的备份。日备连续失败超过保留期时，单纯按时间清理会把所有可用备份删光。
 
 ## 后果
 
@@ -312,5 +337,5 @@ P0–P2 完成时，自建已经可以用（仅 SQLite）；PostgreSQL 放在 P3
 ## 参考
 
 - [ADR-004](./004-master-cf-direct-r2.md) 主 CF + 直连 R2 · [ADR-008](./008-browser-metadata-single-r2.md) 单一存储账号 · [ADR-012](./012-d1-schema-squash.md) / [ADR-015](./015-d1-incremental-after-squash.md) 迁移规则 · [ADR-017](./017-per-device-sessions.md) 会话 · [ADR-022](./022-portable-package-license.md) 导出包
-- 现状实现：`apps/api/src/app.ts`、`apps/api/src/worker.ts`、`apps/server/src/`、`apps/api/src/test/sqlite-d1.ts`、`apps/api/src/lib/presign.ts`、`apps/api/src/lib/storage-targets.ts`、`apps/server/src/admin-static.ts`、`Dockerfile`、`deploy/compose.yaml`、`apps/admin/functions/_lib/proxy.ts`、`packages/core/src/settings/pinned-api-base-url.ts`
+- 现状实现：`apps/api/src/app.ts`、`apps/api/src/worker.ts`、`apps/server/src/`、`apps/api/src/test/sqlite-d1.ts`、`apps/api/src/lib/presign.ts`、`apps/api/src/lib/storage-targets.ts`、`apps/server/src/admin-static.ts`、`Dockerfile`、`deploy/compose.yaml`、`packages/shared/src/api.ts`（客户端协议版本）、`apps/server/src/body-limit.ts`、`apps/server/src/client-ip.ts`
 - [deployment.md](../deployment.md)、`ARCHITECTURE.md`（实施时同步更新）

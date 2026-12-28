@@ -1,8 +1,8 @@
 # MB Browser — Admin（pure-admin-thin）
 
-本应用基于 [pure-admin-thin](https://github.com/pure-admin/pure-admin-thin)（MIT，原版权声明见本目录 [LICENSE](./LICENSE)），并与 MB Browser Worker 集成。
+本应用基于 [pure-admin-thin](https://github.com/pure-admin/pure-admin-thin)（MIT，原版权声明见本目录 [LICENSE](./LICENSE)），并与 MB Browser 服务端 API 集成（自建 Node 服务端与 Cloudflare Worker 同一套接口）。
 
-## 登录（Worker 用户鉴权）
+## 登录（服务端用户鉴权）
 
 | 字段 | 开发默认值 |
 |------|------------|
@@ -10,11 +10,11 @@
 | 用户名 | `admin` |
 | 密码 | `IgNDM84KjGxrcWyT` |
 
-登录调用 `POST /login`（代理到 Worker `http://127.0.0.1:8787`）。JWT 由 pure-admin 会话存储（cookies + localStorage）。
+登录调用 `POST /login`（开发时由 Vite 代理到本地 API `http://127.0.0.1:8787`）。Admin 以 `audience: 'admin'` 登录，不受客户端协议门禁（`X-MB-Protocol`）约束。JWT 由 pure-admin 会话存储（cookies + localStorage）。
 
 ### GitHub 登录（可选，ADR-023）
 
-Worker 配了 `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` 时，登录页在口令表单下方显示 **使用 GitHub 登录**（页面打开时调用 `GET /api/auth/oauth/providers`，未启用或失败就不显示）。
+服务端配了 `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` 时，登录页在口令表单下方显示 **使用 GitHub 登录**（页面打开时调用 `GET /api/auth/oauth/providers`，未启用或失败就不显示）。
 
 - **只有管理员能进 Admin。** GitHub 首次登录建出的是待审批的普通账号，会看到「已提交试用申请，等待管理员审核」；放行后仍是 `user` 角色，只能用 Desktop。管理员要用 GitHub 登录 Admin，需先用口令登录，在右上角用户菜单 → **登录方式** 里绑定 GitHub。
 - **流程**：生成 `state` 与 PKCE verifier 存进 `sessionStorage`，整页跳到 `<API>/api/auth/oauth/github/start?client=admin&redirect_uri=<Admin 根地址>&…`（同源，相对路径 `/api/...`）。API 回跳 `<Admin 根地址>?code=…&state=…`（Admin 根地址即 `<服务器>/admin/`），`src/oauth-callback-capture.ts` 在路由创建前收走参数、清掉地址栏，再转到 `#/login`（登录）或 `#/mbbrowser/account`（绑定）核对 `state` 后换会话 / 完成绑定。
@@ -27,7 +27,7 @@ Worker 配了 `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` 时，登录页在口�
 
 | 变量 | 作用 |
 |------|------|
-| `VITE_PASSWORD_LOGIN` | `false` / `0` / `off` / `no` 时登录页隐藏账号密码表单，只显示 **使用 GitHub 登录**；拿不到登录方式时显示重试。只是界面开关，Worker 的密码登录接口不受影响 |
+| `VITE_PASSWORD_LOGIN` | `false` / `0` / `off` / `no` 时登录页隐藏账号密码表单，只显示 **使用 GitHub 登录**；拿不到登录方式时显示重试。只是界面开关，服务端的密码登录接口不受影响 |
 | `VITE_RELEASES_REPO` | `owner/name`。设置后登录页显示 **下载桌面客户端**：按访客系统高亮对应平台，链接到该仓库最新 Release 的固定文件名（与 `.github/workflows/release.yml` 一致，见 `src/utils/client-download.ts`） |
 
 ```bash
@@ -47,26 +47,20 @@ ADR-023 的这些接口 core 的 `ApiClient` 还没有封装，Admin 直接用 `
 ## 前置条件
 
 ```bash
-# 终端 1 — API
-pnpm dev:api
+# 终端 1 — API：本机 Node 服务端（数据在 apps/server/.data，启动时自动迁移）
+pnpm dev:server
 
-# 终端 2 — Admin
-pnpm --filter @mb-browser/shared build
-pnpm --filter @mb-browser/core build
+# 终端 2 — Admin（脚本会先构建 shared / core）
 pnpm dev:admin
 ```
 
-首次应用 D1 迁移：
-
-```bash
-cd apps/api && pnpm exec wrangler d1 migrations apply mb-browser-db --local
-```
+要对着 Worker 形态开发时，终端 1 改为先 `pnpm migrate:local` 再 `pnpm dev:api`（同样监听 8787）。
 
 ## MB Browser 菜单
 
-登录后，在侧边栏打开 **MB Browser → Setup / Browsers / Browser Groups / Browser Tags / Geo Templates / Instances / Cloudflare**（路由位于 `src/router/modules/mbbrowser.ts`）。账号与登录方式页 `/mbbrowser/account` 不在侧栏，从右上角用户菜单进入。
+登录后，侧边栏 **MB Browser** 下依次是 Setup / Users / Browsers / Messages / Audit log / Browser Groups / Browser Tags / Instances / Metrics / Logs / Object storage / Proxy Profiles / Package Licenses / Geo Templates（路由位于 `src/router/modules/mbbrowser.ts`，菜单文案在 `src/locales/mbbrowser/`）。账号与登录方式页 `/mbbrowser/account` 不在侧栏，从右上角用户菜单进入。
 
-生产环境直连上传前，请在 **Cloudflare** 下配置主 Cloudflare R2 账号。本地开发自带 `Local Dev (Worker proxy)` 默认账号。
+**Object storage** 管理存储目标（`/api/admin/storage-targets`）。种子数据自带 `Local (server proxy)`（id `local-default`，上传方式 `proxy`），自建直接可用；自建的本机目录存储不支持 `direct`。Cloudflare 上要让客户端预签名直传 R2，再新增一个 `direct` 存储目标并设为默认。
 
 业务 API 通过 `src/utils/mb-api.ts` 使用登录会话中的 JWT。
 

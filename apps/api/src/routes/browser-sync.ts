@@ -185,11 +185,12 @@ browserSyncRouter.put('/:id/sync/bundle-staging/:versionId', async (c) => {
   const denied = await requireLockHolder(c, browserId)
   if (denied)
     return denied
-  const body = await c.req.arrayBuffer()
-  await c.env.STORAGE.put(bundleStagingKey(browserId, versionId), body, {
+  // 全量包可能有数 GB：直接把请求流交给存储，不在内存里整包缓冲。
+  // R2 要求流有已知长度——客户端总是带 Content-Length（core 以 Blob 上传）
+  const stored = await c.env.STORAGE.put(bundleStagingKey(browserId, versionId), c.req.raw.body ?? new ArrayBuffer(0), {
     httpMetadata: { contentType: 'application/gzip' },
   })
-  return c.json({ ok: true, size: body.byteLength })
+  return c.json({ ok: true, size: stored?.size ?? 0 })
 })
 
 /**

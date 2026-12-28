@@ -1,5 +1,7 @@
 # CloakBrowser 升级手册
 
+> **适用**：两者——Desktop 浏览器内核升级，与服务端部署形态无关。
+
 用于升级 CloakBrowser（Chromium）和 `cloakbrowser` npm 库。约束来自 [ADR-024](../adr/024-cloakbrowser-single-chromium-major.md)：**所有平台锁定同一个 Chromium 主版本**，主版本只能升，不能降。
 
 ## 什么时候升级

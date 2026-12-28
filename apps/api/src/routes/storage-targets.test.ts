@@ -96,6 +96,17 @@ describe('endpoint and upload mode', () => {
     expect((await cleared.json() as { code: string }).code).toBe('storage_direct_incomplete')
   })
 
+  it('a server with local-directory storage refuses direct upload (clients could not reach that storage)', async () => {
+    const { call, base, direct, env } = setup()
+    ;(env as unknown as { STORAGE_LOCAL: true }).STORAGE_LOCAL = true
+    const created = await call('POST', '', direct)
+    expect(created.status).toBe(400)
+    expect((await created.json() as { code: string }).code).toBe('storage_direct_unsupported')
+    const { id } = await (await call('POST', '', base)).json() as { id: string }
+    const switched = await call('PUT', `/${id}`, { uploadMode: 'direct', endpoint: direct.endpoint, accessKeyId: 'AK', secretAccessKey: 'SK' })
+    expect((await switched.json() as { code: string }).code).toBe('storage_direct_unsupported')
+  })
+
   it('rejects a malformed endpoint and an unknown upload mode', async () => {
     const { call, base } = setup()
     const badEndpoint = await call('POST', '', { ...base, endpoint: 'https://x?y=1' })

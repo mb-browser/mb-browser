@@ -85,6 +85,20 @@ describe('pruneD1Backups', () => {
     expect(await bucket.head('backups/d1/manual-keep/users.json')).not.toBeNull()
     expect(await bucket.head('backups/d1/2026-13-99T00-00-00-000Z/users.json')).not.toBeNull()
   })
+
+  it('keeps the newest complete backup even when every backup is past retention', async () => {
+    // 日备连续失败超过保留期：只剩过期备份和失败的 ok:false 记录
+    const bucket = createMockObjectStore()
+    await bucket.put('backups/d1/2026-07-01T00-00-00-000Z/manifest.json', '{"ok":true}')
+    await bucket.put('backups/d1/2026-07-02T00-00-00-000Z/manifest.json', '{"ok":true}')
+    await bucket.put('backups/d1/2026-07-02T00-00-00-000Z/users.json', '[]')
+    await bucket.put('backups/d1/2026-07-03T00-00-00-000Z/manifest.json', '{"ok":false,"error":"x"}')
+    const now = Date.parse('2026-09-16T00:00:00.000Z')
+    await pruneD1Backups(bucket, now)
+    expect(await bucket.head('backups/d1/2026-07-01T00-00-00-000Z/manifest.json')).toBeNull()
+    expect(await bucket.head('backups/d1/2026-07-02T00-00-00-000Z/users.json')).not.toBeNull()
+    expect(await bucket.head('backups/d1/2026-07-03T00-00-00-000Z/manifest.json')).toBeNull()
+  })
 })
 
 describe('runD1Backup success', () => {

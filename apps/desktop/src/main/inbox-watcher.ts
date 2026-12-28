@@ -3,6 +3,7 @@ import type { UserInboxMessage } from '@mb-browser/shared'
 import { runtimeHolder } from './runtime-holder.js'
 import { tMain } from './locale.js'
 import { showSystemNotification } from './system-notifications.js'
+import { noteClientUpgradeRequired } from './update-check.js'
 import { focusMainWindowAndSend } from './window-manager.js'
 
 const POLL_INTERVAL_MS = 30_000
@@ -88,8 +89,9 @@ async function pollInbox(): Promise<void> {
         seenReplies.clear()
     }
   }
-  catch {
-    // 离线 / 登录失效时保持静默；下次轮询或重新登录后恢复
+  catch (err) {
+    // 离线 / 登录失效时保持静默；下次轮询或重新登录后恢复。服务端要求升级时照常全局提示
+    noteClientUpgradeRequired(err)
   }
   finally {
     if (pollingGeneration === mine)

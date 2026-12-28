@@ -1,5 +1,7 @@
 # D1 + R2 业务恢复验证 runbook
 
+> **适用**：Cloudflare（D1 + R2，本地隔离演练）。自建 SQLite 的恢复是整库快照：先停服务，`node main.js restore --list` / `restore latest`，Browser 数据靠整卷备份（`MB_DATA_DIR`），见 [self-host.md §6 数据与备份](../self-host.md#6-数据与备份) 与 [data-recovery-drill §0](./data-recovery-drill.md#0-自建服务端的备份与恢复)。
+
 - **关联**：[data-recovery-drill](./data-recovery-drill.md) · [security](../security.md)
 - **范围**：隔离本地 D1/R2；不连接生产、不使用真实 Cloudflare 凭证、不覆盖现有库
 

@@ -58,6 +58,27 @@ describe('server runtime', () => {
     expect(created.status).toBe(201)
   })
 
+  it('rejects oversized request bodies with 413', async () => {
+    // 非上传接口：16 MiB 上限；分块传输（无 Content-Length）边读边计数
+    let sent = 0
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent >= 17 * 1024 * 1024)
+          return controller.close()
+        sent += 1024 * 1024
+        controller.enqueue(new Uint8Array(1024 * 1024).fill(32))
+      },
+    })
+    const res = await runtime.fetch(new Request('http://mb.test/api/auth/login', {
+      method: 'POST',
+      headers: { ...CLIENT_PROTOCOL, 'Content-Type': 'application/json' },
+      body,
+      duplex: 'half',
+    } as RequestInit), '198.51.100.21')
+    expect(res.status).toBe(413)
+    expect((await res.json() as { code: string }).code).toBe('payload_too_large')
+  })
+
   it('reports healthy with the default proxy storage target (proxy is the normal self-host path)', async () => {
     // 管理员在首次登录时创建；之后所有 Setup 检查都应通过，不因经服务端中转而降级
     expect((await login()).status).toBe(200)

@@ -47,6 +47,13 @@ describe('client protocol version', () => {
     expect((await h.request('/api/auth/me', { token: accessToken })).status).toBe(200)
   })
 
+  it('an old client can still log out, which revokes the session', async () => {
+    const { accessToken } = await tokens()
+    const res = await h.request('/api/auth/logout', { method: 'POST', token: accessToken, headers: { [API_PROTOCOL_HEADER]: '' } })
+    expect(res.status).toBe(200)
+    expect((await h.request('/api/auth/me', { token: accessToken })).status).toBe(401)
+  })
+
   it('refresh from an old client → 426', async () => {
     const { refreshToken } = await tokens()
     const res = await h.request('/api/auth/refresh-token', {

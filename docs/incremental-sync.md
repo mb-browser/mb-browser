@@ -13,7 +13,7 @@
 
 History 快照始终使用最新**全量** `bundle.tar.gz` 副本（非增量链）。**管理**（列表/恢复/删除）仅 Admin — [ADR-010](./adr/010-browser-history-admin-only.md)。
 
-## R2 布局
+## 对象存储布局
 
 ```text
 browsers/{browserId}/
@@ -55,12 +55,12 @@ browsers/{browserId}/
 |----------|------|
 | 无基线 | 全量（必需） |
 | 手动 History 快照 | 全量（必需） |
-| 自上次全量累积增量 **≥ 80 MiB** | **强制全量**（忽略 postpone；避开 Worker 120 MiB 物化上限） |
+| 自上次全量累积增量 **≥ 80 MiB** | **强制全量**（忽略 postpone；避开服务端 120 MiB 物化上限） |
 | 距上次全量 ≥ 30 天 | 提示 → 全量或推迟 |
 | 自上次全量累积增量 **> 20 MiB** | 提示 → 全量或推迟 |
 | 自上次全量增量次数 **≥ 120** | 提示 → 全量或推迟 |
 | 推迟额度用尽 | 强制全量 |
-| 本地 manifest 总字节 **> 120 MiB**（`SERVER_MATERIALIZE_MAX_BYTES`，shared） | **强制全量**（Worker 物化不出这么大的 bundle，由客户端自己产出） |
+| 本地 manifest 总字节 **> 120 MiB**（`SERVER_MATERIALIZE_MAX_BYTES`，shared） | **强制全量**（服务端物化不出这么大的 bundle，由客户端自己产出） |
 | 父版本为恢复 / 克隆版本（`manifestSource: 'bundle'`） | 强制全量 |
 
 推迟授予 **10** 次额外增量上传（`POSTPONE_FULL_MAX_DELTAS`）。≥ 80 MiB 的强制全量不受推迟影响（`FORCE_FULL_BEFORE_MATERIALIZE_BYTES`）。
@@ -103,7 +103,7 @@ browsers/{browserId}/
 - `.mb-run`、`DevToolsActivePort`；
 - `.proxy-core/`：旧版本的代理内核目录，内含节点凭据。代理内核现在运行在 `<browsersRoot>/.mb-proxy-core/<instanceId>/`，启动时删除 `browserDir/.proxy-core` 残留；内核端口就绪后立即删除其中的 `config.json`（含凭据），崩溃后不留明文。
 
-旧 bundle 里带着的排除路径在解包时跳过，不会落盘，也不会覆盖本机的影子。全量 bundle 以文件后端 Blob（`fs.openAsBlob`）流式上传，不整体读入内存。已进入 R2 的旧代理配置见 [runbooks/proxy-core-sync-cleanup.md](./runbooks/proxy-core-sync-cleanup.md)。
+旧 bundle 里带着的排除路径在解包时跳过，不会落盘，也不会覆盖本机的影子。全量 bundle 以文件后端 Blob（`fs.openAsBlob`）流式上传，不整体读入内存。已进入对象存储的旧代理配置见 [runbooks/proxy-core-sync-cleanup.md](./runbooks/proxy-core-sync-cleanup.md)。
 
 ## API
 
@@ -131,7 +131,7 @@ browsers/{browserId}/
 ### push 校验
 
 - 版本记录的 `files` key 与 `deleted[]` 必须通过 shared `isSafeSyncRelPath`：POSIX 分隔、非绝对、无盘符、无反斜杠 / NUL、无空段 / `.` / `..`，长度 ≤ 1024。
-- `version` 必须是 UUID 且在 R2 中尚不存在；`hash` 为 64 位小写 hex，`size` 为非负安全整数；`files` 条目 ≤ 200 000。
+- `version` 必须是 UUID 且在对象存储中尚不存在；`hash` 为 64 位小写 hex，`size` 为非负安全整数；`files` 条目 ≤ 200 000。
 - delta：相对父版本新增或变化的对象须已在 `sync/objects`（最多 head 检查 500 个），缺失返回 `sync_object_missing`。
 - `createdAt` 以服务端时间为准。
 - 客户端拉取时同样用 `resolveInsideBrowserDir` 校验每条路径（越界抛 `SyncIntegrityError`，整条链先校验后落盘），下载对象后比对 sha256，写盘走「临时文件 → rename」。
@@ -140,7 +140,7 @@ browsers/{browserId}/
 
 每次 `sync/push` 之后（异步 `waitUntil`）依次执行：修剪 → GC → 暂存清理 → 物化（仅增量）→ 快照。修剪 / GC 放在物化之前：物化是唯一可能把 isolate 拖到内存或时限上限的步骤，isolate 被杀时 try/catch 与 finally 都不执行，排在它后面的步骤会一起丢。下面按内容说明：
 
-1. **物化** `bundle.tar.gz`：由当前版本 manifest + `sync/objects/*`（Worker tar+gzip，上限 120 MiB）。**流式**——逐对象读流 → tar 头与数据写入 `CompressionStream` → 每攒满 8 MiB 上传一片到 `bundle-staging/materialize-{versionId}.tar.gz`（不足一片直接 put），完成后经 `replaceBundleIfHead` 条件写成正式 bundle 并删除暂存；内存里同时只有一个分片缓冲（60 MiB profile 峰值新增约 9 MiB，原先整块缓冲约 180 MiB）。head 已不是该版本 → 放弃（`sync.materialize.superseded`，结果 `superseded`，不告警、不写 `materialize_fail`）。**任一对象缺失即失败**（流式读取在第一个缺失处停，`missingCount` 记 1），不写 bundle、不建快照。失败原因区分 `too_large` / `object_missing` / `no_objects` / `version_not_found`：`apiLogger.error(sync.materialize.fail)` + `notifyAlert(materialize_fail)` + `sync_log`（`materialize_fail`，detail 如 `object_missing:3`）。成功写入的 bundle 带 `customMetadata.syncVersion`。客户端在累积增量 ≥ 80 MiB 时强制全量上传，尽量避免撞上限。
+1. **物化** `bundle.tar.gz`：由当前版本 manifest + `sync/objects/*`（服务端 tar+gzip，上限 120 MiB）。**流式**——逐对象读流 → tar 头与数据写入 `CompressionStream` → 每攒满 8 MiB 上传一片到 `bundle-staging/materialize-{versionId}.tar.gz`（不足一片直接 put），完成后经 `replaceBundleIfHead` 条件写成正式 bundle 并删除暂存；内存里同时只有一个分片缓冲（60 MiB profile 峰值新增约 9 MiB，原先整块缓冲约 180 MiB）。head 已不是该版本 → 放弃（`sync.materialize.superseded`，结果 `superseded`，不告警、不写 `materialize_fail`）。**任一对象缺失即失败**（流式读取在第一个缺失处停，`missingCount` 记 1），不写 bundle、不建快照。失败原因区分 `too_large` / `object_missing` / `no_objects` / `version_not_found`：`apiLogger.error(sync.materialize.fail)` + `notifyAlert(materialize_fail)` + `sync_log`（`materialize_fail`，detail 如 `object_missing:3`）。成功写入的 bundle 带 `customMetadata.syncVersion`。客户端在累积增量 ≥ 80 MiB 时强制全量上传，尽量避免撞上限。
 2. **快照**：物化成功后写入 History 条目
 3. **修剪**：保留集 = 按写入时间最新的 150 个版本 JSON（时间取版本 JSON 的 `customMetadata.createdAt`，由服务端在写入时记录，键名大小写不敏感；缺失的旧版本回落 R2 `uploaded`。运维脚本改写版本 JSON 会刷新 `uploaded`，不能再靠它判断新旧） ∪ head ∪ head 沿 `parentVersion` 回溯到最近 full 的整条链；其余删除（version id 是随机 UUID，不能按 key 排序）
 4. **GC**：删除未被保留集引用、且 `uploaded` 超过 24 小时的对象 blob（保护已上传尚未 push 的对象）；`PUT sync/objects/:hash` 在对象已存在时也重新 put 以刷新存活
@@ -172,7 +172,7 @@ Admin 快照恢复与克隆写入的 full 版本 `files: {}`、`manifestSource: 
 
 - Desktop `BrowserController` 在 Stop/同步失败时保留 `failedSyncPhase`，行内显示「同步失败于 <阶段>：<原因>」；「重试同步」复用同一 Stop 管道，delta 重试按本地影子 diff，不重传已成功对象。
 - 客户端 best-effort 调用 `POST /api/browsers/:id/sync/fail`（`X-Instance-Id` 头，body `{ phase, message }`）。上报失败只记日志，不覆盖原始错误。
-- Worker 写 `sync_log` `action='sync_fail'`，`detail` 为 `<phase>: <message>`（截断 500 字符）。
+- 服务端写 `sync_log` `action='sync_fail'`，`detail` 为 `<phase>: <message>`（截断 500 字符）。
 - 以最近一次成功的 `upload` 为界，同一 Browser 连续 3 条 `sync_fail` 触发 `notifyAlert({ kind: 'sync_fail' })`；`app_settings` 的 `sync_fail_alert:<browserId>` 保证一段连续失败只告警一次，`sync/push` 成功时清除该标记。
 - Admin metrics 的 `syncFailCount24h`（`action LIKE '%fail%'`）自动包含 `sync_fail`。
 

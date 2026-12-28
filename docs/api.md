@@ -1,6 +1,8 @@
-# Worker API
+# 服务端 API
 
-基础 URL：本地 `http://127.0.0.1:8787`（wrangler dev）或已部署的 Worker URL。
+自建 Node 服务端（`apps/server`）与 Cloudflare Worker 跑同一个 Hono 应用（`apps/api`），接口一致。
+
+基础 URL：本地 `http://127.0.0.1:8787`（`pnpm dev:server` / `pnpm dev:desktop` 起的 Node 服务端；`pnpm dev:api` 的 wrangler dev 也用这个端口），生产为自建服务器地址（如 `https://mb.example.com`）或 Worker URL（`https://<your-worker>.workers.dev`）。
 
 路由常量：`@mb-browser/shared` → `API_ROUTES`。
 
@@ -21,8 +23,21 @@ Desktop / CLI（core 的 API 客户端）每个请求都带 `X-MB-Protocol: <n>`
 
 - `client` audience 的 `POST /login`、`POST /refresh-token`、`POST /api/auth/oauth/exchange`，以及 `client` 会话的所有已登录请求，要求不低于 `MIN_CLIENT_PROTOCOL_VERSION`（当前为 2）；否则返回 `426 client_upgrade_required`，消息提示升级到 0.3.0 或更高版本。登录时这项检查先于账号密码校验，不计入密码失败次数。
 - `admin` audience 不检查：Admin 与服务端同一份产物发布。
-- 自己写脚本、用 `client` audience 调用 API 时也要带这个头。
-- 不兼容的接口变化时，两个常量一起加 1。旧客户端会收到明确的升级提示；新的 Desktop 会显示常驻提示条，带下载入口。
+- `POST /api/auth/logout` 不检查，旧客户端也能登出。
+- 自己写脚本时：`/login` 不传 `audience` 即为 `client`，所以登录、refresh 与之后的每个请求都要带这个头；用 `audience: 'admin'` 登录（要求 admin 角色）的脚本不需要。
+- 不兼容的接口变化时，两个常量一起加 1。旧客户端会收到明确的升级提示；新的 Desktop 会显示常驻提示条（构建配置了 Release 仓库时带下载按钮），切换服务器后撤销。
+
+```bash
+curl -s http://127.0.0.1:8787/login \
+  -H 'Content-Type: application/json' -H 'X-MB-Protocol: 2' \
+  -d '{"username":"alice","password":"…","clientType":"api"}'
+curl -s http://127.0.0.1:8787/api/browsers \
+  -H "Authorization: Bearer $TOKEN" -H 'X-MB-Protocol: 2'
+```
+
+426 响应体：
+- `POST /login`、`POST /refresh-token`、`POST /api/auth/oauth/exchange`：`{ success: false, message, code: 'client_upgrade_required', data: null }`（OAuth exchange 在消费登录码之前检查，登录码不会被烧掉）。
+- 已登录请求：`{ error, code: 'client_upgrade_required' }`。
 
 `POST /login` 请求体：`{ username, password, audience, clientType?, machineId? }`。
 
@@ -48,10 +63,10 @@ Desktop / CLI（core 的 API 客户端）每个请求都带 `X-MB-Protocol: <n>`
 
 1. 生成 `state` 与 PKCE `code_verifier`，`code_challenge = BASE64URL(SHA-256(code_verifier))`（只支持 S256）。
 2. 浏览器打开 `GET /api/auth/oauth/github/start?client=desktop|admin&redirect_uri=…&state=…&code_challenge=…&code_challenge_method=S256`。
-   - `redirect_uri`：desktop 只允许 `http://127.0.0.1:<端口>/…`（必须显式端口）；admin 只允许 Worker 变量 `ADMIN_ORIGIN` 中的来源（逗号分隔；`ENVIRONMENT=local` 额外允许 `http://localhost:*` / `http://127.0.0.1:*`）。都拒绝 userinfo 与 `#fragment`。不合规 → `400 oauth_invalid_redirect`。
+   - `redirect_uri`：desktop 只允许 `http://127.0.0.1:<端口>/…`（必须显式端口）；admin 只允许服务端变量 `ADMIN_ORIGIN` 中的来源（逗号分隔；`ENVIRONMENT=local` 额外允许 `http://localhost:*` / `http://127.0.0.1:*`）。都拒绝 userinfo 与 `#fragment`。不合规 → `400 oauth_invalid_redirect`。
    - `state` 为 8–512 个可见 ASCII 字符，原样回传。
-   - 成功 → `302` 到 GitHub 授权页。服务端另生成发给 GitHub 的 state（D1 `oauth_flows`，10 分钟）以及与 GitHub 之间的 PKCE。
-3. GitHub 回调 `GET /api/auth/oauth/github/callback`（OAuth App 里登记这个地址）。state 无效 / 过期 / 已用 → `400 oauth_state_invalid`，**不重定向**。否则 `302` 回 `redirect_uri`：
+   - 成功 → `302` 到 GitHub 授权页。服务端另生成发给 GitHub 的 state（数据库 `oauth_flows`，10 分钟）以及与 GitHub 之间的 PKCE。
+3. GitHub 回调 `GET /api/auth/oauth/github/callback`（OAuth App 里登记这个地址：API 自己的 origin + 该路径）。state 无效 / 过期 / 已用 → `400 oauth_state_invalid`，**不重定向**。否则 `302` 回 `redirect_uri`：
    - 成功：`?code=<一次性登录码>&state=<客户端 state>`。登录码 60 秒有效、只能用一次、绑定第 1 步的 `code_challenge`。
    - 失败：`?error=<code>&state=…`，`code` 为 `oauth_access_denied`（用户取消）、`oauth_provider_error`（与 GitHub 通信失败）、`trial_closed`（待审批账号已达 `trial.max_pending`）、`oauth_account_too_new`（GitHub 账号注册不满 `trial.min_github_account_age_days`）。
    - 首次登录的 GitHub 账号自动建本地账号：用户名 `gh-<login>`（小写，冲突时追加 4 位随机后缀），`role='user'`、`status='pending'`，口令为不可验证的占位值（只能 GitHub 登录，直到 Admin 设置口令）。**不按邮箱合并**已有账号。
@@ -74,7 +89,7 @@ Desktop / CLI（core 的 API 客户端）每个请求都带 `X-MB-Protocol: <n>`
 - `PUT /api/admin/users/:id/trial`：`{ trialExpiresAt: ISO | null }`（设置 / 清空 = 转正式账号）或 `{ extendDays }`（从 max(当前到期, 现在) 起延长），二选一。
 - 配额按 Browser **owner** 计（ADR-018），共享池不受限：
   - 新建 / 克隆 / 转交 / Admin 改 owner 到试用账号时，名下 Browser 数 ≥ `trial.max_browsers` → `403 quota_exceeded`（附 `quota: 'browsers'`、`limit`、`used`）。
-  - 同步提交（`POST /api/browsers/:id/sync/push`）、克隆、转入时按 R2 记录的对象大小计算存储量，超过 `trial.max_storage_bytes` → `403 quota_exceeded`（`quota: 'storage'`），提交被拒时删除本版本暂存。统计口径与缺口见 [security.md](./security.md#试用配额)。
+  - 同步提交（`POST /api/browsers/:id/sync/push`）、克隆、转入时按对象存储记录的对象大小计算存储量，超过 `trial.max_storage_bytes` → `403 quota_exceeded`（`quota: 'storage'`），提交被拒时删除本版本暂存。统计口径与缺口见 [security.md](./security.md#试用配额)。
   - 导出包许可签发（`POST /api/browsers/:id/package-licenses`）与设置新代理（`PUT /api/browsers/:id/browser-config` 改 `proxy.server` 或换 `proxyProfileId`；Admin 给试用账号分配代理档案）默认 `403 trial_feature_disabled`，由 `trial.allow_package_export` / `trial.allow_proxy_profiles` 打开。
 - `GET/PUT /api/admin/settings/trial`：`{ maxBrowsers, maxStorageBytes, durationDays, allowPackageExport, allowProxyProfiles, maxPending, minGithubAccountAgeDays }`，默认 `2 / 200 MiB / 7 / false / false / 50 / 0`；PUT 可只传部分字段，类型错误 `400 invalid_body`，数值超范围夹紧。
 
@@ -85,7 +100,8 @@ Desktop / CLI（core 的 API 客户端）每个请求都带 `X-MB-Protocol: <n>`
 - 未捕获 500 的响应体包含 `{ error, code: 'internal_error', traceId }`；其它错误体可能带 `traceId`。
 - `JWT_SECRET` 缺失（且非 `ENVIRONMENT=local`）时，需要签发 / 校验 JWT 的请求返回 `503 { error, code: 'server_misconfigured', traceId }`，不降级运行（见 [security.md](./security.md)）。
 - 客户端侧错误码（不经 HTTP 返回）：`sync_pull_failed`（启动拉取失败，见 [incremental-sync.md](./incremental-sync.md)）、`instances_running`（Desktop 有运行中实例时拒绝登出）。
-- 排障时优先用 `traceId` 在 Admin Logs / Cloudflare 日志中检索；日志模型见 [ADR-019](./adr/019-logging-and-diagnostics.md)。
+- 自建服务端请求体超限返回 `413 { error, code: 'payload_too_large' }`：上传类请求（同步对象 / 暂存、扩展暂存、诊断包）上限为 `MB_MAX_UPLOAD_BYTES`（默认 4 GiB），其余请求固定 16 MiB。Cloudflare 由边缘限制请求体（100 MB）。
+- 排障时优先用 `traceId` 在 Admin Logs / 服务端日志（自建 stdout，Cloudflare `wrangler tail`）中检索；日志模型见 [ADR-019](./adr/019-logging-and-diagnostics.md)。
 
 ## 端点
 
@@ -93,14 +109,14 @@ Desktop / CLI（core 的 API 客户端）每个请求都带 `X-MB-Protocol: <n>`
 |------|------|------|
 | GET | `/health` | 公开健康检查（`healthy` / `degraded` / `unhealthy`）；带产品标识 `product: "mb-browser"`，Desktop 切换服务器时据此确认对端；`checks` 只含 `database` / `storage` / `migrations`，各密钥与管理员的明细只在 `/api/setup/status` |
 | GET | `/api/setup/status` | 完整搭建检查清单（仅 admin；含 `db_backup` 新鲜度） |
-| POST | `/api/admin/ops/d1-backup` | 手动 D1→R2 备份（仅 admin） |
+| POST | `/api/admin/ops/d1-backup` | 手动数据库备份到对象存储（仅 admin；SQLite 整库快照 / D1 表级 JSON；PostgreSQL 由外部工具负责）。路径名沿用旧称 |
 | GET | `/api/admin/ops/d1-backup/status` | 最近备份时间与成败（仅 admin） |
 | GET | `/api/admin/metrics` | 运行指标聚合（仅 admin；活跃实例 / stale 心跳 / sync fail / 备份 / 24h error / Top error events / 同步会话 p50/p95） |
 | GET | `/api/admin/logs` | 热库 `app_logs` 查询（仅 admin；`level/event/traceId/userId/browserId/q/from/to`） |
-| GET | `/api/admin/logs/archives` | 列出 R2 月归档（仅 admin） |
+| GET | `/api/admin/logs/archives` | 列出对象存储里的月归档（仅 admin） |
 | GET | `/api/admin/logs/archives/:yyyyMm` | 下载月归档 gzip（仅 admin） |
 | POST | `/api/admin/logs/archives/run` | 立即补归档所有已结束、尚未归档的 UTC 月并推进水位线；已归档月份出现迟到行时与原归档合并，不覆盖（仅 admin）|
-| GET | `/api/admin/client-logs` | Desktop 诊断包列表（仅 admin；R2 `client-logs/`，保留 30 天） |
+| GET | `/api/admin/client-logs` | Desktop 诊断包列表（仅 admin；对象存储 `client-logs/`，保留 30 天） |
 | GET | `/api/admin/client-logs/download?key=` | 下载诊断包（仅 admin；key 限定 `client-logs/*.zip`） |
 | GET/PUT | `/api/admin/settings/auth` | Token TTL（仅 admin） |
 | GET/PUT | `/api/admin/settings/snapshot` | History 每 Browser 快照上限（仅 admin；默认 20，夹紧 5–100） |
@@ -127,10 +143,10 @@ Desktop / CLI（core 的 API 客户端）每个请求都带 `X-MB-Protocol: <n>`
 | GET | `/api/browsers/:id/extensions` | 扩展登记列表（use 权限；ADR-020） |
 | POST | `/api/browsers/:id/extensions/upload-credentials` | 申请 staging 上传凭证（manage；`{ originalSha256, sizeBytes }`，≤32 MiB；`mode` 为 `direct` 或 `proxy`） |
 | PUT | `/api/browsers/:id/extensions/staging/:originalSha256` | proxy 模式（经服务端中转）上传 zip 字节（manage） |
-| POST | `/api/browsers/:id/extensions/commit` | 规范化登记（manage；`{ originalSha256 }`）：MV3 校验、key 注入、写 `extensions/<sha256>.zip`、D1 登记，幂等 |
+| POST | `/api/browsers/:id/extensions/commit` | 规范化登记（manage；`{ originalSha256 }`）：MV3 校验、key 注入、写 `extensions/<sha256>.zip`、数据库登记，幂等 |
 | POST | `/api/browsers/:id/extensions/download-credentials` | 下载凭证（use；`{ sha256s }`，仅限该 Browser 已登记包） |
 | GET | `/api/browsers/:id/extensions/content/:sha256` | proxy 模式（经服务端中转）读取扩展包字节（use） |
-| DELETE | `/api/browsers/:id/extensions/:extensionId` | 删除登记（manage；R2 对象保留给清理任务） |
+| DELETE | `/api/browsers/:id/extensions/:extensionId` | 删除登记（manage；存储对象保留给清理任务） |
 | GET | `/api/proxy-profiles` | 代理档案列表（ADR-021 脱敏视图，不含密钥）。admin 得到全部；其他用户只得到**分配给自己的** |
 | POST | `/api/proxy-profiles` | 新建代理档案（仅 admin；`endpoint` 或 `core`，配置加密落库） |
 | GET | `/api/proxy-profiles/:id` | 代理档案详情（仅 admin；解密完整配置，供管理端编辑；响应体不得落地日志） |
@@ -176,12 +192,12 @@ Desktop / CLI（core 的 API 客户端）每个请求都带 `X-MB-Protocol: <n>`
 | POST | `/api/browsers/:id/takeover/:requestId/decision` | 持有者决定（原子；approve 后同 Browser 其他 requested 立即 expired；A 端自行关闭上传）。`decision` 只接受 `approved` / `declined`（否则 400）；非 Admin 须是锁绑定的用户，只知道持有者 instanceId → 403 |
 | POST | `/api/browsers/:id/takeover/:requestId/force` | 强制接管：发起方 + 持有者 stale，或 Admin |
 | POST | `/api/browsers/:id/sync/push?force=1` | 冲突处置「保留本机」：仅 full，跳过 parent 校验并记 `conflict_overwrite`；仍需持锁、仍走 head CAS |
-| GET/PUT | `/api/browsers/:id/storage-state` | R2 存储的 storage state。`PUT` 立即生效、不随版本走，用于运行期间的周期抓取，**只接受当前持锁者**（`X-Instance-Id` 持有未过期锁且锁用户为调用者，否则 `409 lock_not_held`；不隐式获取锁——丢锁后的迟到写入正是要挡住的）；Stop 时随 push 一起提交的那一份走 `PUT sync/storage-state-staging/:versionId` |
+| GET/PUT | `/api/browsers/:id/storage-state` | 对象存储里的 storage state。`PUT` 立即生效、不随版本走，用于运行期间的周期抓取，**只接受当前持锁者**（`X-Instance-Id` 持有未过期锁且锁用户为调用者，否则 `409 lock_not_held`；不隐式获取锁——丢锁后的迟到写入正是要挡住的）；Stop 时随 push 一起提交的那一份走 `PUT sync/storage-state-staging/:versionId` |
 | GET | `/api/browsers/:id/bundle` | 下载 Browser 数据包（gzip，proxy 模式）。响应头 `x-amz-meta-syncversion` 是这份 bundle 对应的同步版本（direct 模式下预签名 GET 由存储 以同名头返回 `customMetadata.syncVersion`）。**`PUT` / `POST` 已删除**：正式 bundle 只由服务端写入（提升 push 的暂存、物化、恢复、克隆），且只在 head 仍是该版本时才写 |
 | GET/PUT | `/api/browsers/:id/manifest` | Manifest 元数据 |
 | GET | `/api/client/config` | 客户端元数据（无密钥）：`{ version, storage: { name, bucket, prefix, uploadMode } \| null }` |
 | POST | `/api/client/crash` | Desktop 崩溃上报（JWT；写 `app_logs`，按用户限流） |
-| GET/POST/PUT/DELETE | `/api/admin/storage-targets` | 对象存储目标（仅 JWT admin）。字段 `name`、`bucket`、`endpoint`、`region`、`prefix`、`uploadMode`（`direct` / `proxy`）、`accessKeyId`、`secretAccessKey`、`isDefault`、`status`；响应不回传密钥，只给 `hasCredentials`。`prefix` 只允许 `[A-Za-z0-9._/-]`，且不含空段 / `.` / `..` / 前导 `/`，否则 `400 storage_prefix_invalid`（`PUT` 原样回传未改动的旧值不校验）；`endpoint` 须为不带 query / fragment / 凭据的 http(s) URL，否则 `400 storage_endpoint_invalid`；`direct` 模式缺 endpoint 或任一密钥 → `400 storage_direct_incomplete`；缺 `name` / `bucket` → `400 storage_target_required`；不存在 → `404 storage_target_not_found` |
+| GET/POST/PUT/DELETE | `/api/admin/storage-targets` | 对象存储目标（仅 JWT admin）。字段 `name`、`bucket`、`endpoint`、`region`、`prefix`、`uploadMode`（`direct` / `proxy`）、`accessKeyId`、`secretAccessKey`、`isDefault`、`status`；响应不回传密钥，只给 `hasCredentials`。`prefix` 只允许 `[A-Za-z0-9._/-]`，且不含空段 / `.` / `..` / 前导 `/`，否则 `400 storage_prefix_invalid`（`PUT` 原样回传未改动的旧值不校验）；`endpoint` 须为不带 query / fragment / 凭据的 http(s) URL，否则 `400 storage_endpoint_invalid`；`direct` 模式缺 endpoint 或任一密钥 → `400 storage_direct_incomplete`；自建（本机目录存储）不支持 `direct` → `400 storage_direct_unsupported`；缺 `name` / `bucket` → `400 storage_target_required`；不存在 → `404 storage_target_not_found` |
 | POST | `/api/browsers/:id/upload-credentials` | 预签名 PUT URL（`mode: direct`，或 `proxy` 经服务端中转）；响应含 `bucket`、`prefix`、`objects`；`objects` 只接受 `storage-state.json` / `manifest.json`，外加至多一个 `bundle-staging/<uuid>.tar.gz`与至多一个 `storage-state-staging/<uuid>.json`组成的不重复非空数组，否则 400 `invalid_body`；**不再签发正式 `bundle.tar.gz` 的上传 URL**；含暂存名时要求 `X-Instance-Id` 持锁（`409 lock_not_held`；无人持锁时隐式获取）；含 `storage-state.json` 时要求严格持锁（不隐式获取，与 `PUT storage-state` 一致） |
 | POST | `/api/browsers/:id/download-credentials` | 预签名 GET URL；`objects` 只接受三个固定对象名（暂存名不可下载） |
 | POST | `/api/browsers/:id/sync-complete` | 直连 R2 上传 `storage-state.json` / `manifest.json` 后的 manifest 登记 + 审计；`uploaded` 为空、含未知名或含 `bundle.tar.gz` → `400 invalid_body`（正式 bundle 不由客户端上传） |

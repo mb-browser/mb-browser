@@ -1,5 +1,6 @@
 import { API_PROTOCOL_HEADER, API_PROTOCOL_VERSION } from '@mb-browser/shared'
 import type { AppSettings } from '../settings/types.js'
+import { SessionLoginError } from './session-error.js'
 import type { SessionLoginResult } from './session-login.js'
 
 /** access token 距过期小于该窗口（ms）时触发刷新。 */
@@ -132,6 +133,7 @@ export async function refreshSessionTokens(
   const body = await res.json() as {
     success?: boolean
     message?: string
+    code?: string
     data?: {
       accessToken: string
       refreshToken: string
@@ -142,7 +144,8 @@ export async function refreshSessionTokens(
   if (!res.ok || !body.success || !body.data?.accessToken) {
     if (res.status === 401)
       throw new SessionExpiredError(body.message ?? 'Session expired. Please sign in again.')
-    throw new Error(body.message ?? `Refresh failed (${res.status})`)
+    // 保留错误码：刷新往往先于真正的请求发生，426 client_upgrade_required 要能传到界面
+    throw new SessionLoginError(body.message ?? `Refresh failed (${res.status})`, res.status, body.code)
   }
 
   const expiresAt = resolveLocalExpiresMs({

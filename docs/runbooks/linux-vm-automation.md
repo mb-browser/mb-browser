@@ -1,5 +1,7 @@
 # Runbook — Linux 测试节点全自动搭建（Linux 虚拟机 / 远端 macOS）
 
+> **适用**：两者——测试节点搭建，与服务端部署形态无关。
+
 - **用途**：为三平台实机测试矩阵（支持平台见 [product.md](../product.md)「支持平台」）提供可复现的 Linux 测试端搭建流程——**全程零 GUI 操作**：autoinstall 无人值守装系统 → SSH 接管 → 远程配置
 - **关联**：[desktop-linux.md](../desktop-linux.md) · 仓库脚本 `scripts/hyperv-create-ubuntu-vm.ps1` / `scripts/linux-guest-setup.sh`
 
@@ -49,7 +51,7 @@
 # 宿主 → VM（Default Switch 私有网段，免密）
 ssh -i <ssh-key> <user>@<vm-ip> '...'
 # 验证依赖 → 写 API 指向 → 装 deb（CI artifact 拷入后）
-API_BASE="<你的 Worker URL>" bash scripts/linux-guest-setup.sh <deb 路径>
+API_BASE="<服务器地址>" bash scripts/linux-guest-setup.sh <deb 路径>
 ```
 
 ## 2. macOS 侧（darwin-arm64 宿主本体，无需 VM）

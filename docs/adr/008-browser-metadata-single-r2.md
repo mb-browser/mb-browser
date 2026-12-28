@@ -1,7 +1,7 @@
 # ADR-008：Browser 元数据（备注/标签）+ 单一 master R2
 
 - **状态**：已接受
-- **被修订**：[ADR-011](./011-browser-terminology-isomorphism.md) 废止旧版术语双轨；[ADR-012](./012-d1-schema-squash.md) 删除 `cloudflare_account_id` 列
+- **被修订**：[ADR-011](./011-browser-terminology-isomorphism.md) 废止旧版术语双轨；[ADR-012](./012-d1-schema-squash.md) 删除 `cloudflare_account_id` 列；[ADR-025](./025-self-host-first-deployment.md) 把「单一 master R2」改为「默认存储目标」（`storage_targets.is_default`，存储不限 R2）
 
 ## 背景
 

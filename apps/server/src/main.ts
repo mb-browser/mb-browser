@@ -93,6 +93,8 @@ async function main(): Promise<void> {
     hostname: config.host,
     port: config.port,
     fetch: async (request, bindings) => (serveAdmin && await serveAdmin(request)) || runtime.fetch(request, bindings.incoming.socket.remoteAddress),
+    // Node 默认 requestTimeout 300 秒：慢速上行的大包上传会被中途断开
+    serverOptions: { requestTimeout: config.requestTimeoutMs },
   }, (info) => {
     log('info', 'listening', {
       address: info.address,

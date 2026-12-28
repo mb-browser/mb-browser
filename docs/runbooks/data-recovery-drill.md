@@ -1,11 +1,30 @@
 # 数据保护与恢复演练 runbook
 
+> **适用**：Cloudflare（D1 白名单表备份 + R2）。§4 密钥轮换、§5 删除边界与 §5.2 孤儿清扫的保险两种部署都适用（操作命令分别给出）。自建 SQLite 的备份是整库快照，恢复用 `node main.js restore --list` / `restore latest`，见 [self-host.md §6 数据与备份](../self-host.md#6-数据与备份) 与下文 [§0](#0-自建服务端的备份与恢复)；PostgreSQL 由运维用外部工具备份。
+
 本文描述 D1 备份/恢复演练的可重复步骤、密钥轮换行为、删除边界与剩余风险。适用于运维、平台管理员与发布评审。
 
 - 范围：本地隔离的 D1/R2 测试数据（`--persist-to` 独立目录）；不连接生产
 - 关联：[security.md §D1/R2](../security.md) · [deployment.md §Cron](../deployment.md) · [config-encryption-key-compromise](./config-encryption-key-compromise.md) · [secrets.md](../secrets.md)
 
 > 生产恢复/密钥轮换需单独审批。演练证据目录（`test-results/` 下，已 gitignore）包含测试账号密码哈希与测试密文，禁止提交或外发。
+
+---
+
+## 0. 自建服务端的备份与恢复
+
+自建不走本文 §2–§3、§7 的 D1 JSON 导出与 `scripts/data-drill.mjs`：
+
+| 项 | 自建 SQLite |
+|----|-------------|
+| 实现 | `apps/server/src/sqlite-backup.ts`（快照）、`sqlite-restore.ts` / `restore-command.ts`（恢复） |
+| 时间 | 每天 03:00 UTC（进程内调度，`MB_SCHEDULER` 默认开启）；也可 `POST /api/admin/ops/d1-backup` 手动触发 |
+| 位置 | 对象存储 `backups/sqlite/<时间戳>/`：`mb-browser.sqlite.gz` + `manifest.json`（最后写；只认 `ok: true`） |
+| 保留 | 30 天，始终保留最新一份完成的备份 |
+| 恢复 | 先停服务，再 `node main.js restore --list` 查看、`node main.js restore latest`（或指定前缀）恢复；原库改名为 `<库文件>.pre-restore-<时间戳>` 保留，启动时自动补跑迁移。Docker Compose：`docker compose -f deploy/compose.yaml stop server` 后 `docker compose -f deploy/compose.yaml run --rm server node main.js restore latest` |
+| 演练 | 在一份数据目录的副本上（另设 `MB_DATA_DIR`，不要指向生产目录）执行 restore 并启动，核对 Admin 中的用户、Browser 与同步 |
+
+对象存储里的 Browser 数据（`browsers/` 等）不在数据库快照里。本机目录存储每个 key 一个目录、正文与指针分开存放，不能当普通文件树挑选恢复；要保护这部分数据，对整个数据卷（`MB_DATA_DIR`，Docker 下为 `mb-data` 卷）做停机或快照级备份。
 
 ---
 
@@ -107,7 +126,7 @@ manifest 同时写入 `restoreOrder`（`D1_BACKUP_RESTORE_ORDER`）：
 
 ## 4. `CONFIG_ENCRYPTION_KEY` 轮换
 
-实现：`apps/api/src/lib/secret-crypto.ts`（AES-GCM，`enc:v1:` 前缀，SHA-256 派生 key）。**无双 key 解密、无批量重加密工具**（与 [config-encryption-key-compromise](./config-encryption-key-compromise.md) §5 一致）。
+实现：`apps/api/src/lib/secret-crypto.ts`（AES-GCM，`enc:v1:` 前缀，SHA-256 派生 key）。**无双 key 解密、无批量重加密工具**（与 [config-encryption-key-compromise](./config-encryption-key-compromise.md) §6 一致）。
 
 ### 4.1 轮换后的行为
 
@@ -127,11 +146,11 @@ manifest 同时写入 `restoreOrder`（`D1_BACKUP_RESTORE_ORDER`）：
 
 ### 4.2 轮换 runbook（当前代码能力）
 
-1. 停写/维护窗口；备份 D1（确认 `manifest.ok:true`）并记录当前密钥版本。
-2. 在 Cloudflare 侧新建 R2 API Token（最小权限），不要复用可能泄露的旧 Token。
-3. 更新 Worker secret `CONFIG_ENCRYPTION_KEY`（建议同时轮换 `JWT_SECRET`）。
+1. 停写/维护窗口；备份数据库（确认 `manifest.ok:true`）并记录当前密钥版本。
+2. Cloudflare：新建 R2 API Token（最小权限），不要复用可能泄露的旧 Token。自建使用本机目录存储时没有存储凭证，跳过。
+3. 更新 `CONFIG_ENCRYPTION_KEY`（建议同时轮换 `JWT_SECRET`）：Cloudflare 用 `pnpm cf:put-secrets --rotate CONFIG_ENCRYPTION_KEY`；自建改 `deploy/.env` / 环境变量后重启（见 [secrets.md](../secrets.md)）。
 4. 逐个重存：
-   - **平台 R2 凭证**：Admin → 对象存储，重新保存 Access Key ID / Secret（`PUT` 不会解密旧值，可直接覆盖）。
+   - **存储目标凭证**（如有）：Admin → 对象存储，重新保存 Access Key ID / Secret（`PUT` 不会解密旧值，可直接覆盖）。
    - **Browser legacy 代理密码**：Admin/Desktop 重新保存 `proxy.password`（`PUT browser-config` 覆盖）。
    - **`proxy_profiles`**：当前 `PUT` 会先解密旧 config，换 key 后必然失败；流程是 **删除旧档案 → 用新 key 新建 → 重新绑定 Browser**。删除会使 `browsers.proxy_profile_id` 置空，需重新绑定。
 5. 验证：`/api/setup/status` 的 `encryption_key`/`storage_upload`（公开 `/health` 只给总体状态）、Desktop/CLI 同步、含代理密码的 Browser 启动。
@@ -140,7 +159,7 @@ manifest 同时写入 `restoreOrder`（`D1_BACKUP_RESTORE_ORDER`）：
 
 ### 4.3 风险
 
-- `encryptSecret` 在 `CONFIG_ENCRYPTION_KEY` 为空时**回退明文**；生产必须确保 secret 存在，Setup/health 只检查缺失与 `change-me` 占位符。
+- `encryptSecret` 在 `CONFIG_ENCRYPTION_KEY` 为空时**拒绝写入**（503 `server_misconfigured`），不再回退明文；自建服务端生产缺该变量时不会启动。Setup 只检查缺失与 `change-me` 占位符。
 - `checkEncryptionKey` 不校验密钥长度/强度；请使用至少 32 字节随机值并存入密码管理器。
 - 无 `storage_targets` 变更审计；轮换后建议记录操作人/时间/账号列表。
 
@@ -182,19 +201,25 @@ manifest 同时写入 `restoreOrder`（`D1_BACKUP_RESTORE_ORDER`）：
 | 最小年龄 | 前缀下最后一次写入超过 **7 天**才删（原为 24 小时） |
 | 留痕 | 每删一个前缀记一条 `browser.purge` info 日志（`browserId`、`deleted` 对象数、`orphanSweep: true`） |
 
-**恢复 D1 前先关闭清扫开关**（目前没有 Admin 界面，用 wrangler 直接写 `app_settings`）：
+**恢复数据库前先关闭清扫开关**（目前没有 Admin 界面，直接写 `app_settings`）：
 
 ```bash
-# 关闭（恢复 / 切换 D1 之前执行）
+# Cloudflare：关闭（恢复 / 切换 D1 之前执行）
 wrangler d1 execute <DB> --remote --command \
+  "INSERT INTO app_settings (key, value, updated_at) VALUES ('orphan_browser_sweep_enabled', '0', datetime('now')) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
+
+# 自建 SQLite：服务停止时对数据目录里的库执行同一条语句（宿主机需装 sqlite3）
+sqlite3 <MB_DATA_DIR>/mb-browser.sqlite \
   "INSERT INTO app_settings (key, value, updated_at) VALUES ('orphan_browser_sweep_enabled', '0', datetime('now')) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
 ```
 
+自建 PostgreSQL 用 `psql` 执行等价语句（`datetime('now')` 换成 `now()::text` 或按列类型调整）。自建 restore 会把整库（含 `app_settings`）换成快照里的版本，所以要在 **restore 之后、启动服务之前**写入。
+
 注意事项：
 
-1. `app_settings` 在 D1 备份白名单内：**恢复会把开关带回备份时的值**（通常是未设置 = 开启）。恢复完成后、下一次每日 Cron（`0 3 * * *` UTC）之前，再执行一次上面的关闭语句。
+1. `app_settings` 在 D1 备份白名单内（SQLite 快照是整库）：**恢复会把开关带回备份时的值**（通常是未设置 = 开启）。恢复完成后、下一次每日任务（03:00 UTC）之前，再执行一次上面的关闭语句。
 2. 核对恢复后的 `browsers` 行数与桶里 `browsers/` 一级前缀数量大致相符，并确认备份之后新建的 Browser 已补录或确认放弃，再重新开启：把值改为 `1`，或删除该行。
-3. 收到 `orphan_sweep_skipped` 告警时不要直接调阈值：先确认 Worker 绑定的 D1 与桶是否配对（预发 / 生产是否串了）。确属大批量正常删除（一次删掉超过 20% 的 Browser）时，这些前缀已在删除时由 `waitUntil` 清理，兜底清扫被拦下的只是清理失败的残留，可在核对后手工清理。
+3. 收到 `orphan_sweep_skipped` 告警时不要直接调阈值：先确认数据库与对象存储是否配对（Cloudflare：Worker 绑定的 D1 与桶，预发 / 生产是否串了；自建：`MB_DATABASE_URL` / 数据目录与 `MB_STORAGE_DIR` 是否来自同一套部署）。确属大批量正常删除（一次删掉超过 20% 的 Browser）时，这些前缀已在删除时由 `waitUntil` 清理，兜底清扫被拦下的只是清理失败的残留，可在核对后手工清理。
 4. 开关与告警都拦不住「孤儿比例不高」的情形（例如按前一天的备份恢复，只少了当天新建的几个 Browser）：这时靠 7 天最小年龄留出人工发现窗口——这些 Browser 只要还在被使用（有新的上传），前缀就不会满足年龄条件。
 
 ---

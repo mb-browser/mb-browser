@@ -1,5 +1,7 @@
 # Runbook — 双端 E2E（Windows 编排 + Ubuntu/macOS 远端）
 
+> **适用**：两者——开发测试，与生产部署形态无关（本地 API 由编排机启动）。
+
 > 远端节点通过 SSH 启动 Electron，测试机用 SSH 隧道 + CDP 驱动同一个 UI。
 
 ## 1. 拓扑

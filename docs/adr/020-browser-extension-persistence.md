@@ -147,7 +147,7 @@ E2E 复用三端 harness：A 端上传扩展 → B 端接管启动 → DOM 标�
 |----|------|
 | shared | `zip.ts`（STORE/DEFLATE 解析 + STORE 打包，CRC 对照 IEEE 向量）、`BrowserExtensionSummary`、`extensionDirs`、`API_ROUTES.browsers.extension*`、日志事件 |
 | D1 | `0010_browser_extensions.sql`（对象键 `extensions/<sha256>.zip`；唯一 `(browser_id, sha256)`） |
-| api | `routes/browser-extensions.ts` + `lib/browser-extension-normalize.ts`（MV3-only、zip-slip、key 注入/复用、Chromium ID 派生）+ `r2-presign.presignKey`（staging 双模式）+ `lib/extension-gc.ts`（每日 Cron `0 3 * * *`：无引用 final 对象与 24h staging 回收）+ 同名替换语义（`insertBrowserExtensionReplacingName`，D1 batch 原子替换、key 按名复用） |
+| api | `routes/browser-extensions.ts` + `lib/browser-extension-normalize.ts`（MV3-only、zip-slip、key 注入/复用、Chromium ID 派生）+ `r2-presign.presignKey`（现为 `lib/presign.ts`；staging 双模式）+ `lib/extension-gc.ts`（每日 Cron `0 3 * * *`：无引用 final 对象与 24h staging 回收）+ 同名替换语义（`insertBrowserExtensionReplacingName`，D1 batch 原子替换、key 按名复用） |
 | core | `ApiClient` 扩展方法、`extensions-upload.ts`、`extensions-materialize.ts`（sha 校验 + 原子解包 + 哨兵缓存 + `pruneExtensionCache` TTL 回收）、`BrowserController.start` 新增 `materializing_extensions` 阶段、`buildLaunchArgs` 注入 `--load-extension` |
 | desktop | preload/handlers 三通道、`BrowserExtensionsDialog`（列表/上传/删除）、树操作菜单「扩展」、locales zh/en、i18n 错误面 |
 

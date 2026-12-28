@@ -1,5 +1,7 @@
 # Runbook — 三端原生 E2E 矩阵
 
+> **适用**：两者——开发测试，与生产部署形态无关（本地 API 由测试脚本启动）。
+
 > 三端原生全量：每个平台**自己运行 Playwright**，不是由 Windows 远端驱动。
 > 双端接管场景见 [e2e-two-node.md](./e2e-two-node.md)。
 

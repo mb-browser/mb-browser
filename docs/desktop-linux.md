@@ -1,6 +1,6 @@
 # Desktop — Linux 开发与使用指南
 
-> 控制面板（Electron）与 CloakBrowser 外置窗口的 Linux 行为说明。架构分层见 [ARCHITECTURE.md](../ARCHITECTURE.md)；本地环境见 [setup-guide.md](./setup-guide.md)；对照 macOS / Windows 见 [desktop-macos.md](./desktop-macos.md)、[desktop-windows.md](./desktop-windows.md)。
+> 控制面板（Electron）与 CloakBrowser 外置窗口的 Linux 行为说明。架构分层见 [ARCHITECTURE.md](../ARCHITECTURE.md)；本地开发见 [development.md](./development.md)，使用说明见 [desktop-guide.md](./desktop-guide.md)；对照 macOS / Windows 见 [desktop-macos.md](./desktop-macos.md)、[desktop-windows.md](./desktop-windows.md)。
 
 ## 平台支持
 
@@ -70,12 +70,13 @@ Linux 上 Chromium 需要 setuid sandbox 或 unprivileged user namespace：
 
 ```bash
 pnpm install
-pnpm migrate:local          # 首次：本地 D1 迁移
-pnpm dev:desktop            # 自动启动本地 API + Electron
+pnpm dev:desktop            # 自动启动本机 Node 服务端（apps/server/.data，启动时自动迁移）+ Electron
 
 # 或分开
-pnpm dev:api
+pnpm dev:server
 pnpm --filter @mb-browser/desktop dev
+
+# Worker 形态（Desktop E2E 用它）：先 pnpm migrate:local，再 pnpm dev:api
 ```
 
 默认账号 `admin` / `IgNDM84KjGxrcWyT`（`ensureDefaultAdmin`）。API 地址来自 `apps/desktop/.env.development` 的 `VITE_API_BASE_URL`。
@@ -222,5 +223,5 @@ Desktop 使用随机 CDP 端口，API 默认 8787。可用 `E2E_API_URL` 覆盖 
 - [ARCHITECTURE.md](../ARCHITECTURE.md) — 分层与数据存储
 - [desktop-macos.md](./desktop-macos.md) — 会话恢复、增量同步、Diagnostics 细节
 - [desktop-windows.md](./desktop-windows.md) — Windows 托盘、NSIS、Defender 排错
-- [setup-guide.md](./setup-guide.md) — 本地环境与生产部署
+- [development.md](./development.md) — 本地开发；[self-host.md](./self-host.md) / [deployment.md](./deployment.md) — 生产部署
 - [ADR-002](./adr/002-cloakbrowser-external-window.md) — CloakBrowser 外置窗口

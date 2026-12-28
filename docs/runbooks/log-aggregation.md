@@ -1,6 +1,8 @@
 # Runbook — 外部日志聚合（Logpush / Tail Worker / Axiom / Datadog）
 
-> 定位：D1 `app_logs` 负责 **45 天内热查询**；本 runbook 解决更长保留、跨服务检索、外部告警与看板。默认**不启用**，因为需要第三方账号与密钥；仓库内不得出现 Cloudflare account ID、Datadog/Axiom token。
+> **适用**：§1、§3–§5 是 Cloudflare 专用（Tail Worker / Logpush）。自建服务端见 [§1.1](#11-自建服务端)：日志就是进程 stdout 的 JSON 行，用你现有的日志栈采集即可。§2 数据形状、§6 查询告警、§7 验证、§8 红线两者通用。
+>
+> 定位：数据库表 `app_logs` 负责 **45 天内热查询**；本 runbook 解决更长保留、跨服务检索、外部告警与看板。默认**不启用**，因为需要第三方账号与密钥；仓库内不得出现 Cloudflare account ID、Datadog/Axiom token。
 >
 > 日志模型与 traceId 见 [ADR-019](../adr/019-logging-and-diagnostics.md)；本仓排障流程见 [logging.md](./logging.md)。
 
@@ -17,11 +19,20 @@
 
 1. 默认走 **A**：我们的 console 输出是一行一个 JSON，Tail Worker 能直接解析成独立日志，Datadog/Axiom 查询最干净。
 2. 若组织已有 Logpush 合规链路，走 **B/C** 做长期归档；字段解析放在下游。
-3. 不要把外部聚合当成 D1 的替代：Admin 日志页仍是第一现场，外部系统用于超期检索与告警。
+3. 不要把外部聚合当成 `app_logs` 的替代：Admin 日志页仍是第一现场，外部系统用于超期检索与告警。
+
+### 1.1 自建服务端
+
+自建服务端（`apps/server`）把同样的 `LogRecord v2` JSON 每行一条写到 stdout（`warn` / `error` 走 stderr），没有 Tail Worker / Logpush 这一层。接入方式由你的日志栈决定，仓库不提供专门的采集器：
+
+- **Docker Compose**：用 Docker 日志驱动（`json-file` + Vector / Fluent Bit / Promtail 采集容器日志文件，或直接用 `fluentd`、`journald` 等驱动）；服务名为 `server`。`json-file` 记得配 `max-size` / `max-file`，否则日志文件不限大小。
+- **systemd**：输出进 journald，再由采集器从 journald 读取。
+- 采集器把每行按 JSON 解析，字段映射与 §2 相同；`service` 可固定为 `mb-browser-server`，`ddsource` 按你的平台约定填写（不是 `cloudflare`）。`name: "server"` 的行是服务端自身的启动 / 关停 / 计划任务日志，`name: "api"` 的行来自 API。
+- §2 的「禁止转发」同样适用：stdout 里只有 logger 已脱敏的业务日志，不要额外采集反向代理的完整请求头或 query。
 
 ## 2. 数据形状
 
-API Worker 每条 console 输出都是一个 `LogRecord v2` JSON（换行分隔）：
+API 每条 console 输出都是一个 `LogRecord v2` JSON（换行分隔；Worker 与自建服务端相同）：
 
 ```json
 {"v":2,"ts":"2025-01-01T10:00:00.000Z","level":"error","name":"api","event":"api.request.fail","msg":"request failed","traceId":"3f0c…","ctx":{"route":"/api/browsers","status":500,"origin":"api","method":"GET","path":"/api/browsers","durationMs":37},"err":{"name":"Error","message":"boom","stack":"…"},"durationMs":37}
@@ -225,7 +236,7 @@ Axiom 的 Cloudflare Logpush App 通过 Cloudflare API 自动创建 job；需要
 
 | 用途 | 查询思路 |
 |------|----------|
-| 错误率 | `level=error` 按 5 分钟窗口 / `event` 聚合；阈值参考 Worker 内置告警（15 分钟、默认 3 条） |
+| 错误率 | `level=error` 按 5 分钟窗口 / `event` 聚合；阈值参考内置告警（15 分钟、默认 3 条） |
 | 失败集中点 | `api.request.fail` / `ipc.call.fail` / `sync.*.fail` 按 `route`、`event` Top N |
 | 慢请求 | `durationMs` p95 按 `route`；与 [metrics](../api.md) 的 `syncSessionDuration` 对照 |
 
@@ -244,14 +255,14 @@ curl -i -H "X-Request-Id: ${TRACE}" "https://<api-host>/health"
 
 1. 响应头应回显 `X-Request-Id: ${TRACE}`。
 2. Admin → 日志按该 traceId 能查到 `api.request`（需 info 持久化）或至少确认请求成功。
-3. 外部系统按 `${TRACE}` 搜索，应看到同一行 JSON（Tail Worker 秒级；Logpush 分钟级）。
+3. 外部系统按 `${TRACE}` 搜索，应看到同一行 JSON（Tail Worker 秒级；Logpush 分钟级；自建取决于采集器）。
 4. 触发一次真实 warn/error（例如无权限请求得到 403），确认 `authz.denied` 也进入外部系统，且没有 `Authorization`/Cookie 字段。
-5. 在外部系统删除/轮换测试 token，确认 Worker 部署不依赖仓库内密钥。
+5. 在外部系统删除/轮换测试 token，确认部署不依赖仓库内密钥。
 
 ## 8. 安全与运维红线
 
-- 所有 token / account ID 只通过 `wrangler secret put`、Dashboard 或组织 secret manager 注入；**不提交**到仓库、不写进 `wrangler.jsonc`、不写进文档示例的真实值。
+- 所有 token / account ID 只通过 `wrangler secret put`、Dashboard、采集器自身的配置或组织 secret manager 注入；**不提交**到仓库、不写进 `wrangler.jsonc`、不写进文档示例的真实值。
 - 只转发白名单字段；`event.request`、headers、body、URL query 一律不转发。
-- Axiom/Datadog 侧设置与 D1 一致的保留策略（建议 ≥ 90 天；D1 热库 45 天、R2 归档 12 个月）。
+- Axiom/Datadog 侧设置不短于库内的保留策略（建议 ≥ 90 天；`app_logs` 热库 45 天、对象存储月归档 12 个月）。
 - Tail Worker 失败要吞掉并只记自身 console；不要让日志管道反向影响 API 可用性。
 - 变更接入后，在运维记录中登记 dataset、job 名与负责人；密钥轮换按组织策略执行。

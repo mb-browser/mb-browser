@@ -31,9 +31,17 @@ import type {
  * 旧正文在换指针后立即删除；删不掉（Windows 上仍有读者）就留给下次写同一 key 或启动时的 sweep。
  * 把对象放在以 key 命名的目录里，`a` 与 `a/b` 这样互为前缀的 key 可以同时存在。
  *
+ * 落盘顺序：正文 fsync → rename 到位 → 指针临时文件 fsync → rename 替换 → 目录 fsync（非 Windows）。
+ * 断电后要么是旧对象、要么是完整的新对象；读取时再核对正文长度，截断的正文报错而不是返回残缺数据。
+ *
  * 条件写按 key 串行化（进程内锁）：判断条件与 rename 之间不会被同 key 的其它写入插入。
  * 只支持单进程（ADR-025 只承诺单实例）。
  */
+
+/** 临时文件只在一次写入期间存在；超过这个年龄必然是中断留下的。 */
+const TMP_MAX_AGE_MS = 6 * 60 * 60 * 1000
+/** 分片上传可能跨越较长时间（大文件慢速上传），给足余量。 */
+const MULTIPART_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
 
 const OBJECT_FILE = '.mbobj'
 const DATA_PREFIX = '.mbdata-'
@@ -133,6 +141,27 @@ function handleSource(handle: FileHandle, start: number, length: number): Object
     get used() {
       return used
     },
+  }
+}
+
+/** 指针或正文在磁盘上已损坏（断电截断、手工改动等）；需要人工处理或用备份恢复。 */
+export class CorruptedObjectError extends Error {
+  constructor(path: string, detail: string) {
+    super(`corrupted object at ${path}: ${detail}`)
+    this.name = 'CorruptedObjectError'
+  }
+}
+
+/** 让目录项（rename 结果）落盘。Windows 不能对目录 fsync，NTFS 的元数据日志已保证 rename 持久。 */
+async function fsyncDir(dir: string): Promise<void> {
+  if (process.platform === 'win32')
+    return
+  const handle = await open(dir, 'r')
+  try {
+    await handle.sync()
+  }
+  finally {
+    await handle.close()
   }
 }
 
@@ -238,7 +267,7 @@ function isMissing(err: unknown): boolean {
 
 export interface FsObjectStore extends ObjectStore {
   readonly root: string
-  /** 清理没有指针引用的旧正文（Windows 上当时删不掉的那些）；启动后跑一次即可。 */
+  /** 清理没有指针引用的旧正文（Windows 上当时删不掉的那些）与过期临时文件；启动后跑一次即可。 */
   sweep: () => Promise<void>
 }
 
@@ -274,24 +303,32 @@ export function createFsObjectStore(root: string): FsObjectStore {
   }
 
   async function readPointer(path: string): Promise<StoredMeta | null> {
+    let raw: string
     try {
-      const raw = await retryTransient(() => readFile(path, 'utf8'))
-      const meta = JSON.parse(raw) as StoredMeta
-      if (typeof meta.version !== 'string' || typeof meta.size !== 'number')
-        throw new Error(`corrupted object pointer: ${path}`)
-      return meta
+      raw = await retryTransient(() => readFile(path, 'utf8'))
     }
     catch (err) {
       if (isMissing(err))
         return null
       throw err
     }
+    let meta: StoredMeta
+    try {
+      meta = JSON.parse(raw) as StoredMeta
+    }
+    catch {
+      throw new CorruptedObjectError(path, 'pointer is not valid JSON')
+    }
+    if (typeof meta?.version !== 'string' || typeof meta.size !== 'number')
+      throw new CorruptedObjectError(path, 'pointer is missing version or size')
+    return meta
   }
 
   async function writePointer(dir: string, meta: StoredMeta): Promise<void> {
     await mkdir(tmpRoot, { recursive: true })
     const tmp = join(tmpRoot, randomUUID())
-    await writeFile(tmp, JSON.stringify(meta), 'utf8')
+    // flush：rename 之前内容已落盘，断电后不会留下空指针
+    await writeFile(tmp, JSON.stringify(meta), { encoding: 'utf8', flush: true })
     try {
       await retryTransient(() => rename(tmp, join(dir, OBJECT_FILE)))
     }
@@ -299,6 +336,7 @@ export function createFsObjectStore(root: string): FsObjectStore {
       await rm(tmp, { force: true })
       throw err
     }
+    await fsyncDir(dir)
   }
 
   /** 删掉 dir 里除 keep 以外的正文；删不掉的（Windows 上仍被读）留给以后。 */
@@ -334,7 +372,8 @@ export function createFsObjectStore(root: string): FsObjectStore {
   async function spool(chunks: AsyncIterable<Uint8Array>): Promise<{ tmp: string, size: number, md5: string, stream: WriteStream }> {
     await mkdir(tmpRoot, { recursive: true })
     const tmp = join(tmpRoot, randomUUID())
-    const stream = createWriteStream(tmp)
+    // flush：关闭前 fsync，正文 rename 到位时内容一定已落盘
+    const stream = createWriteStream(tmp, { flush: true })
     const hash = createHash('md5')
     let size = 0
     try {
@@ -370,14 +409,14 @@ export function createFsObjectStore(root: string): FsObjectStore {
       await closeStream(spooled.stream)
       await mkdir(dir, { recursive: true })
       try {
-        await rename(spooled.tmp, data)
+        await retryTransient(() => rename(spooled.tmp, data))
       }
       catch (err) {
         // 别的 key 删除时可能刚好清理掉了这一级空目录：重建后再试一次
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT')
           throw err
         await mkdir(dir, { recursive: true })
-        await rename(spooled.tmp, data)
+        await retryTransient(() => rename(spooled.tmp, data))
       }
       await writePointer(dir, meta)
     }
@@ -440,10 +479,33 @@ export function createFsObjectStore(root: string): FsObjectStore {
     return out.filter(key => key.startsWith(prefix)).sort()
   }
 
+  /** 删掉 dir 下修改时间早于 maxAgeMs 的条目（文件或目录）。 */
+  async function removeOlderThan(dir: string, maxAgeMs: number): Promise<void> {
+    let names: string[]
+    try {
+      names = await readdir(dir)
+    }
+    catch (err) {
+      if (isMissing(err))
+        return
+      throw err
+    }
+    const cutoff = Date.now() - maxAgeMs
+    for (const name of names) {
+      const path = join(dir, name)
+      const info = await stat(path).catch(() => null)
+      if (info && info.mtimeMs < cutoff)
+        await rm(path, { recursive: true, force: true }).catch(() => {})
+    }
+  }
+
   const store: FsObjectStore = {
     root,
 
     async sweep() {
+      // 崩溃 / 中断留下的临时文件与没完成的分片上传：按年龄清理，避开正在进行的写入
+      await removeOlderThan(tmpRoot, TMP_MAX_AGE_MS)
+      await removeOlderThan(join(root, '.multipart'), MULTIPART_MAX_AGE_MS)
       const dirs: string[] = []
       async function collect(dir: string, segments: string[]): Promise<void> {
         let entries: import('node:fs').Dirent[]
@@ -505,6 +567,10 @@ export function createFsObjectStore(root: string): FsObjectStore {
       let handleOwned = false
       try {
         const length = meta.size
+        // 正文写好后不再改动：长度对不上只可能是磁盘层面的损坏（断电截断等），宁可报错也不返回残缺数据
+        const actual = (await handle.stat()).size
+        if (actual !== length)
+          throw new CorruptedObjectError(dataPath(dir, meta.version), `expected ${length} bytes, found ${actual}`)
         let source: ObjectBodySource
         if (length <= INLINE_BODY_BYTES) {
           // 小对象当场读完，不占句柄
@@ -541,17 +607,24 @@ export function createFsObjectStore(root: string): FsObjectStore {
       objectPath(key)
       // 正文先落临时文件（可能是大流），再在 key 锁内判断条件并原子替换
       const spooled = await spool(chunksOf(value))
-      return withKeyLock(key, async () => {
-        if (options?.onlyIf) {
-          const existing = await readPointer(objectPath(key))
-          if (!passesConditional(options.onlyIf, existing)) {
-            await discard(spooled)
-            return null
+      let committed = false
+      try {
+        return await withKeyLock(key, async () => {
+          if (options?.onlyIf) {
+            const existing = await readPointer(objectPath(key))
+            if (!passesConditional(options.onlyIf, existing))
+              return null
           }
-        }
-        const meta = await commit(key, spooled, spooled.md5, options)
-        return toObject(meta)
-      })
+          const meta = await commit(key, spooled, spooled.md5, options)
+          committed = true
+          return toObject(meta)
+        })
+      }
+      finally {
+        // 条件不满足、读指针失败等所有未提交的路径都要关掉写流、删掉临时文件
+        if (!committed)
+          await discard(spooled)
+      }
     },
 
     async delete(keys: string | string[]) {
@@ -626,7 +699,7 @@ export function createFsObjectStore(root: string): FsObjectStore {
             throw new Error('multipart upload already finished')
           const spooled = await spool(chunksOf(value))
           await closeStream(spooled.stream)
-          await rename(spooled.tmp, join(partsDir, String(partNumber)))
+          await retryTransient(() => rename(spooled.tmp, join(partsDir, String(partNumber))))
           return { partNumber, etag: spooled.md5 }
         },
         async abort() {
@@ -655,6 +728,10 @@ export function createFsObjectStore(root: string): FsObjectStore {
             partHash.update(Buffer.from(part.etag.replace(/"/g, ''), 'hex'))
           const etag = `${partHash.digest('hex')}-${ordered.length}`
           const meta = await withKeyLock(key, () => commit(key, spooled, etag, options))
+            .catch(async (err: unknown) => {
+              await discard(spooled)
+              throw err
+            })
           finished = true
           await rm(partsDir, { recursive: true, force: true })
           return toObject(meta)

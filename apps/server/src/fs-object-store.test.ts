@@ -1,9 +1,9 @@
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describeObjectStoreContract } from '@mb-browser/api/object-store-contract'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createFsObjectStore, type FsObjectStore, InvalidObjectKeyError } from './fs-object-store.js'
+import { CorruptedObjectError, createFsObjectStore, type FsObjectStore, InvalidObjectKeyError } from './fs-object-store.js'
 
 function tempStore() {
   const root = mkdtempSync(join(tmpdir(), 'mb-fs-store-'))
@@ -85,5 +85,48 @@ describe('fs object store specifics', () => {
     expect(dataFiles('s/live')).toHaveLength(1)
     expect(await (await store.get('s/live'))!.text()).toBe('live')
     expect(readdirSync(join(fixture.root, 'objects', 's'))).toEqual(['live'])
+  })
+
+  // 断电截断的正文：报错，不能悄悄返回残缺 / 全 0 的数据
+  it('refuses to serve a truncated body', async () => {
+    await store.put('c/small', 'hello world')
+    await store.put('c/big', new Uint8Array(2 * 1024 * 1024).fill(1))
+    for (const key of ['c/small', 'c/big']) {
+      const [file] = dataFiles(key)
+      truncateSync(join(fixture.root, 'objects', ...key.split('/'), file!), 3)
+      await expect(store.get(key)).rejects.toBeInstanceOf(CorruptedObjectError)
+    }
+  })
+
+  it('reports a damaged pointer and recovers on the next unconditional put', async () => {
+    await store.put('c/ptr', 'v1')
+    const head = await store.head('c/ptr')
+    writeFileSync(join(fixture.root, 'objects', 'c', 'ptr', '.mbobj'), '')
+    await expect(store.get('c/ptr')).rejects.toBeInstanceOf(CorruptedObjectError)
+    // 条件写读不到当前状态：失败且不留下临时文件
+    await expect(store.put('c/ptr', 'v2', { onlyIf: { etagMatches: head!.etag } })).rejects.toBeInstanceOf(CorruptedObjectError)
+    expect(readdirSync(join(fixture.root, '.tmp'))).toEqual([])
+    await store.put('c/ptr', 'v3')
+    expect(await (await store.get('c/ptr'))!.text()).toBe('v3')
+  })
+
+  it('a failed conditional put leaves no temp files', async () => {
+    await store.put('c/cas', 'v1')
+    expect(await store.put('c/cas', 'v2', { onlyIf: { absent: true } })).toBeNull()
+    expect(readdirSync(join(fixture.root, '.tmp'))).toEqual([])
+  })
+
+  it('sweep removes stale temp files and abandoned multipart uploads, keeping recent ones', async () => {
+    const old = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000)
+    mkdirSync(join(fixture.root, '.tmp'), { recursive: true })
+    writeFileSync(join(fixture.root, '.tmp', 'old'), 'x')
+    writeFileSync(join(fixture.root, '.tmp', 'fresh'), 'x')
+    utimesSync(join(fixture.root, '.tmp', 'old'), old, old)
+    mkdirSync(join(fixture.root, '.multipart', 'old-upload'), { recursive: true })
+    mkdirSync(join(fixture.root, '.multipart', 'live-upload'), { recursive: true })
+    utimesSync(join(fixture.root, '.multipart', 'old-upload'), old, old)
+    await store.sweep()
+    expect(readdirSync(join(fixture.root, '.tmp'))).toEqual(['fresh'])
+    expect(readdirSync(join(fixture.root, '.multipart'))).toEqual(['live-upload'])
   })
 })

@@ -18,7 +18,7 @@ import type { IpcErrorInfo, IpcResult } from '../../preload/index.js'
 import { desktopLogger } from '../logger.js'
 import { resetBrowserRuntime } from '../browser-manager.js'
 import { LocalizedIpcError } from '../localized-error.js'
-import { reportClientUpgradeRequired } from '../update-check.js'
+import { noteClientUpgradeRequired, reportClientUpgradeRequired } from '../update-check.js'
 
 export function isSessionExpired(err: unknown): boolean {
   if (err instanceof SessionExpiredError)
@@ -141,6 +141,7 @@ export async function withIpcLog<T>(
       return await fn()
     }
     catch (err) {
+      noteClientUpgradeRequired(err)
       logIpcFailure(channel, traceId, err, ctx)
       throw err
     }

@@ -1,5 +1,6 @@
 import { app, runScheduledTask, type ScheduledTask } from '@mb-browser/api/app'
 import { createBackgroundTracker, type BackgroundTracker } from './background.js'
+import { limitRequestBody, payloadTooLarge } from './body-limit.js'
 import { resolvePeerIp } from './client-ip.js'
 import type { ServerConfig } from './config.js'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -102,6 +103,7 @@ export async function createServerRuntime(config: ServerConfig, dirs: MigrationD
     STORAGE: storage,
     DB_BACKUP: backup,
     RUNTIME: 'node',
+    STORAGE_LOCAL: true,
   } as unknown as Env
   const background = createBackgroundTracker(err => log('error', 'background task failed', err))
   // 清理上次运行留下的旧正文（Windows 上当时仍被读、删不掉的那些）
@@ -114,8 +116,12 @@ export async function createServerRuntime(config: ServerConfig, dirs: MigrationD
     background,
     migrations,
     async fetch(request, socketAddress) {
-      const clientIp = resolvePeerIp(socketAddress, request.headers.get('X-Forwarded-For'), config.trustProxyHops)
-      return app.fetch(request, { ...env, CLIENT_IP: clientIp }, background as unknown as ExecutionContext)
+      const limited = limitRequestBody(request, config.maxUploadBytes)
+      if (limited instanceof Response)
+        return limited
+      const clientIp = resolvePeerIp(socketAddress, request.headers.get('X-Forwarded-For'), config.trustProxyHops, config.trustedProxies)
+      const response = await app.fetch(limited.request, { ...env, CLIENT_IP: clientIp }, background as unknown as ExecutionContext)
+      return limited.exceeded() ? payloadTooLarge(limited.limit) : response
     },
     async runTask(task) {
       await runScheduledTask(task, env, background)

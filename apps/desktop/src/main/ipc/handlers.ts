@@ -45,6 +45,7 @@ import { applyLaunchAtLogin } from '../login-item.js'
 import { tMain } from '../locale.js'
 import { LocalizedIpcError } from '../localized-error.js'
 import { showSystemNotification } from '../system-notifications.js'
+import { clearClientUpgradeRequired } from '../update-check.js'
 import { showMainWindow } from '../window-manager.js'
 import { isAllowedOAuthStartUrl } from '../oauth-external.js'
 import { buildAuthSession, loginWithClientAudience } from './auth.js'
@@ -679,6 +680,7 @@ export function registerIpcHandlers(): void {
       const settings = desktopSettingsStore.switchServer(target)
       resetBrowserRuntime()
       clearClientConfigCache()
+      clearClientUpgradeRequired()
       const server = desktopSettingsStore.serverInfo()
       desktopLogger.info(LOG_EVENTS.desktopServerSwitched, 'switched server', { from: previous.current, to: server.current, custom: server.custom })
       return { session: buildAuthSession(settings), server }
