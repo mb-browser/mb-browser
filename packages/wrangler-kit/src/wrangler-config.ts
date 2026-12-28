@@ -126,6 +126,12 @@ function withoutIdentifiers(config: Record<string, unknown>): Record<string, unk
       })
       continue
     }
+    // ADMIN_ORIGIN 是部署地址级配置，各环境不同；由 staleAdminOrigin 单独检查
+    if (key === 'vars' && value && typeof value === 'object' && !Array.isArray(value)) {
+      const { ADMIN_ORIGIN: _omit, ...rest } = value as Record<string, unknown>
+      copy[key] = rest
+      continue
+    }
     copy[key] = value
   }
   return copy

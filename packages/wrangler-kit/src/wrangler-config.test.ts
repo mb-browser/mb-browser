@@ -79,6 +79,11 @@ describe('diffAgainstExample', () => {
     expect(diffAgainstExample(parseJsonc(local), parseJsonc(EXAMPLE))).toEqual([])
     const drifted = local.replace('"0 3 * * *"', '"0 4 * * *"')
     expect(diffAgainstExample(parseJsonc(drifted), parseJsonc(EXAMPLE))).toEqual(['triggers'])
+    const withAdminOrigin = local.replace(
+      '"URL": "https://x.example/a//b"',
+      '"URL": "https://x.example/a//b", "ADMIN_ORIGIN": "https://api.example.workers.dev"',
+    )
+    expect(diffAgainstExample(parseJsonc(withAdminOrigin), parseJsonc(EXAMPLE))).toEqual([])
   })
 })
 
