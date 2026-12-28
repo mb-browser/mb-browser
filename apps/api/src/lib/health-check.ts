@@ -74,15 +74,33 @@ async function checkDefaultStorageTarget(db: D1Database): Promise<HealthCheckIte
   return { ...base, ok: true, messageCode: 'storage_target_ok', messageParams: { name: target.name }, message: target.name }
 }
 
-async function checkStorage(store: ObjectStore): Promise<HealthCheckItem> {
+/**
+ * /health 不鉴权：同一个存储同一时刻只跑一次探测，并发请求共用结果，匿名请求不能把写入放大。
+ * Worker 每个请求都会新建 STORAGE 包装，合并不了，所以探测 key 也按次唯一，并发探测互不删除对方的对象。
+ */
+const storageProbes = new WeakMap<ObjectStore, Promise<HealthCheckItem>>()
+
+function checkStorage(store: ObjectStore): Promise<HealthCheckItem> {
+  let probe = storageProbes.get(store)
+  if (!probe) {
+    probe = probeStorage(store).finally(() => storageProbes.delete(store))
+    storageProbes.set(store, probe)
+  }
+  return probe
+}
+
+async function probeStorage(store: ObjectStore): Promise<HealthCheckItem> {
   const base = { id: 'storage', label: 'Object storage' }
+  const key = `${HEALTH_PROBE_KEY}/${crypto.randomUUID()}`
   try {
-    await store.put(HEALTH_PROBE_KEY, 'ok', {
+    await store.put(key, 'ok', {
       httpMetadata: { contentType: 'text/plain' },
     })
-    const obj = await store.get(HEALTH_PROBE_KEY)
-    await store.delete(HEALTH_PROBE_KEY)
-    if (!obj)
+    const obj = await store.get(key)
+    // 读完正文再删：本地存储的 get 持有文件句柄，Windows 上句柄未关时删除会失败
+    const body = obj ? new TextDecoder().decode(await obj.arrayBuffer()) : null
+    await store.delete(key)
+    if (body !== 'ok')
       return { ...base, ok: false, messageCode: 'storage_read_failed', message: 'Probe write succeeded but read failed' }
     return { ...base, ok: true, messageCode: 'storage_ok' }
   }

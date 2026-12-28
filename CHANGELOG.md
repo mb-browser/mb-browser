@@ -17,7 +17,13 @@ All notable changes to this project are documented here. The format follows [Kee
 - On Cloudflare, Admin is served by the Worker at `/admin/`. Cloudflare Pages, Pages Functions and `PROXY_SHARED_SECRET` are removed, and `ADMIN_ORIGIN` must be the Worker's own origin.
 - Proxy core start failures and geo lookup failures now include the specific reason, using the kept proxy core log.
 - Daily database backups never delete the newest complete backup, even when every backup is past the 30-day retention.
-- `pnpm deploy:check` fails when `ADMIN_ORIGIN` still points to Cloudflare Pages.
+- `pnpm deploy:check` fails when `ADMIN_ORIGIN` still points to Cloudflare Pages. A deployment-specific `ADMIN_ORIGIN` no longer counts as drift from `wrangler.jsonc.example`.
+- The Admin sign-in page links to the source repository.
+- `/health` no longer reports a false storage failure when two health checks run at once. Concurrent checks on the self-hosted server share one storage probe.
+- `mb-server restore` holds the data directory lock for the whole restore, so a server started meanwhile cannot open the database being replaced.
+- A timed-out SQLite snapshot only reports failure once its worker has stopped, so the next backup cannot overlap it.
+- When SQLite has already rolled back a failed transaction or migration (for example on a full disk), the original error is reported instead of "no transaction is active".
+- PostgreSQL: connections give up after 10 seconds instead of waiting forever, and a connection whose rollback failed is discarded rather than reused. Several instances starting at once apply each migration once instead of failing on startup.
 
 ### Security
 

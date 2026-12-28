@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
+import { rollbackIfOpen } from './migrate.js'
 
 /**
  * ADR-025：自建部署的 D1 适配。业务代码只用 D1 的 `prepare/bind/first/all/run/batch/exec`，
@@ -111,7 +112,7 @@ export function openSqliteD1(path: string): SqliteD1 {
         return out
       }
       catch (err) {
-        db.exec('ROLLBACK')
+        rollbackIfOpen(db)
         throw err
       }
     },

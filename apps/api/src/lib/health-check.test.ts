@@ -61,11 +61,14 @@ function healthEnv(vars: Record<string, unknown> = {}) {
   const store = new Map<string, string>()
   const bucket = {
     put: async (key: string, value: string) => { store.set(key, value) },
-    get: async (key: string) => (store.has(key) ? { key } : null),
+    get: async (key: string) => {
+      const value = store.get(key)
+      return value === undefined ? null : { key, arrayBuffer: async () => new TextEncoder().encode(value).buffer }
+    },
     delete: async (key: string) => { store.delete(key) },
   }
   const env = asEnv({ DB: d1, STORAGE: bucket, JWT_SECRET: 'x'.repeat(40), CONFIG_ENCRYPTION_KEY: 'y'.repeat(40), ...vars })
-  return { d1, env }
+  return { d1, env, bucket, store }
 }
 
 function makeProductionReady(d1: ReturnType<typeof createTestD1>) {
@@ -111,6 +114,26 @@ describe('buildPublicHealth', () => {
       `INSERT INTO package_licenses (${required.map(c => c.name).join(', ')}) VALUES (${required.map(() => '?').join(', ')})`,
     ).run(...required.map(c => (/INT|REAL|NUM|DOUBLE/i.test(c.type) ? 1 : 'x')))
     expect((await buildPublicHealth(used.env)).status).toBe('degraded')
+  })
+
+  it('concurrent health checks share one storage probe and leave nothing behind', async () => {
+    const { env, bucket, store } = healthEnv()
+    let puts = 0
+    const put = bucket.put
+    bucket.put = async (key: string, value: string) => {
+      puts++
+      // 让探测在 await 处停住，第二个请求必然与第一个重叠
+      await new Promise(resolve => setTimeout(resolve, 5))
+      await put(key, value)
+    }
+    const [a, b] = await Promise.all([buildPublicHealth(env), buildPublicHealth(env)])
+    expect(a.checks.storage).toBe(true)
+    expect(b.checks.storage).toBe(true)
+    expect(puts).toBe(1)
+    expect(store.size).toBe(0)
+    // 探测结束后不缓存：下一次调用重新探测
+    await buildPublicHealth(env)
+    expect(puts).toBe(2)
   })
 
   it('a direct default target on local-directory storage is reported, not shown as healthy', async () => {

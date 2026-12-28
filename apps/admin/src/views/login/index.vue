@@ -64,6 +64,8 @@ const { dataTheme, overallStyle, dataThemeChange } = useDataThemeChange();
 dataThemeChange(overallStyle.value);
 const { title } = useNav();
 const year = new Date().getFullYear();
+// 开源项目源码地址：自建部署也指向上游仓库
+const sourceRepoUrl = "https://github.com/mb-browser/mb-browser";
 
 const ruleForm = reactive({
   username: "",
@@ -370,7 +372,19 @@ useEventListener(document, "keydown", ({ code }) => {
       </Motion>
     </main>
 
-    <footer class="login-footer">© {{ year }} {{ title }}</footer>
+    <footer class="login-footer">
+      <span>© {{ year }} {{ title }}</span>
+      <a
+        class="login-footer__repo"
+        :href="sourceRepoUrl"
+        target="_blank"
+        rel="noopener noreferrer"
+        data-testid="login-source-link"
+      >
+        <component :is="useRenderIcon(GithubFill)" />
+        {{ t("shell.login.sourceCode") }}
+      </a>
+    </footer>
   </div>
 </template>
 
@@ -492,10 +506,25 @@ useEventListener(document, "keydown", ({ code }) => {
 }
 
 .login-footer {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
   padding: 0 0 20px;
   font-size: 12px;
   color: var(--el-text-color-placeholder);
-  text-align: center;
+}
+
+.login-footer__repo {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  color: inherit;
+  text-decoration: none;
+}
+
+.login-footer__repo:hover {
+  color: var(--el-color-primary);
 }
 
 @media (width <= 760px) {

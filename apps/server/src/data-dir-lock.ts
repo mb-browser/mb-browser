@@ -13,7 +13,7 @@ import { DatabaseSync } from 'node:sqlite'
  */
 
 export class DataDirInUseError extends Error {
-  constructor(path: string, holder: string | null) {
+  constructor(path: string, readonly holder: string | null) {
     super(`data directory is in use by another server process${holder ? ` (${holder})` : ''}: ${path}; stop it first`)
     this.name = 'DataDirInUseError'
   }

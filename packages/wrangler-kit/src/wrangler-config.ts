@@ -13,6 +13,11 @@ export const LOCAL_CONFIG = 'wrangler.jsonc'
 export const EXAMPLE_CONFIG = 'wrangler.jsonc.example'
 /** 允许本地与 example 不同的字段（账户 / 资源标识）。 */
 const IDENTIFIER_KEYS = new Set(['account_id'])
+/**
+ * vars 里按部署填写的值：example 不带（各家地址不同），本地有没有、填什么都不算漂移。
+ * ADMIN_ORIGIN 只在启用 Admin 端 GitHub 登录时需要；是否误指向 Pages 由 staleAdminOrigin 单独检查。
+ */
+const DEPLOYMENT_VARS = new Set(['ADMIN_ORIGIN'])
 
 /** 去掉 JSONC 的注释与尾随逗号；字符串内的 `//`、`/*` 原样保留。 */
 export function stripJsonc(text: string): string {
@@ -119,6 +124,10 @@ function withoutIdentifiers(config: Record<string, unknown>): Record<string, unk
   for (const [key, value] of Object.entries(config)) {
     if (IDENTIFIER_KEYS.has(key))
       continue
+    if (key === 'vars' && value && typeof value === 'object') {
+      copy[key] = Object.fromEntries(Object.entries(value).filter(([name]) => !DEPLOYMENT_VARS.has(name)))
+      continue
+    }
     if (key === 'd1_databases' && Array.isArray(value)) {
       copy[key] = value.map((db) => {
         const { database_id: _omit, ...rest } = db as Record<string, unknown>

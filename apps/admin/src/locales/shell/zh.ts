@@ -26,6 +26,7 @@ export default {
     },
     login: {
       tagline: "多浏览器实例持久化控制平台，可自建部署",
+      sourceCode: "源代码",
       signInTitle: "登录控制台",
       username: "账号",
       usernameRequired: "请输入账号",

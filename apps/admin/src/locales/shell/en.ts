@@ -28,6 +28,7 @@ const en: typeof zh = {
     },
     login: {
       tagline: "A self-hostable control plane for many persistent browser instances.",
+      sourceCode: "Source code",
       signInTitle: "Sign in to the console",
       username: "Account",
       usernameRequired: "Please enter your account",

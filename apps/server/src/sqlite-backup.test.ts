@@ -105,6 +105,7 @@ describe('restore drill', () => {
     const lines: string[] = []
     await runRestoreCommand(config, ['latest'], line => lines.push(line))
     expect(lines.join('\n')).toMatch(/previous database kept at .*pre-restore-/)
+    expect(isDataDirLocked(config.lockPath)).toBe(false)
 
     rt = await start()
     expect(setting(rt, 'drill_marker')).toBe('v1')
@@ -140,6 +141,9 @@ describe('restore drill', () => {
     const manifest = entry!.manifest!
     await store.put(`${entry!.prefix}manifest.json`, JSON.stringify({ ...manifest, sha256: '0'.repeat(64) } satisfies SqliteBackupManifest))
     await expect(restoreSqliteBackup({ store, databasePath: config.databasePath })).rejects.toThrow(/checksum mismatch/)
+    // 经命令恢复失败时同样要放开数据目录锁，否则服务端起不来
+    await expect(runRestoreCommand(config, ['latest'], () => {})).rejects.toThrow(/checksum mismatch/)
+    expect(isDataDirLocked(config.lockPath)).toBe(false)
     const db = new DatabaseSync(config.databasePath)
     expect((db.prepare('PRAGMA integrity_check').get() as { integrity_check: string }).integrity_check).toBe('ok')
     db.close()

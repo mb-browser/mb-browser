@@ -113,8 +113,7 @@ describe('sqlite snapshot resource behaviour', { timeout: 30_000 }, () => {
     expect(result.error).toMatch(/did not finish/)
     const [entry] = await listSqliteBackups(store)
     expect(entry!.manifest).toMatchObject({ ok: false })
-    // worker 被终止后临时文件也被清掉
-    await new Promise(r => setTimeout(r, 50))
+    // 结果返回时 worker 已退出、临时文件已清掉，不用再等
     expect(readdirSync(join(dir, 'tmp'))).toEqual([])
   })
 })

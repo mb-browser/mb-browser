@@ -148,8 +148,17 @@ function snapshotInWorker(source: string, target: string, timeoutMs: number): Pr
       fn()
       void worker.terminate()
     }
-    // 超时直接终止线程：SQLite 写到一半的临时文件由调用方删除
-    const timer = setTimeout(() => finish(() => reject(new SnapshotTimeoutError(timeoutMs))), timeoutMs)
+    // 超时终止线程，但要等它真正退出再报错：VACUUM INTO 是同步原生调用，terminate 要等它返回才生效。
+    // 提前报错会让调用方在 worker 还在写时删临时文件，单飞也随之放开，下一次备份会并发再起一份快照。
+    const timer = setTimeout(() => {
+      if (settled)
+        return
+      settled = true
+      worker.terminate().then(
+        () => reject(new SnapshotTimeoutError(timeoutMs)),
+        () => reject(new SnapshotTimeoutError(timeoutMs)),
+      )
+    }, timeoutMs)
     timer.unref()
     worker.once('message', (msg: { ok: true, info: SnapshotInfo } | { ok: false, error: string }) =>
       finish(() => (msg.ok ? resolve(msg.info) : reject(new Error(msg.error)))))

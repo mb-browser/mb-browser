@@ -11,6 +11,21 @@ export interface MigrationResult {
   total: number
 }
 
+/**
+ * 出错后回滚，但不能盖掉原始错误：SQLITE_FULL、SQLITE_IOERR 等错误会让 SQLite 自己回滚，
+ * 此时再执行 ROLLBACK 会抛 "no transaction is active"。
+ */
+export function rollbackIfOpen(db: DatabaseSync): void {
+  if (!db.isTransaction)
+    return
+  try {
+    db.exec('ROLLBACK')
+  }
+  catch {
+    // 回滚失败时保留调用方手里的原始错误
+  }
+}
+
 export function applySqliteMigrations(db: DatabaseSync, dir: string): MigrationResult {
   db.exec(`CREATE TABLE IF NOT EXISTS d1_migrations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -33,7 +48,7 @@ export function applySqliteMigrations(db: DatabaseSync, dir: string): MigrationR
       db.exec('COMMIT')
     }
     catch (err) {
-      db.exec('ROLLBACK')
+      rollbackIfOpen(db)
       throw new Error(`migration ${name} failed: ${err instanceof Error ? err.message : String(err)}`, { cause: err })
     }
     applied.push(name)

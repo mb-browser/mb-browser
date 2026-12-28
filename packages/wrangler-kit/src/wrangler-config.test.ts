@@ -80,6 +80,14 @@ describe('diffAgainstExample', () => {
     const drifted = local.replace('"0 3 * * *"', '"0 4 * * *"')
     expect(diffAgainstExample(parseJsonc(drifted), parseJsonc(EXAMPLE))).toEqual(['triggers'])
   })
+
+  it('a deployment-specific ADMIN_ORIGIN is not drift, other vars still are', () => {
+    const local = parseJsonc(EXAMPLE) as { vars?: Record<string, string> }
+    local.vars = { ...local.vars, ADMIN_ORIGIN: 'https://api.example.com' }
+    expect(diffAgainstExample(local, parseJsonc(EXAMPLE))).toEqual([])
+    local.vars = { ...local.vars, EXTRA: 'x' }
+    expect(diffAgainstExample(local, parseJsonc(EXAMPLE))).toEqual(['vars'])
+  })
 })
 
 describe('resolveCloudflareAccountId', () => {

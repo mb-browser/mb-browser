@@ -32,10 +32,12 @@ function sessionOf(client: Pick<pg.PoolClient, 'query'>): PgSession {
   }
 }
 
-export function createPgPoolExecutor(connectionString: string, options: { max?: number } = {}): PgPoolExecutor {
+export function createPgPoolExecutor(connectionString: string, options: { max?: number, connectionTimeoutMs?: number } = {}): PgPoolExecutor {
   const pool = new pg.Pool({
     connectionString,
     max: options.max ?? 10,
+    // 默认 0 = 无限等：PG 不可达或池被占满时请求会一直挂着，改为限时失败
+    connectionTimeoutMillis: options.connectionTimeoutMs ?? 10_000,
     types,
     application_name: 'mb-browser-server',
   })
@@ -46,6 +48,8 @@ export function createPgPoolExecutor(connectionString: string, options: { max?: 
     ...base,
     async transaction(fn) {
       const client = await pool.connect()
+      // ROLLBACK 都失败的连接状态未知（多半已断开），不能放回池里给下一个请求用
+      let broken: Error | undefined
       try {
         await client.query('BEGIN')
         const result = await fn(sessionOf(client))
@@ -53,11 +57,13 @@ export function createPgPoolExecutor(connectionString: string, options: { max?: 
         return result
       }
       catch (err) {
-        await client.query('ROLLBACK').catch(() => {})
+        await client.query('ROLLBACK').catch((rollbackErr: unknown) => {
+          broken = rollbackErr instanceof Error ? rollbackErr : new Error(String(rollbackErr))
+        })
         throw err
       }
       finally {
-        client.release()
+        client.release(broken)
       }
     },
     end: () => pool.end(),

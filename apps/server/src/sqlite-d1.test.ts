@@ -52,6 +52,22 @@ describe('sqlite D1 adapter', () => {
     db.close()
   })
 
+  it('a batch SQLite already rolled back keeps the original error', async () => {
+    const db = openSqliteD1(':memory:')
+    await db.exec('CREATE TABLE t (id INTEGER PRIMARY KEY)')
+    // RAISE(ROLLBACK) 让 SQLite 自己结束事务，与 SQLITE_FULL 等错误的效果相同
+    await db.exec(`CREATE TRIGGER t_guard BEFORE INSERT ON t WHEN NEW.id = 2 BEGIN SELECT RAISE(ROLLBACK, 'guard fired'); END`)
+    await expect(db.batch([
+      db.prepare('INSERT INTO t (id) VALUES (1)'),
+      db.prepare('INSERT INTO t (id) VALUES (2)'),
+    ])).rejects.toThrow(/guard fired/)
+    expect((await db.prepare('SELECT COUNT(*) AS n FROM t').first<{ n: number }>())!.n).toBe(0)
+    // 连接仍可用，下一个 batch 能正常开事务
+    await db.batch([db.prepare('INSERT INTO t (id) VALUES (3)')])
+    expect((await db.prepare('SELECT COUNT(*) AS n FROM t').first<{ n: number }>())!.n).toBe(1)
+    db.close()
+  })
+
   it('enforces foreign keys and uses WAL on files', async () => {
     const db = openSqliteD1(join(tempDir(), 'nested', 'db.sqlite'))
     expect(await db.prepare('PRAGMA journal_mode').first('journal_mode')).toBe('wal')
@@ -72,6 +88,17 @@ describe('sqlite migrations', () => {
     expect(() => applySqliteMigrations(db.sqlite, dir)).toThrow(/0003_bad\.sql/)
     // 失败的迁移整体回滚
     expect(db.sqlite.prepare('SELECT COUNT(*) AS n FROM a').get()).toEqual({ n: 1 })
+    db.close()
+  })
+
+  it('a migration SQLite already rolled back reports its own error', () => {
+    const dir = tempDir()
+    writeFileSync(join(dir, '0001_a.sql'), `CREATE TABLE a (id INTEGER);
+CREATE TRIGGER a_guard BEFORE INSERT ON a BEGIN SELECT RAISE(ROLLBACK, 'guard fired'); END;
+INSERT INTO a VALUES (1);`)
+    const db = openSqliteD1(':memory:')
+    expect(() => applySqliteMigrations(db.sqlite, dir)).toThrow(/0001_a\.sql failed: .*guard fired/)
+    expect(db.sqlite.isTransaction).toBe(false)
     db.close()
   })
 
