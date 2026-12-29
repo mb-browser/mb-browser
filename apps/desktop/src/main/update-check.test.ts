@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { checkForUpdate, clearClientUpgradeRequired, noteClientUpgradeRequired } from './update-check'
+import { aboutLinkUrl, checkForUpdate, clearClientUpgradeRequired, noteClientUpgradeRequired } from './update-check'
 
 const sent = vi.hoisted(() => [] as Array<[string, unknown]>)
 
@@ -56,5 +56,15 @@ describe('client upgrade required notice', () => {
     // 新服务器再次要求升级：重新提示
     noteClientUpgradeRequired({ code: 'client_upgrade_required' })
     expect(sent).toHaveLength(3)
+  })
+})
+
+describe('aboutLinkUrl', () => {
+  it('maps link kinds to fixed GitHub pages and rejects anything else', () => {
+    expect(aboutLinkUrl('source')).toBe('https://github.com/mb-browser/mb-browser')
+    // 测试环境没有 VITE_RELEASES_REPO：版本发布页回落到上游仓库
+    expect(aboutLinkUrl('releases')).toBe('https://github.com/mb-browser/mb-browser/releases/latest')
+    for (const link of ['https://evil.example', 'file:///etc/passwd', undefined, 42])
+      expect(aboutLinkUrl(link)).toBeNull()
   })
 })

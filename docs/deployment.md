@@ -180,14 +180,13 @@ Admin 不单独部署：`pnpm deploy:api` 先以 base `/admin/`、空 `VITE_API_
 
 ### 只开放 GitHub 登录的托管环境
 
-公开试用环境可以只保留 GitHub 登录（ADR-023），并在登录页提供客户端下载：
+公开试用环境可以只保留 GitHub 登录（ADR-023）。登录页默认就有客户端下载（上游仓库的最新 Release），fork 用 `VITE_RELEASES_REPO=<owner>/<repo>` 换成自己的仓库，`VITE_RELEASES_REPO=off` 关闭：
 
 1. 管理员先用口令登录 Admin，在 **登录方式** 里绑定 GitHub。
 2. 构建 Admin 时设置构建变量（`build:admin` 透传 shell 环境变量）：
 
    ```bash
-   VITE_PASSWORD_LOGIN=false VITE_RELEASES_REPO=<owner>/<repo> \
-     pnpm deploy:api    # 自建用 pnpm build:selfhost
+   VITE_PASSWORD_LOGIN=false pnpm deploy:api    # 自建用 pnpm build:selfhost
    ```
 
 3. Desktop 安装包同样设置 `VITE_PASSWORD_LOGIN=false`（CI 从仓库变量读取，见 §10）。

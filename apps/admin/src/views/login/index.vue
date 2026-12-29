@@ -6,8 +6,13 @@ import { message } from "@/utils/message";
 import { resolveApiErrorMessage } from "@/utils/api-error";
 import { useLoginRules } from "./utils/rule";
 import { ref, reactive, onMounted } from "vue";
-import { isPasswordLoginEnabled, type OAuthProvider } from "@mb-browser/shared";
-import { parseReleasesRepo } from "@/utils/client-download";
+import {
+  isPasswordLoginEnabled,
+  repoPageUrl,
+  resolveDownloadsRepo,
+  SOURCE_REPO,
+  type OAuthProvider
+} from "@mb-browser/shared";
 import ClientDownloads from "./components/ClientDownloads.vue";
 import { getOAuthProvidersApi } from "@/api/oauth";
 import { axiosErrorInfo } from "@/utils/api-error";
@@ -65,7 +70,7 @@ dataThemeChange(overallStyle.value);
 const { title } = useNav();
 const year = new Date().getFullYear();
 // 开源项目源码地址：自建部署也指向上游仓库
-const sourceRepoUrl = "https://github.com/mb-browser/mb-browser";
+const sourceRepoUrl = repoPageUrl(SOURCE_REPO);
 
 const ruleForm = reactive({
   username: "",
@@ -89,8 +94,8 @@ function enterConsole() {
 const passwordLogin = isPasswordLoginEnabled(
   import.meta.env.VITE_PASSWORD_LOGIN
 );
-// 设置了 VITE_RELEASES_REPO 才显示「下载桌面客户端」
-const releasesRepo = parseReleasesRepo(import.meta.env.VITE_RELEASES_REPO);
+// 「下载桌面客户端」：默认上游仓库的 Release，VITE_RELEASES_REPO=off 关闭，填 owner/name 换成 fork
+const releasesRepo = resolveDownloadsRepo(import.meta.env.VITE_RELEASES_REPO);
 
 // ---- ADR-023：GitHub 登录 ----
 const oauthProviders = ref<OAuthProvider[]>([]);

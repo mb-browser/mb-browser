@@ -15,6 +15,29 @@ export function parseReleasesRepo(raw: string | undefined | null): string | null
   return value
 }
 
+/** 上游开源仓库：Admin 登录页的源码链接与下载区块默认值、Desktop 设置页「关于」。 */
+export const SOURCE_REPO = 'mb-browser/mb-browser'
+
+export function repoPageUrl(repo: string): string {
+  return `https://github.com/${repo}`
+}
+
+const DOWNLOADS_OFF = new Set(['off', 'none', 'false', '0'])
+
+/**
+ * Admin 登录页「下载桌面客户端」用哪个仓库的 Release（构建变量 `VITE_RELEASES_REPO`）：
+ * 未设置 → 上游仓库（官方安装包可连任意服务器地址，自建也能用）；`off` / `none` / `false` → 不显示；
+ * 其余按 `owner/name` 解析，格式不对也不显示。Desktop 的新版本检查仍是「未设置即关闭」，见 parseReleasesRepo。
+ */
+export function resolveDownloadsRepo(raw: string | undefined | null): string | null {
+  const value = (raw ?? '').trim()
+  if (!value)
+    return SOURCE_REPO
+  if (DOWNLOADS_OFF.has(value.toLowerCase()))
+    return null
+  return parseReleasesRepo(value)
+}
+
 export function releasePageUrl(repo: string): string {
   return `https://github.com/${repo}/releases/latest`
 }

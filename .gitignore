@@ -63,3 +63,6 @@ apps/api/wrangler.staging.jsonc
 /mb-browser@*
 /pnpm
 /tsx
+
+# Playwright MCP screenshots / snapshots
+/.playwright-mcp/

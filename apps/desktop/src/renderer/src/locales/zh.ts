@@ -177,6 +177,12 @@ export default {
     uploadProxy: '经服务器中转',
     uploadDirect: '直传对象存储',
     noStorageTarget: '服务器上未配置默认存储目标。',
+    about: {
+      title: '关于',
+      version: '版本 {version}',
+      source: '源代码',
+      releases: '版本发布',
+    },
     runtime: {
       title: '本机运行环境',
       hint: '检查代理内核与浏览器内核的程序文件是否完整、与客户端固定的版本一致。',

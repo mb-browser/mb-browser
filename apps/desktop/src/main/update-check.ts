@@ -4,7 +4,9 @@ import {
   parseLatestRelease,
   parseReleasesRepo,
   releasePageUrl,
+  repoPageUrl,
   shouldNotifyUpdate,
+  SOURCE_REPO,
 } from '@mb-browser/shared'
 import { secureHandle } from './ipc/secure-handle.js'
 import { getSettings, updateSettings } from './settings-store.js'
@@ -127,6 +129,22 @@ export function clearClientUpgradeRequired(): void {
   broadcast('update:required', null)
 }
 
+export interface AboutInfo {
+  version: string
+}
+
+/**
+ * 设置页「关于」的外链：renderer 只传链接种类，地址在主进程拼好，传不进任意 URL。
+ * 版本发布页优先用构建配置的发布仓库，没配置（自建、开发构建）时用上游仓库。
+ */
+export function aboutLinkUrl(link: unknown): string | null {
+  if (link === 'source')
+    return repoPageUrl(SOURCE_REPO)
+  if (link === 'releases')
+    return releasePageUrl(releasesRepo() ?? SOURCE_REPO)
+  return null
+}
+
 /**
  * 构建变量 `VITE_RELEASES_REPO` 未设置（自建部署、开发环境）时不检查。
  * renderer 只能拿到版本号；打开的地址由主进程保存，renderer 传不进任意 URL。
@@ -143,6 +161,12 @@ export function installUpdateChecker(): void {
       await shell.openExternal(pending.url)
   })
   secureHandle('update:required-get', () => (upgradeRequired ? upgradeRequiredNotice() : null))
+  secureHandle('about:get', (): AboutInfo => ({ version: app.getVersion() }))
+  secureHandle('about:open', async (_event, link: unknown) => {
+    const url = aboutLinkUrl(link)
+    if (url)
+      await shell.openExternal(url)
+  })
   secureHandle('update:open-latest', async () => {
     const repo = releasesRepo()
     if (repo)

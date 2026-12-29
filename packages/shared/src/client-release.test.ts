@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { compareVersions, latestReleaseApiUrl, parseLatestRelease, parseReleasesRepo, releasePageUrl, shouldNotifyUpdate } from './client-release.js'
+import { compareVersions, latestReleaseApiUrl, parseLatestRelease, parseReleasesRepo, releasePageUrl, repoPageUrl, resolveDownloadsRepo, shouldNotifyUpdate, SOURCE_REPO } from './client-release.js'
 
 describe('parseReleasesRepo', () => {
   it('accepts owner/name', () => {
@@ -15,6 +15,21 @@ describe('parseReleasesRepo', () => {
   it('builds GitHub URLs', () => {
     expect(releasePageUrl('acme/app')).toBe('https://github.com/acme/app/releases/latest')
     expect(latestReleaseApiUrl('acme/app')).toBe('https://api.github.com/repos/acme/app/releases/latest')
+  })
+})
+
+describe('resolveDownloadsRepo', () => {
+  it('defaults to the upstream repository when unset', () => {
+    for (const raw of [undefined, null, '', '  '])
+      expect(resolveDownloadsRepo(raw)).toBe(SOURCE_REPO)
+    expect(repoPageUrl(SOURCE_REPO)).toBe('https://github.com/mb-browser/mb-browser')
+  })
+
+  it('can be switched off or pointed at a fork', () => {
+    for (const raw of ['off', 'OFF', 'none', 'false', '0'])
+      expect(resolveDownloadsRepo(raw)).toBeNull()
+    expect(resolveDownloadsRepo('acme/app')).toBe('acme/app')
+    expect(resolveDownloadsRepo('not a repo')).toBeNull()
   })
 })
 

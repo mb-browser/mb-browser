@@ -23,16 +23,15 @@
 
 ### 构建变量：只保留 GitHub 登录 / 下载客户端
 
-两个变量都在构建时读取（`pnpm build:admin`，以及调用它的 `pnpm build:selfhost` / `pnpm deploy:api`，会透传当前 shell 的环境变量），不设置时行为与以前相同：
+两个变量都在构建时读取（`pnpm build:admin`，以及调用它的 `pnpm build:selfhost` / `pnpm deploy:api`，会透传当前 shell 的环境变量）。登录页底部固定有指向上游仓库的「源代码」链接，不受这两个变量影响：
 
 | 变量 | 作用 |
 |------|------|
 | `VITE_PASSWORD_LOGIN` | `false` / `0` / `off` / `no` 时登录页隐藏账号密码表单，只显示 **使用 GitHub 登录**；拿不到登录方式时显示重试。只是界面开关，服务端的密码登录接口不受影响 |
-| `VITE_RELEASES_REPO` | `owner/name`。设置后登录页显示 **下载桌面客户端**：按访客系统高亮对应平台，链接到该仓库最新 Release 的固定文件名（与 `.github/workflows/release.yml` 一致，见 `src/utils/client-download.ts`） |
+| `VITE_RELEASES_REPO` | 登录页 **下载桌面客户端** 用哪个仓库的 Release：不设置时用上游仓库 `mb-browser/mb-browser`（官方安装包可以连任意服务器地址）；`off` 关闭下载区块；填 `owner/name` 换成自己的 fork。按访客系统高亮对应平台，链接到最新 Release 的固定文件名（与 `.github/workflows/release.yml` 一致，见 `src/utils/client-download.ts`） |
 
 ```bash
-VITE_PASSWORD_LOGIN=false VITE_RELEASES_REPO=<owner>/<repo> \
-  pnpm deploy:api    # 自建用 pnpm build:selfhost
+VITE_PASSWORD_LOGIN=false pnpm deploy:api    # 自建用 pnpm build:selfhost；fork 再加 VITE_RELEASES_REPO=<owner>/<repo>
 ```
 
 关闭密码表单前，管理员必须先在 **登录方式** 里绑定 GitHub，否则进不了后台。要彻底禁止某个账号用密码登录，还需在服务端把它的口令设为不可用（见 [deployment.md](../../docs/deployment.md#只开放-github-登录的托管环境)）。

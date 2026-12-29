@@ -110,7 +110,16 @@ function schedulePatch(patch: Parameters<typeof patchUserPreferencesRemote>[0]):
   }, 300)
 }
 
+const appVersion = ref('')
+
+function openAboutLink(link: 'source' | 'releases'): void {
+  void window.mbBrowser?.openAboutLink?.(link)
+}
+
 async function hydrate(): Promise<void> {
+  void window.mbBrowser?.getAboutInfo?.().then((info) => {
+    appVersion.value = info.version
+  }).catch(() => {})
   await store.load()
   const prefs = await syncPreferencesAfterLogin()
   if (prefs?.primaryColor)
@@ -368,6 +377,23 @@ onUnmounted(() => {
       <p v-else class="text-sm text-panel-muted">
         {{ t('settings.noStorageTarget') }}
       </p>
+    </section>
+
+    <section class="mb-drawer-section" data-testid="settings-about">
+      <h3 class="mb-drawer-section-title">
+        {{ t('settings.about.title') }}
+      </h3>
+      <p v-if="appVersion" class="mb-card-sub" data-testid="settings-about-version">
+        {{ t('settings.about.version', { version: appVersion }) }}
+      </p>
+      <div class="mt-2 flex flex-wrap gap-2">
+        <button type="button" class="mb-btn mb-btn--sm" data-testid="settings-about-source" @click="openAboutLink('source')">
+          {{ t('settings.about.source') }}
+        </button>
+        <button type="button" class="mb-btn mb-btn--sm" data-testid="settings-about-releases" @click="openAboutLink('releases')">
+          {{ t('settings.about.releases') }}
+        </button>
+      </div>
     </section>
 
   </div>

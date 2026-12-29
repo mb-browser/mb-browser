@@ -29,6 +29,10 @@ Desktop 是 Electron 控制面板：登录服务器、管理 Browser，并在**�
 
 Desktop 不读 `~/.mb-browser/settings.json` 里的 `apiBaseUrl`，那是 CLI 的配置；改 Desktop 的服务器只能用上面的入口。
 
+## 关于
+
+**设置** 最下方的 **关于** 显示当前版本，**源代码** 打开 GitHub 仓库，**版本发布** 打开最新 Release 页面（构建时配置了 `VITE_RELEASES_REPO` 就用该仓库，否则用上游仓库），都在系统浏览器里打开。
+
 ## 「需要升级」横幅
 
 Desktop 与服务端之间有协议版本检查。服务端要求更新的客户端时（任一请求返回 426 `client_upgrade_required`，包括登录、续期和 GitHub 登录），窗口顶部出现常驻横幅「服务器需要更新版本的 Desktop（当前 …），请升级后再使用。」，登录页也会提示同样的原因。

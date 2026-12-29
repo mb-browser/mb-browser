@@ -233,6 +233,10 @@ const api = {
   },
   /** 在系统浏览器打开最新 Release 页面（仓库由构建配置决定）。 */
   openLatestRelease: (): Promise<void> => ipcRenderer.invoke('update:open-latest'),
+  /** 设置页「关于」：版本号。 */
+  getAboutInfo: (): Promise<{ version: string }> => ipcRenderer.invoke('about:get'),
+  /** 在系统浏览器打开源码仓库 / 版本发布页（只传种类，地址由主进程决定）。 */
+  openAboutLink: (link: 'source' | 'releases'): Promise<void> => ipcRenderer.invoke('about:open', link),
   onInboxUnread: (callback: (count: number) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, count: number) => callback(count)
     ipcRenderer.on('inbox:unread', listener)

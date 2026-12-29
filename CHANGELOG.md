@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Desktop settings have an About section with the version and links to the source code and releases.
+
+### Changed
+
+- The Admin sign-in page shows Desktop downloads by default, from the upstream repository's latest release. Set `VITE_RELEASES_REPO=off` to hide them or `owner/name` to point at a fork.
+
 ## [0.3.0] - 2026-12-28
 
 ### Added

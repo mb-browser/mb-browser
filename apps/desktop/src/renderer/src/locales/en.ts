@@ -177,6 +177,12 @@ export default {
     uploadProxy: 'Through the server',
     uploadDirect: 'Direct to storage',
     noStorageTarget: 'No default storage target is configured on the server.',
+    about: {
+      title: 'About',
+      version: 'Version {version}',
+      source: 'Source code',
+      releases: 'Releases',
+    },
     runtime: {
       title: 'Local runtime',
       hint: 'Checks that the proxy core and browser core files are intact and match the versions pinned by this client.',
