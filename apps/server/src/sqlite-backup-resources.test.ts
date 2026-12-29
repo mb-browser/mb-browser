@@ -25,17 +25,20 @@ function seed(): void {
   db.exec('COMMIT')
 }
 
+// 造约 48 MiB 的库并在结束时删掉：慢的 Windows runner 上会超过默认 10s 的 hook 超时
+const HOOK_TIMEOUT_MS = 60_000
+
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'mb-backup-res-'))
   dbPath = join(dir, 'db.sqlite')
   db = new DatabaseSync(dbPath)
   seed()
-})
+}, HOOK_TIMEOUT_MS)
 
 afterEach(() => {
   db.close()
   rmSync(dir, { recursive: true, force: true })
-})
+}, HOOK_TIMEOUT_MS)
 
 function backup(snapshotTimeoutMs?: number) {
   const store = createFsObjectStore(join(dir, 'storage'))
