@@ -9,7 +9,8 @@ const MIGRATIONS = [
 ]
 
 describe('applyPgMigrations', () => {
-  it('two instances starting together apply each migration once', async () => {
+  // 启动 PGlite（WASM）在全量并行跑或慢的 CI runner 上会超过默认 5s
+  it('two instances starting together apply each migration once', { timeout: 30_000 }, async () => {
     const pg = await PGlite.create()
     try {
       // 两份都在动手前读到「什么都没做」，第二份必须在锁里看到第一份已完成并跳过

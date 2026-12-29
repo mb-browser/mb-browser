@@ -7,8 +7,43 @@ Cloudflare Workers + D1 + R2 部署（官方试用环境使用），以及 Deskt
 ## 前置条件（Cloudflare）
 
 - 已启用 Workers、D1、R2 的 Cloudflare 账号
-- 运维机器上执行 `wrangler login`
+- 运维机器上配置 Cloudflare 凭据：推荐账户 API Token（见下文「运维凭据」）；临时操作也可以 `wrangler login`
 - Node.js ≥ 22.23，pnpm ≥ 9
+
+## 运维凭据（API Token）
+
+日常部署推荐用账户 API Token，不依赖浏览器登录，权限也可以收窄到这一个账户。账户 ID 和 Token 写进仓库外的一个文件，只给自己读写：
+
+```bash
+mkdir -p ~/.config/mb-browser && chmod 700 ~/.config/mb-browser
+$EDITOR ~/.config/mb-browser/cloudflare.env   # 在编辑器里写，不要贴进 shell 历史或聊天记录
+chmod 600 ~/.config/mb-browser/cloudflare.env
+```
+
+```bash
+# ~/.config/mb-browser/cloudflare.env
+export CLOUDFLARE_ACCOUNT_ID=<账户 ID>
+export CLOUDFLARE_API_TOKEN=<API Token>
+```
+
+需要时在当前 shell 里加载，不写进 `~/.zshrc`（那样每个程序都拿得到）：
+
+```bash
+source ~/.config/mb-browser/cloudflare.env && pnpm deploy:check
+```
+
+Wrangler 读到 `CLOUDFLARE_API_TOKEN` 就不再需要 `wrangler login`；`wrangler whoami` 会显示「logged in with an Account API Token」。
+
+在 Cloudflare 控制台 → My Profile → API Tokens → Create Token，从「Edit Cloudflare Workers」模板开始，Account Resources 只选这一个账户，建议设置过期时间：
+
+| 权限 | 用途 |
+|------|------|
+| Account · Workers Scripts · Edit | `deploy:api`（Worker 与 Admin 静态资源）、`wrangler secret` |
+| Account · D1 · Edit | `migrate:remote`、`d1 execute`、`d1 export` |
+| Account · Account Settings · Read | 让 Wrangler 确认账户 |
+| Account · Workers R2 Storage · Edit | 可选：`cf:bootstrap` 建桶、检查 R2 时需要；日常部署用不到 |
+
+这个 Token 只给运维命令用。Admin「对象存储」表单要的是 R2 的 S3 兼容访问密钥，另行创建，见 [cloudflare-r2-direct-upload.md](./runbooks/cloudflare-r2-direct-upload.md)。
 
 ## 生产顺序（摘要）
 

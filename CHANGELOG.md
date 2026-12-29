@@ -11,6 +11,11 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Changed
 
 - The Admin sign-in page shows Desktop downloads by default, from the upstream repository's latest release. Set `VITE_RELEASES_REPO=off` to hide them or `owner/name` to point at a fork.
+- The self-hosted server lists a storage prefix one directory level at a time, so the daily cleanup no longer walks every sync object for each page of browsers.
+
+### Security
+
+- The proxy core log tail masks the node's VLESS credential even when it is not UUID-shaped, and caps an unterminated line at 8 KiB instead of buffering it without limit.
 
 ## [0.3.0] - 2026-12-28
 

@@ -42,7 +42,7 @@ mb-browser 中 Cloudflare 账号有两层含义，**通常指向同一个主账�
 
 | 步骤 | 命令 / 操作 | 说明 |
 |------|-------------|------|
-| 1 | `wrangler login`；`export CLOUDFLARE_ACCOUNT_ID=<account-id>` | 登录并指定拥有 D1/R2 的账号（ID 不入库） |
+| 1 | `source ~/.config/mb-browser/cloudflare.env`（或 `wrangler login` 后 `export CLOUDFLARE_ACCOUNT_ID=<account-id>`） | 提供凭据并指定拥有 D1/R2 的账号（ID、Token 不入库，见 [deployment.md](../deployment.md#运维凭据api-token)） |
 | 2 | `pnpm cf:bootstrap` | 创建 D1 `mb-browser-db`、R2 `mb-browsers`（若不存在），并把 D1 `database_id` 写入被忽略的 `apps/api/wrangler.jsonc` |
 | 3 | `pnpm deploy:check` | 确认 `database_id` 已配置、本地配置与 example 一致、账号可访问 |
 | 4 | `pnpm migrate:remote` | 应用 D1 迁移（含 `storage_targets` 表） |

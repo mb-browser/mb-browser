@@ -39,7 +39,7 @@ catalog:
   rimraf: ^6.0.1
   rollup-plugin-visualizer: ^6.0.5
   vite-plugin-compression: ^0.5.1
-  wrangler: ^4.14.0
+  wrangler: ^4.177.0
   hono: ^4.7.10
   tsx: ^4.19.4
   electron: ^36.3.1

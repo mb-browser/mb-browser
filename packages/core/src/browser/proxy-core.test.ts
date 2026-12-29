@@ -8,6 +8,7 @@ import {
   buildMihomoConfig,
   DEFAULT_PROXY_CORE_DNS_SERVERS,
   formatProxyCoreLogLine,
+  ProxyCoreLogBuffer,
   MIHOMO_PROXY_NAME,
   parseVlessLink,
   ProxyCoreError,
@@ -294,6 +295,37 @@ describe('formatProxyCoreLogLine', () => {
   it('passes through unstructured lines and drops blanks', () => {
     expect(formatProxyCoreLogLine('  panic: boom  ')).toBe('panic: boom')
     expect(formatProxyCoreLogLine('   ')).toBeNull()
+  })
+
+  it('masks the node credential even when it is not UUID-shaped', () => {
+    // mihomo 接受任意字符串作 uuid（映射成 UUIDv5），正则遮不到
+    expect(formatProxyCoreLogLine('level=error msg="auth failed for my-secret-id on node"', ['my-secret-id']))
+      .toBe('[error] auth failed for *** on node')
+  })
+})
+
+describe('ProxyCoreLogBuffer', () => {
+  it('joins lines split across chunks and masks the credential', () => {
+    const buf = new ProxyCoreLogBuffer(['my-secret-id'])
+    buf.push('stderr', 'level=info msg="dial my-sec')
+    buf.push('stderr', 'ret-id ok"\nlevel=warn msg="second"\n')
+    expect(buf.tail()).toEqual(['[info] dial *** ok', '[warn] second'])
+  })
+
+  it('caps a line that never ends instead of buffering it forever', () => {
+    const buf = new ProxyCoreLogBuffer()
+    const chunk = 'x'.repeat(4096)
+    for (let i = 0; i < 1000; i++)
+      buf.push('stdout', chunk)
+    // 约 4 MiB 没有换行：攒着的半行必须有上限
+    const pending = (buf as unknown as { partial: Map<string, string> }).partial.get('stdout') ?? ''
+    expect(pending.length).toBeLessThanOrEqual(8 * 1024)
+    buf.push('stdout', 'tail-of-long-line\nnext line\n')
+    const tail = buf.tail()
+    expect(tail).toHaveLength(2)
+    expect(tail[0]!.length).toBeLessThanOrEqual(401)
+    expect(tail[0]).toMatch(/^x+/)
+    expect(tail[1]).toBe('next line')
   })
 })
 

@@ -18,6 +18,8 @@ const READY_POLL_MS = 100
 /** 内存里保留的内核日志行数；只用于失败时附带原因，不落盘。 */
 const LOG_BUFFER_MAX_LINES = 50
 const LOG_LINE_MAX_CHARS = 400
+/** 还没等到换行的半行最多攒这么多；内核持续输出不换行时按一行截断，避免内存无界增长。 */
+const LOG_PARTIAL_MAX_CHARS = 8 * 1024
 /** 拼进错误信息的日志行数（完整的最后几行放在 ProxyCoreError.logTail）。 */
 const LOG_LINES_IN_MESSAGE = 3
 export const PROXY_CORE_LOG_TAIL_LINES = 10
@@ -56,8 +58,9 @@ const UUID_PATTERN = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 /**
  * mihomo 日志形如 `time="…" level=warning msg="[TCP] dial … error: …"`；只留级别与 msg。
  * VLESS 的 UUID 就是凭据，日志里出现一律打码；URL 里的 userinfo 由 summarizeErrorDetail 去掉。
+ * `secrets` 是本次节点的凭据原文：mihomo 也接受非 UUID 格式的任意字符串作 uuid，正则遮不到，按原文再遮一遍。
  */
-export function formatProxyCoreLogLine(raw: string): string | null {
+export function formatProxyCoreLogLine(raw: string, secrets: readonly string[] = []): string | null {
   const line = raw.trim()
   if (!line)
     return null
@@ -66,20 +69,44 @@ export function formatProxyCoreLogLine(raw: string): string | null {
   const text = msg
     ? `${level ? `[${level[1]}] ` : ''}${msg[1]!.replace(/\\"/g, '"')}`
     : line
-  return summarizeErrorDetail(text.replace(UUID_PATTERN, '***'), LOG_LINE_MAX_CHARS) || null
+  let masked = text
+  for (const secret of secrets) {
+    if (secret)
+      masked = masked.split(secret).join('***')
+  }
+  return summarizeErrorDetail(masked.replace(UUID_PATTERN, '***'), LOG_LINE_MAX_CHARS) || null
 }
 
 /** 环形缓冲内核 stdout / stderr；按行切分，跨 chunk 的半行留到下一块。 */
-class ProxyCoreLogBuffer {
+export class ProxyCoreLogBuffer {
   private readonly lines: string[] = []
   private readonly partial = new Map<string, string>()
+  /** 正在丢弃超长行剩余部分的流：直到下一个换行为止。 */
+  private readonly dropping = new Set<string>()
+
+  constructor(private readonly secrets: readonly string[] = []) {}
 
   push(stream: string, chunk: string): void {
-    const text = (this.partial.get(stream) ?? '') + chunk
-    const parts = text.split(/\r?\n/)
-    this.partial.set(stream, parts.pop() ?? '')
-    for (const part of parts)
+    const parts = ((this.partial.get(stream) ?? '') + chunk).split(/\r?\n/)
+    const rest = parts.pop() ?? ''
+    parts.forEach((part, i) => {
+      // 第一段是超长行的结尾，开头已经记过
+      if (i === 0 && this.dropping.delete(stream))
+        return
       this.add(part)
+    })
+    if (this.dropping.has(stream)) {
+      this.partial.set(stream, '')
+    }
+    else if (rest.length > LOG_PARTIAL_MAX_CHARS) {
+      // 只记开头一段（反正会截到 LOG_LINE_MAX_CHARS），本行剩下的丢弃
+      this.add(rest.slice(0, LOG_PARTIAL_MAX_CHARS))
+      this.dropping.add(stream)
+      this.partial.set(stream, '')
+    }
+    else {
+      this.partial.set(stream, rest)
+    }
   }
 
   tail(count = PROXY_CORE_LOG_TAIL_LINES): string[] {
@@ -94,7 +121,7 @@ class ProxyCoreLogBuffer {
   }
 
   private add(raw: string): void {
-    const line = formatProxyCoreLogLine(raw)
+    const line = formatProxyCoreLogLine(raw, this.secrets)
     if (!line)
       return
     this.lines.push(line)
@@ -620,15 +647,15 @@ export interface StartProxyCoreInput {
 export async function startProxyCore(input: StartProxyCoreInput): Promise<ProxyCoreHandle> {
   const dns = resolveProxyCoreDns(input.dns)
   // 域名型节点先做一次 DoH 预检：失败即中止，避免“端口 ready 但所有流量都解析失败”。
-  if (input.profile.protocol === 'vless') {
-    const server = input.profile.node
-      ? vlessParamsFromNode(input.profile.node).server
+  const vless = input.profile.protocol !== 'vless'
+    ? null
+    : input.profile.node
+      ? vlessParamsFromNode(input.profile.node)
       : input.profile.link
-        ? parseVlessLink(input.profile.link).server
+        ? parseVlessLink(input.profile.link)
         : null
-    if (server)
-      await assertProxyServerResolvable(server, dns, dns.fetchImpl)
-  }
+  if (vless?.server)
+    await assertProxyServerResolvable(vless.server, dns, dns.fetchImpl)
 
   await mkdir(input.dir, { recursive: true })
   // 端口先分配再写配置：内核就绪探测必须与配置里的 mixed-port 一致
@@ -643,7 +670,7 @@ export async function startProxyCore(input: StartProxyCoreInput): Promise<ProxyC
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   })
-  const logs = new ProxyCoreLogBuffer()
+  const logs = new ProxyCoreLogBuffer(vless?.uuid ? [vless.uuid] : [])
   child.stdout?.setEncoding('utf8')
   child.stderr?.setEncoding('utf8')
   child.stdout?.on('data', (chunk: string) => logs.push('stdout', chunk))

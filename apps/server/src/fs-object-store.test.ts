@@ -130,3 +130,54 @@ describe('fs object store specifics', () => {
     expect(readdirSync(join(fixture.root, '.multipart'))).toEqual(['live-upload'])
   })
 })
+
+describe('fs object store delimiter listing', () => {
+  let fixture: ReturnType<typeof tempStore>
+  beforeEach(() => {
+    fixture = tempStore()
+  })
+  afterEach(() => fixture.cleanup())
+
+  /** 参照实现：拿到全部 key 后按 "/" 折叠，与 R2 / S3 的语义一致。 */
+  function expected(keys: string[], prefix: string): string[] {
+    const out = new Set<string>()
+    for (const key of keys.filter(k => k.startsWith(prefix))) {
+      const idx = key.slice(prefix.length).indexOf('/')
+      out.add(idx >= 0 ? key.slice(0, prefix.length + idx + 1) : key)
+    }
+    return [...out].sort()
+  }
+
+  async function listAll(prefix: string, limit: number): Promise<string[]> {
+    const seen: string[] = []
+    let cursor: string | undefined
+    for (;;) {
+      const page = await fixture.store.list({ prefix, delimiter: '/', limit, cursor })
+      seen.push(...page.objects.map(o => o.key), ...page.delimitedPrefixes)
+      expect(page.objects.length + page.delimitedPrefixes.length).toBeLessThanOrEqual(limit)
+      if (!page.truncated)
+        return seen.sort()
+      cursor = page.cursor
+    }
+  }
+
+  it('matches full-walk folding, including keys that are both an object and a prefix', async () => {
+    const keys = [
+      'b/a', // 既是对象，又是 b/a/ 前缀
+      'b/a/x',
+      'b/a-b', // '-' 排在 '/' 前面，与 b/a/ 交错
+      'b/a.c',
+      'b/a0',
+      'b/z/deep/er/obj',
+      'b/top',
+      'c/other',
+    ]
+    for (const key of keys)
+      await fixture.store.put(key, key)
+    // 没有对象的空目录不算前缀
+    mkdirSync(join(fixture.root, 'objects', 'b', 'empty', 'nested'), { recursive: true })
+    for (const prefix of ['', 'b/', 'b/a', 'b/z/', 'missing/'])
+      for (const limit of [1, 2, 3, 1000])
+        expect(await listAll(prefix, limit), `prefix=${prefix} limit=${limit}`).toEqual(expected(keys, prefix))
+  })
+})

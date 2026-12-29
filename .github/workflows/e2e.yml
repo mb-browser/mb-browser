@@ -47,6 +47,11 @@ jobs:
       - name: Apply local D1 migrations
         run: pnpm migrate:local
 
+      # Playwright 先 import 全部 spec 收集用例，再跑 global-setup；e2e/helpers 在收集阶段就要
+      # import @mb-browser/shared / core 的 dist，干净 checkout 上必须先构建
+      - name: Build shared and core
+        run: pnpm --filter @mb-browser/shared build && pnpm --filter @mb-browser/core build
+
       - name: Cache CloakBrowser binary
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

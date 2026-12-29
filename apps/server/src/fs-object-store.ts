@@ -44,6 +44,12 @@ const TMP_MAX_AGE_MS = 6 * 60 * 60 * 1000
 const MULTIPART_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
 
 const OBJECT_FILE = '.mbobj'
+
+type ListEntry = { kind: 'object', key: string } | { kind: 'prefix', prefix: string }
+
+function listEntryKey(entry: ListEntry): string {
+  return entry.kind === 'object' ? entry.key : entry.prefix
+}
 const DATA_PREFIX = '.mbdata-'
 
 interface StoredMeta {
@@ -469,6 +475,101 @@ export function createFsObjectStore(root: string): FsObjectStore {
     }
   }
 
+  async function toObjectList(slice: ListEntry[], truncated: boolean, includeCustom: boolean): Promise<ObjectList> {
+    const objects: StoredObject[] = []
+    for (const entry of slice) {
+      if (entry.kind !== 'object')
+        continue
+      const meta = await readPointer(objectPath(entry.key))
+      if (meta)
+        objects.push(toObject(meta, includeCustom))
+    }
+    return {
+      objects,
+      delimitedPrefixes: slice.flatMap(e => (e.kind === 'prefix' ? [e.prefix] : [])),
+      truncated,
+      ...(truncated ? { cursor: listEntryKey(slice[slice.length - 1]!) } : {}),
+    }
+  }
+
+  function isReservedName(name: string): boolean {
+    return name.startsWith('.mb')
+  }
+
+  async function isObjectDir(dir: string): Promise<boolean> {
+    try {
+      return (await stat(join(dir, OBJECT_FILE))).isFile()
+    }
+    catch {
+      return false
+    }
+  }
+
+  /** dir 的子树里是否还有对象（不算 dir 自己）；找到第一个就停。 */
+  async function hasObjectBelow(dir: string): Promise<boolean> {
+    let entries: import('node:fs').Dirent[]
+    try {
+      entries = await readdir(dir, { withFileTypes: true })
+    }
+    catch {
+      return false
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || isReservedName(entry.name))
+        continue
+      const child = join(dir, entry.name)
+      if (await isObjectDir(child) || await hasObjectBelow(child))
+        return true
+    }
+    return false
+  }
+
+  /**
+   * delimiter 为 "/" 时只读前缀所在的一层目录：对象 `<dir>/<name>` 存在 `<dir>/<name>/.mbobj`，
+   * `<dir>/<name>/` 作为折叠前缀出现当且仅当下面还有对象。候选按 key 排好序后从 cursor 起逐个确认，
+   * 凑满一页就停，代价与页大小成正比，而不是与前缀下的对象总数成正比（按天清理时 browsers/ 下有全部同步对象）。
+   */
+  async function listOneLevel(prefix: string, limit: number, cursor: string | undefined): Promise<{ entries: ListEntry[], truncated: boolean } | null> {
+    const cut = prefix.lastIndexOf('/') + 1
+    const dirKey = prefix.slice(0, cut)
+    const namePrefix = prefix.slice(cut)
+    const dirParts = dirKey.split('/').filter(Boolean)
+    if (dirParts.some(part => part === '.' || part === '..' || isReservedName(part)))
+      return null
+    const base = join(objectsRoot, ...dirParts)
+    let names: string[]
+    try {
+      names = (await readdir(base, { withFileTypes: true }))
+        .filter(e => e.isDirectory() && !isReservedName(e.name) && e.name.startsWith(namePrefix))
+        .map(e => e.name)
+    }
+    catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT' || (err as NodeJS.ErrnoException).code === 'ENOTDIR')
+        return { entries: [], truncated: false }
+      throw err
+    }
+    // 每个目录名对应两个候选：对象 key 与折叠前缀 key/，统一按字符串排序（'-' < '/' 等情况会交错）
+    const candidates: Array<{ kind: 'object' | 'prefix', key: string, name: string }> = []
+    for (const name of names) {
+      candidates.push({ kind: 'object', key: dirKey + name, name })
+      candidates.push({ kind: 'prefix', key: `${dirKey}${name}/`, name })
+    }
+    candidates.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+    const entries: ListEntry[] = []
+    for (const c of candidates) {
+      if (cursor !== undefined && c.key <= cursor)
+        continue
+      const dir = join(base, c.name)
+      const exists = c.kind === 'object' ? await isObjectDir(dir) : await hasObjectBelow(dir)
+      if (!exists)
+        continue
+      if (entries.length === limit)
+        return { entries, truncated: true }
+      entries.push(c.kind === 'object' ? { kind: 'object', key: c.key } : { kind: 'prefix', prefix: c.key })
+    }
+    return { entries, truncated: false }
+  }
+
   async function keysWithPrefix(prefix: string): Promise<string[]> {
     // 从前缀里最深的完整目录开始遍历，避免每次都扫整个桶
     const parts = prefix.split('/')
@@ -642,11 +743,15 @@ export function createFsObjectStore(root: string): FsObjectStore {
       const prefix = options?.prefix ?? ''
       const limit = Math.max(1, Math.min(options?.limit ?? 1000, 1000))
       const delimiter = options?.delimiter
-      const keys = await keysWithPrefix(prefix)
+      const includeCustom = options?.include?.includes('customMetadata') ?? false
+      const fast = delimiter === '/' ? await listOneLevel(prefix, limit, options?.cursor) : null
+      if (fast)
+        return toObjectList(fast.entries, fast.truncated, includeCustom)
 
-      const entries: Array<{ kind: 'object', key: string } | { kind: 'prefix', prefix: string }> = []
+      // 其他 delimiter：遍历前缀下全部 key 再折叠
+      const entries: ListEntry[] = []
       const seenPrefixes = new Set<string>()
-      for (const key of keys) {
+      for (const key of await keysWithPrefix(prefix)) {
         if (delimiter) {
           const rest = key.slice(prefix.length)
           const idx = rest.indexOf(delimiter)
@@ -661,28 +766,10 @@ export function createFsObjectStore(root: string): FsObjectStore {
         }
         entries.push({ kind: 'object', key })
       }
-      const sortKey = (e: typeof entries[number]) => (e.kind === 'object' ? e.key : e.prefix)
       const after = options?.cursor
-      const startIndex = after ? entries.findIndex(e => sortKey(e) > after) : 0
+      const startIndex = after ? entries.findIndex(e => listEntryKey(e) > after) : 0
       const start = startIndex < 0 ? entries.length : startIndex
-      const slice = entries.slice(start, start + limit)
-      const truncated = start + limit < entries.length
-
-      const includeCustom = options?.include?.includes('customMetadata') ?? false
-      const objects: StoredObject[] = []
-      for (const entry of slice) {
-        if (entry.kind !== 'object')
-          continue
-        const meta = await readPointer(objectPath(entry.key))
-        if (meta)
-          objects.push(toObject(meta, includeCustom))
-      }
-      return {
-        objects,
-        delimitedPrefixes: slice.filter(e => e.kind === 'prefix').map(e => (e as { prefix: string }).prefix),
-        truncated,
-        ...(truncated ? { cursor: sortKey(slice[slice.length - 1]!) } : {}),
-      }
+      return toObjectList(entries.slice(start, start + limit), start + limit < entries.length, includeCustom)
     },
 
     async createMultipartUpload(key: string, options?: { httpMetadata?: ObjectHttpMetadata, customMetadata?: Record<string, string> }): Promise<MultipartUpload> {
