@@ -1,3 +1,4 @@
+import { PROTOCOL_HEADERS } from './api.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -79,7 +80,7 @@ export async function seedRemoteHead(options: SeedRemoteHeadOptions): Promise<{ 
   const instanceId = `e2e-seed-${randomUUID()}`
   const lockCall = async (path: string, ttlSeconds?: number) => fetch(`${apiBaseUrl}${path}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    headers: { 'Content-Type': 'application/json', ...PROTOCOL_HEADERS, Authorization: `Bearer ${token}` },
     body: JSON.stringify({ browserId, instanceId, ...(ttlSeconds ? { ttlSeconds } : {}) }),
   })
   const acquired = await lockCall('/api/sync/lock/acquire', 120)
@@ -94,6 +95,7 @@ export async function seedRemoteHead(options: SeedRemoteHeadOptions): Promise<{ 
         method: 'PUT',
         headers: {
           'Content-Type': 'application/octet-stream',
+          ...PROTOCOL_HEADERS,
           'Authorization': `Bearer ${token}`,
           'X-Instance-Id': instanceId,
         },
@@ -111,6 +113,7 @@ export async function seedRemoteHead(options: SeedRemoteHeadOptions): Promise<{ 
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          ...PROTOCOL_HEADERS,
           'Authorization': `Bearer ${token}`,
           'X-Instance-Id': instanceId,
         },
@@ -148,7 +151,7 @@ export async function readHeadVersion(
   browserId: string,
 ): Promise<string> {
   const res = await fetch(`${apiBaseUrl}/api/browsers/${browserId}/sync/head`, {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { ...PROTOCOL_HEADERS, Authorization: `Bearer ${token}` },
   })
   if (!res.ok)
     throw new Error(`readHeadVersion failed: ${res.status}`)

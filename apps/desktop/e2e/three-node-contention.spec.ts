@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import type { Locator } from '@playwright/test'
-import { deleteBrowser, uniqueBrowserName } from './helpers/api.js'
+import { deleteBrowser, uniqueBrowserName, PROTOCOL_HEADERS } from './helpers/api.js'
 import { createSharedBrowser, ensureThreeNodeAccounts } from './helpers/three-node-accounts.js'
 import { hasRemoteNodeConfig } from './harness/config.js'
 import { launchLocalNode, launchRemoteNodeByName, type E2eNode } from './harness/node.js'
@@ -130,7 +130,7 @@ test.describe('three-node contention', () => {
       await nodeC?.close().catch(() => {})
       await fetch(`${runtime.apiBaseUrl}/api/sync/lock/force-release`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${client.accessToken}` },
+        headers: { 'Content-Type': 'application/json', ...PROTOCOL_HEADERS, Authorization: `Bearer ${client.accessToken}` },
         body: JSON.stringify({ browserId, reason: 'e2e-three-contention-cleanup' }),
       }).catch(() => {})
       await deleteBrowser(runtime.apiBaseUrl, client.accessToken, browserId).catch(() => {})

@@ -1,3 +1,4 @@
+import { PROTOCOL_HEADERS } from './api.js'
 import { buildZip } from '@mb-browser/shared'
 import type { BrowserExtensionSummary } from '@mb-browser/shared'
 
@@ -48,7 +49,7 @@ export function buildProbeExtensionZip(
 }
 
 function authHeaders(token: string, contentType?: string): Record<string, string> {
-  const headers: Record<string, string> = { Authorization: `Bearer ${token}` }
+  const headers: Record<string, string> = { ...PROTOCOL_HEADERS, Authorization: `Bearer ${token}` }
   if (contentType)
     headers['Content-Type'] = contentType
   return headers

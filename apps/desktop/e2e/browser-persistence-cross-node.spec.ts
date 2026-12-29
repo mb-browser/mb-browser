@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
-import { createBrowser, deleteBrowser, freshClientLogin, uniqueBrowserName, updateBrowserConfig } from './helpers/api.js'
+import { createBrowser, deleteBrowser, freshClientLogin, uniqueBrowserName, updateBrowserConfig, PROTOCOL_HEADERS } from './helpers/api.js'
 import { connectCloakBrowser } from './helpers/cdp.js'
 import {
   assertSiteDataRestored,
@@ -126,7 +126,7 @@ test.describe('desktop browser data persistence across nodes', () => {
         if (fresh) {
           await fetch(`${runtime.apiBaseUrl}/api/sync/lock/force-release`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${fresh.accessToken}` },
+            headers: { 'Content-Type': 'application/json', ...PROTOCOL_HEADERS, Authorization: `Bearer ${fresh.accessToken}` },
             body: JSON.stringify({ browserId, reason: 'e2e-persist-cross-cleanup' }),
           }).catch(() => {})
           await deleteBrowser(runtime.apiBaseUrl, fresh.accessToken, browserId).catch(() => {})

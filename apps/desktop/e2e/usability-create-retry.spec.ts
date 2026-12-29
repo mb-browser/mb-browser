@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
-import { freshClientLogin, uniqueBrowserName } from './helpers/api.js'
+import { freshClientLogin, uniqueBrowserName, PROTOCOL_HEADERS } from './helpers/api.js'
 import { launchDesktopApp, waitForHomePage } from './helpers/electron-app.js'
 import { allocateFreePort } from './helpers/ports.js'
 import { loadRuntimeState, writeDesktopSettings } from './helpers/runtime-state.js'
@@ -35,7 +35,7 @@ test('create flow keeps one browser when metadata save fails once', async () => 
     await expect(page.getByText(name, { exact: true })).toBeVisible()
 
     const res = await fetch(`${runtime.apiBaseUrl}/api/browsers`, {
-      headers: { Authorization: `Bearer ${client.accessToken}` },
+      headers: { ...PROTOCOL_HEADERS, Authorization: `Bearer ${client.accessToken}` },
     })
     const body = await res.json() as { items?: Array<{ name: string }> } | Array<{ name: string }>
     const items = Array.isArray(body) ? body : body.items ?? []
@@ -44,11 +44,11 @@ test('create flow keeps one browser when metadata save fails once', async () => 
   finally {
     await app.close().catch(() => {})
     const res = await fetch(`${runtime.apiBaseUrl}/api/browsers`, {
-      headers: { Authorization: `Bearer ${client.accessToken}` },
+      headers: { ...PROTOCOL_HEADERS, Authorization: `Bearer ${client.accessToken}` },
     })
     const body = await res.json() as { items?: Array<{ id: string, name: string }> } | Array<{ id: string, name: string }>
     const items = Array.isArray(body) ? body : body.items ?? []
     for (const item of items.filter(entry => entry.name === name))
-      await fetch(`${runtime.apiBaseUrl}/api/browsers/${item.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${client.accessToken}` } })
+      await fetch(`${runtime.apiBaseUrl}/api/browsers/${item.id}`, { method: 'DELETE', headers: { ...PROTOCOL_HEADERS, Authorization: `Bearer ${client.accessToken}` } })
   }
 })

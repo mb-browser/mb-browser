@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import type { Browser } from '@mb-browser/shared'
-import { createBrowser, deleteBrowser, freshClientLogin, uniqueBrowserName } from './helpers/api.js'
+import { createBrowser, deleteBrowser, freshClientLogin, uniqueBrowserName, PROTOCOL_HEADERS } from './helpers/api.js'
 import { launchDesktopApp, waitForHomePage } from './helpers/electron-app.js'
 import { readHeadVersion, seedLocalState, seedRemoteHead } from './helpers/fixtures.js'
 import { loadRuntimeState, writeDesktopSettings } from './helpers/runtime-state.js'
@@ -26,7 +26,7 @@ async function api(
     ...init,
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${client.accessToken}`,
+      ...PROTOCOL_HEADERS, Authorization: `Bearer ${client.accessToken}`,
       ...(init?.headers ?? {}),
     },
   })

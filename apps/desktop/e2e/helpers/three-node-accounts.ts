@@ -1,5 +1,5 @@
 import type { Browser } from '@mb-browser/shared'
-import { createBrowser, loginAdmin, loginClient, type LoginResult } from './api.js'
+import { createBrowser, loginAdmin, loginClient, type LoginResult, PROTOCOL_HEADERS } from './api.js'
 
 export interface ThreeNodeAccounts {
   a: LoginResult
@@ -48,7 +48,7 @@ async function createAccounts(apiBaseUrl: string): Promise<ThreeNodeAccounts> {
 }
 
 async function ensureUser(apiBaseUrl: string, adminToken: string, username: string): Promise<void> {
-  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` }
+  const headers = { 'Content-Type': 'application/json', ...PROTOCOL_HEADERS, Authorization: `Bearer ${adminToken}` }
   const list = await fetch(`${apiBaseUrl}/api/admin/users`, { headers })
   if (!list.ok)
     throw new Error(`list users failed: ${list.status}`)
@@ -101,7 +101,7 @@ export async function shareBrowser(
   for (const username of usernames) {
     const res = await fetch(`${apiBaseUrl}/api/browsers/${browserId}/shares`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ownerToken}` },
+      headers: { 'Content-Type': 'application/json', ...PROTOCOL_HEADERS, Authorization: `Bearer ${ownerToken}` },
       body: JSON.stringify({ username }),
     })
     if (!res.ok) {

@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { ChildProcess } from 'node:child_process'
 import { expect, test } from '@playwright/test'
-import { createBrowser, deleteBrowser, freshClientLogin, uniqueBrowserName } from './helpers/api.js'
+import { createBrowser, deleteBrowser, freshClientLogin, uniqueBrowserName, PROTOCOL_HEADERS } from './helpers/api.js'
 import { launchDesktopApp, spawnDesktopProcess, waitForHomePage } from './helpers/electron-app.js'
 import { allocateFreePort } from './helpers/ports.js'
 import { loadRuntimeState, writeDesktopSettings } from './helpers/runtime-state.js'
@@ -27,7 +27,7 @@ test.describe('logging diagnostics', () => {
     async function api(path: string, init?: RequestInit) {
       const res = await fetch(`${runtime.apiBaseUrl}${path}`, {
         ...init,
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${client.accessToken}`, ...(init?.headers ?? {}) },
+        headers: { 'Content-Type': 'application/json', ...PROTOCOL_HEADERS, Authorization: `Bearer ${client.accessToken}`, ...(init?.headers ?? {}) },
       })
       return { status: res.status, body: (await res.json().catch(() => null)) as Record<string, unknown> | null }
     }
@@ -100,7 +100,7 @@ test.describe('logging diagnostics', () => {
           // 先释放模拟锁再删，避免 delete 被 browser_in_use 挡住
           await fetch(`${runtime.apiBaseUrl}/api/sync/lock/release`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${fresh.accessToken}` },
+            headers: { 'Content-Type': 'application/json', ...PROTOCOL_HEADERS, Authorization: `Bearer ${fresh.accessToken}` },
             body: JSON.stringify({ browserId, instanceId: 'e2e-logging-holder' }),
           }).catch(() => {})
           await deleteBrowser(runtime.apiBaseUrl, fresh.accessToken, browserId).catch(() => {})

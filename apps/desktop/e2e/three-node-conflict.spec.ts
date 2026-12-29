@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import type { Browser } from '@mb-browser/shared'
-import { deleteBrowser, uniqueBrowserName } from './helpers/api.js'
+import { deleteBrowser, uniqueBrowserName, PROTOCOL_HEADERS } from './helpers/api.js'
 import { readHeadVersion, seedLocalState, seedRemoteHead } from './helpers/fixtures.js'
 import {
   createSharedBrowser,
@@ -103,7 +103,7 @@ test.describe('three-node sync conflict', () => {
     await stopIfRunning(forkId ?? browserId)
     await fetch(`${runtime.apiBaseUrl}/api/sync/lock/force-release`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${client.accessToken}` },
+      headers: { 'Content-Type': 'application/json', ...PROTOCOL_HEADERS, Authorization: `Bearer ${client.accessToken}` },
       body: JSON.stringify({ browserId, reason: 'e2e-three-conflict-cleanup' }),
     }).catch(() => {})
     // 不要在这里重新登录：单会话策略会让三端共享的 accessToken 失效。
@@ -209,14 +209,14 @@ test.describe('three-node sync conflict', () => {
       const forkNamePattern = /(（分叉 |\(fork )\d{4}-/
       await expect.poll(async () => {
         const res = await fetch(`${runtime.apiBaseUrl}/api/browsers`, {
-          headers: { Authorization: `Bearer ${client.accessToken}` },
+          headers: { ...PROTOCOL_HEADERS, Authorization: `Bearer ${client.accessToken}` },
         })
         const list = await res.json() as Browser[]
         return list.find(item => item.id !== browserId && forkNamePattern.test(item.name))?.id ?? null
       }, { timeout: 90_000 }).not.toBeNull()
 
       const res = await fetch(`${runtime.apiBaseUrl}/api/browsers`, {
-        headers: { Authorization: `Bearer ${client.accessToken}` },
+        headers: { ...PROTOCOL_HEADERS, Authorization: `Bearer ${client.accessToken}` },
       })
       const list = await res.json() as Browser[]
       forkId = list.find(item => item.id !== browserId && forkNamePattern.test(item.name))?.id

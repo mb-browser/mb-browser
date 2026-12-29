@@ -1,9 +1,10 @@
+import { PROTOCOL_HEADERS } from './api.js'
 import type { ProxyProfileInput, ProxyProfileSummary } from '@mb-browser/shared'
 
 function authHeaders(token: string): Record<string, string> {
   return {
     'Content-Type': 'application/json',
-    Authorization: `Bearer ${token}`,
+    ...PROTOCOL_HEADERS, Authorization: `Bearer ${token}`,
   }
 }
 
@@ -32,7 +33,7 @@ export async function deleteProxyProfile(
 ): Promise<void> {
   const res = await fetch(`${apiBaseUrl}/api/proxy-profiles/${profileId}`, {
     method: 'DELETE',
-    headers: { Authorization: `Bearer ${adminToken}` },
+    headers: { ...PROTOCOL_HEADERS, Authorization: `Bearer ${adminToken}` },
   })
   if (!res.ok && res.status !== 404)
     throw new Error(`Delete proxy profile failed (${res.status})`)
