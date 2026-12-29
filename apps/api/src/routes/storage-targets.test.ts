@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createSyncRouteHarness } from '../test/sync-route-harness.js'
-import { isValidStorageEndpoint, isValidStoragePrefix } from '../lib/storage-targets.js'
+import { isFixedStoragePrefix, isValidStorageEndpoint } from '../lib/storage-targets.js'
 import { storageTargetsRouter } from './storage-targets.js'
 
 function setup() {
@@ -17,51 +17,52 @@ function setup() {
 
 const count = (d1: ReturnType<typeof setup>['d1']) => (d1.raw.prepare('SELECT COUNT(*) AS n FROM storage_targets').get() as { n: number }).n
 
-describe('prefix is restricted to [A-Za-z0-9._/-]', () => {
-  it.each(['browsers/', 'team-1/browsers.v2/', 'a_b', 'A/B/C'])('isValidStoragePrefix accepts %j', (prefix) => {
-    expect(isValidStoragePrefix(prefix)).toBe(true)
+describe('prefix is fixed to browsers/', () => {
+  it.each(['browsers/', 'browsers'])('isFixedStoragePrefix accepts %j', (prefix) => {
+    expect(isFixedStoragePrefix(prefix)).toBe(true)
   })
 
-  it.each(['', 'a@b/', 'a+b/', 'a:b/', 'a=b/', 'a&b/', 'a$b/', 'a,b/', 'a;b/', 'a b/', '中文/', '../x/', 'a/../b/', 'a/./b', 'a//b/', '/abs/', 'a?b', 'a#b', 'a\\b', 'a%2Fb', 42, null])('isValidStoragePrefix rejects %j', (prefix) => {
-    expect(isValidStoragePrefix(prefix)).toBe(false)
+  it.each(['', 'team-1/browsers/', 'browsers//', 'Browsers/', 'a/browsers/', 42, null])('isFixedStoragePrefix rejects %j', (prefix) => {
+    expect(isFixedStoragePrefix(prefix)).toBe(false)
   })
 
-  it('POST rejects an invalid prefix with 400 storage_prefix_invalid and stores nothing', async () => {
+  it('POST rejects any other prefix with 400 storage_prefix_fixed and stores nothing', async () => {
     const { call, base, d1 } = setup()
     const before = count(d1)
-    const res = await call('POST', '', { ...base, prefix: 'team@a/' })
+    const res = await call('POST', '', { ...base, prefix: 'team-1/' })
     expect(res.status).toBe(400)
-    expect((await res.json() as { code: string }).code).toBe('storage_prefix_invalid')
+    expect((await res.json() as { code: string }).code).toBe('storage_prefix_fixed')
     expect(count(d1)).toBe(before)
   })
 
-  it('POST accepts a valid prefix and defaults to browsers/ + proxy when omitted', async () => {
+  it('POST stores browsers/ whether the prefix is omitted or given without the trailing slash', async () => {
     const { call, base } = setup()
-    const a = await call('POST', '', { ...base, prefix: 'team-1/browsers.v2/' })
+    const a = await call('POST', '', { ...base, prefix: 'browsers' })
     expect(a.status).toBe(201)
-    expect((await a.json() as { prefix: string }).prefix).toBe('team-1/browsers.v2/')
+    expect((await a.json() as { prefix: string }).prefix).toBe('browsers/')
     const b = await call('POST', '', base)
     expect(b.status).toBe(201)
     expect(await b.json()).toMatchObject({ prefix: 'browsers/', uploadMode: 'proxy', region: 'auto', endpoint: null, hasCredentials: false })
   })
 
-  it('PUT rejects changing to an invalid prefix; the stored value is unchanged', async () => {
+  it('PUT rejects another prefix; the stored value is unchanged', async () => {
     const { call, base, d1 } = setup()
     const { id } = await (await call('POST', '', base)).json() as { id: string }
-    const res = await call('PUT', `/${id}`, { prefix: 'a;b/' })
+    const res = await call('PUT', `/${id}`, { prefix: 'other/' })
     expect(res.status).toBe(400)
-    expect((await res.json() as { code: string }).code).toBe('storage_prefix_invalid')
+    expect((await res.json() as { code: string }).code).toBe('storage_prefix_fixed')
     expect((d1.raw.prepare('SELECT prefix FROM storage_targets WHERE id = ?').get(id) as { prefix: string }).prefix).toBe('browsers/')
-    expect((await call('PUT', `/${id}`, { prefix: 'ok/' })).status).toBe(200)
   })
 
-  it('PUT that resubmits an unchanged legacy prefix (the form always sends it) can still edit other fields', async () => {
+  it('a legacy row with another prefix is reported as browsers/ and reset on the next save', async () => {
     const { call, base, d1 } = setup()
     const { id } = await (await call('POST', '', base)).json() as { id: string }
-    d1.raw.prepare('UPDATE storage_targets SET prefix = ? WHERE id = ?').run('legacy@x/', id)
-    const res = await call('PUT', `/${id}`, { name: 'renamed', prefix: 'legacy@x/' })
+    d1.raw.prepare('UPDATE storage_targets SET prefix = ? WHERE id = ?').run('legacy/', id)
+    expect((await (await call('GET', `/${id}`)).json() as { prefix: string }).prefix).toBe('browsers/')
+    const res = await call('PUT', `/${id}`, { name: 'renamed', prefix: 'browsers/' })
     expect(res.status).toBe(200)
     expect((await res.json() as { name: string }).name).toBe('renamed')
+    expect((d1.raw.prepare('SELECT prefix FROM storage_targets WHERE id = ?').get(id) as { prefix: string }).prefix).toBe('browsers/')
   })
 })
 

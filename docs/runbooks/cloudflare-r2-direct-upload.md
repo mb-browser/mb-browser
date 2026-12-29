@@ -117,8 +117,8 @@ Admin 表单的 **Endpoint** 填这个地址（预签名直传必填，不再按
 |------|--------|------|
 | **名称** | 如 `Production (Direct R2)` | 显示名称 |
 | **上传方式** | **预签名直传** | 生产必须直连 R2 |
-| **Bucket** | `mb-browsers` | bootstrap 创建的桶 |
-| **前缀** | `browsers/` | 默认值，一般不改 |
+| **Bucket** | `mb-browsers` | bootstrap 创建的桶；**必须是 Worker `STORAGE` 绑定的那个桶**（`wrangler.jsonc` 的 `r2_buckets`），服务端无法自动校验，填错时直传成功但服务端读不到 |
+| **前缀** | `browsers/` | 固定值，不可修改：服务端只在 `browsers/<id>/` 下读写 |
 | **Endpoint** | `https://<account_id>.r2.cloudflarestorage.com` | 见 §3.3；Account ID 与 `wrangler.jsonc` 一致 |
 | **区域** | `auto` | 默认值 |
 | **Access Key ID** | §3.2 创建的 ID | |

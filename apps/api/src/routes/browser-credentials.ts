@@ -19,7 +19,7 @@ import { resolveStorageTargetForBrowser } from '../lib/storage-targets.js'
 import { requireBrowserAccess } from '../lib/browser-access.js'
 import { presignObjects } from '../lib/presign.js'
 import { insertSyncLog } from '../lib/sync-log.js'
-import { bundleKey, manifestKey, storageStateKey } from '../lib/sync-keys.js'
+import { BROWSER_OBJECT_ROOT, bundleKey, manifestKey, storageStateKey } from '../lib/sync-keys.js'
 import { apiError, parseJsonObject } from '../lib/http.js'
 import { configEncryptionKey } from '../lib/env.js'
 import { ensureSyncLockHolder, isSyncLockHolder } from '../lib/sync-lock-holder.js'
@@ -107,13 +107,13 @@ browserCredentialsRouter.post('/:id/upload-credentials', async (c) => {
     return c.json({ error: 'No storage target configured' }, 503)
 
   if (target.upload_mode === 'proxy') {
-    const response: StorageCredentialsResponse = { mode: 'proxy', bucket: target.bucket, prefix: target.prefix, objects: {} }
+    const response: StorageCredentialsResponse = { mode: 'proxy', bucket: target.bucket, prefix: BROWSER_OBJECT_ROOT, objects: {} }
     return c.json(response)
   }
 
   try {
     const signed = await presignObjects(target, browserId, objects, 'PUT')
-    const response: StorageCredentialsResponse = { mode: 'direct', bucket: target.bucket, prefix: target.prefix, objects: signed }
+    const response: StorageCredentialsResponse = { mode: 'direct', bucket: target.bucket, prefix: BROWSER_OBJECT_ROOT, objects: signed }
     return c.json(response)
   }
   catch (err) {
@@ -137,13 +137,13 @@ browserCredentialsRouter.post('/:id/download-credentials', async (c) => {
     return c.json({ error: 'No storage target configured' }, 503)
 
   if (target.upload_mode === 'proxy') {
-    const response: StorageCredentialsResponse = { mode: 'proxy', bucket: target.bucket, prefix: target.prefix, objects: {} }
+    const response: StorageCredentialsResponse = { mode: 'proxy', bucket: target.bucket, prefix: BROWSER_OBJECT_ROOT, objects: {} }
     return c.json(response)
   }
 
   try {
     const signed = await presignObjects(target, browserId, objects, 'GET')
-    const response: StorageCredentialsResponse = { mode: 'direct', bucket: target.bucket, prefix: target.prefix, objects: signed }
+    const response: StorageCredentialsResponse = { mode: 'direct', bucket: target.bucket, prefix: BROWSER_OBJECT_ROOT, objects: signed }
     return c.json(response)
   }
   catch (err) {

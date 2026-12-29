@@ -231,7 +231,10 @@ onMounted(() => {
           <el-input v-model="form.bucket" :placeholder="t('mbbrowser.storage.dialog.bucketPlaceholder')" />
         </el-form-item>
         <el-form-item :label="t('mbbrowser.storage.dialog.prefix')">
-          <el-input v-model="form.prefix" :placeholder="t('mbbrowser.storage.dialog.prefixPlaceholder')" />
+          <el-input v-model="form.prefix" disabled data-testid="storage-prefix" />
+          <div class="w-full text-xs text-gray-500">
+            {{ t('mbbrowser.storage.dialog.prefixHint') }}
+          </div>
         </el-form-item>
         <el-form-item :label="t('mbbrowser.storage.dialog.endpoint')" :required="isDirect">
           <el-input v-model="form.endpoint" :placeholder="t('mbbrowser.storage.dialog.endpointPlaceholder')" />

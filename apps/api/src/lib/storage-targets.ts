@@ -1,5 +1,6 @@
 import type { StorageTargetInput, StorageTargetPublic, StorageUploadMode } from '@mb-browser/shared'
 import { decryptSecret, encryptSecret } from './secret-crypto.js'
+import { BROWSER_OBJECT_ROOT } from './sync-keys.js'
 
 /**
  * ADR-025：存储目标——客户端访问对象存储的方式（direct 预签名直传 / proxy 经服务端中转）。
@@ -22,14 +23,11 @@ export interface StorageTargetRow {
 }
 
 /**
- * prefix 会拼进预签名 URL 的路径。只允许 `[A-Za-z0-9._/-]`，
- * 且不含空段 / `.` / `..` / 前导 `/`——其余字符在 URL 解析与 S3 签名里的编码规则不一致。
+ * prefix 固定为对象根 `browsers/`（见 BROWSER_OBJECT_ROOT），只作展示；写入时只接受这个值（末尾 `/` 可省）。
+ * 表里的列保留，读出时一律按固定值返回，写入时顺手把旧数据改回固定值。
  */
-export function isValidStoragePrefix(value: unknown): value is string {
-  if (typeof value !== 'string' || !/^[A-Za-z0-9._/-]+$/.test(value))
-    return false
-  const segments = (value.endsWith('/') ? value.slice(0, -1) : value).split('/')
-  return segments.every(segment => segment !== '' && segment !== '.' && segment !== '..')
+export function isFixedStoragePrefix(value: unknown): boolean {
+  return value === BROWSER_OBJECT_ROOT || value === BROWSER_OBJECT_ROOT.slice(0, -1)
 }
 
 /** endpoint 用于拼预签名 URL：只接受不带查询串 / 片段 / 凭据的 http(s) 地址。 */
@@ -57,7 +55,7 @@ export function rowToPublic(row: StorageTargetRow): StorageTargetPublic {
     endpoint: row.endpoint,
     region: row.region,
     bucket: row.bucket,
-    prefix: row.prefix,
+    prefix: BROWSER_OBJECT_ROOT,
     uploadMode: row.upload_mode,
     hasCredentials: row.access_key_id !== '' && row.secret_access_key !== '',
     isDefault: row.is_default === 1,
@@ -140,7 +138,7 @@ export async function insertStorageTarget(
     input.endpoint ?? null,
     input.region || 'auto',
     input.bucket,
-    input.prefix ?? 'browsers/',
+    BROWSER_OBJECT_ROOT,
     accessKeyId,
     secretAccessKey,
     input.uploadMode ?? 'proxy',
@@ -185,7 +183,7 @@ export async function updateStorageTarget(
       endpoint = CASE WHEN ? = 1 THEN CAST(? AS TEXT) ELSE endpoint END,
       region = COALESCE(CAST(? AS TEXT), region),
       bucket = COALESCE(CAST(? AS TEXT), bucket),
-      prefix = COALESCE(CAST(? AS TEXT), prefix),
+      prefix = ?,
       access_key_id = CASE WHEN CAST(? AS TEXT) IS NOT NULL THEN CAST(? AS TEXT) ELSE access_key_id END,
       secret_access_key = CASE WHEN CAST(? AS TEXT) IS NOT NULL THEN CAST(? AS TEXT) ELSE secret_access_key END,
       upload_mode = COALESCE(CAST(? AS TEXT), upload_mode),
@@ -199,7 +197,7 @@ export async function updateStorageTarget(
     endpointProvided ? (input.endpoint || null) : null,
     input.region || null,
     input.bucket ?? null,
-    input.prefix ?? null,
+    BROWSER_OBJECT_ROOT,
     encryptedAccessKeyId,
     encryptedAccessKeyId,
     encryptedSecretKey,

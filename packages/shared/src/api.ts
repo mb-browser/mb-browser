@@ -366,7 +366,7 @@ export type ApiErrorCode =
   // 存储目标
   | 'storage_target_not_found'
   | 'storage_target_required'
-  | 'storage_prefix_invalid'
+  | 'storage_prefix_fixed'
   | 'storage_endpoint_invalid'
   | 'storage_direct_incomplete'
   | 'storage_direct_unsupported'

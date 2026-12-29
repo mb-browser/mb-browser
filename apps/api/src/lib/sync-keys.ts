@@ -1,26 +1,32 @@
 import type { BrowserSyncHead, BrowserSyncVersion } from '@mb-browser/shared'
 import type { ObjectStore, PutCondition } from '../ports/object-store.js'
 
+/**
+ * 每个 Browser 的对象都在 `browsers/<id>/` 下。服务端读写（STORAGE 绑定 / 本地目录）与直传预签名共用这一个根，
+ * 存储目标的 prefix 不可配置——两边一旦不同，客户端直传的对象服务端就读不到。
+ */
+export const BROWSER_OBJECT_ROOT = 'browsers/'
+
 export function syncHeadKey(browserId: string): string {
-  return `browsers/${browserId}/sync/head.json`
+  return `${BROWSER_OBJECT_ROOT}${browserId}/sync/head.json`
 }
 
 export function syncVersionKey(browserId: string, versionId: string): string {
-  return `browsers/${browserId}/sync/versions/${versionId}.json`
+  return `${BROWSER_OBJECT_ROOT}${browserId}/sync/versions/${versionId}.json`
 }
 
 export function syncObjectKey(browserId: string, hash: string): string {
   const normalized = hash.toLowerCase()
-  return `browsers/${browserId}/sync/objects/${normalized.slice(0, 2)}/${normalized.slice(2, 4)}/${normalized}`
+  return `${BROWSER_OBJECT_ROOT}${browserId}/sync/objects/${normalized.slice(0, 2)}/${normalized.slice(2, 4)}/${normalized}`
 }
 
 export function bundleKey(browserId: string): string {
-  return `browsers/${browserId}/bundle.tar.gz`
+  return `${BROWSER_OBJECT_ROOT}${browserId}/bundle.tar.gz`
 }
 
 /** 全量上传暂存，push 成功后提升为正式 bundle。 */
 export function bundleStagingKey(browserId: string, versionId: string): string {
-  return `browsers/${browserId}/bundle-staging/${versionId}.tar.gz`
+  return `${BROWSER_OBJECT_ROOT}${browserId}/bundle-staging/${versionId}.tar.gz`
 }
 
 /**
@@ -28,40 +34,40 @@ export function bundleStagingKey(browserId: string, versionId: string): string {
  * 文件名不是纯 UUID，客户端的暂存路由 / 预签名白名单写不到它。
  */
 export function materializeStagingKey(browserId: string, versionId: string): string {
-  return `browsers/${browserId}/bundle-staging/materialize-${versionId}.tar.gz`
+  return `${BROWSER_OBJECT_ROOT}${browserId}/bundle-staging/materialize-${versionId}.tar.gz`
 }
 
 export function bundleStagingPrefix(browserId: string): string {
-  return `browsers/${browserId}/bundle-staging/`
+  return `${BROWSER_OBJECT_ROOT}${browserId}/bundle-staging/`
 }
 
 /** 随版本暂存的 storage-state，push 的 head CAS 成功后提升为正式 storage-state.json。 */
 export function storageStateStagingKey(browserId: string, versionId: string): string {
-  return `browsers/${browserId}/storage-state-staging/${versionId}.json`
+  return `${BROWSER_OBJECT_ROOT}${browserId}/storage-state-staging/${versionId}.json`
 }
 
 export function storageStateStagingPrefix(browserId: string): string {
-  return `browsers/${browserId}/storage-state-staging/`
+  return `${BROWSER_OBJECT_ROOT}${browserId}/storage-state-staging/`
 }
 
 export function storageStateKey(browserId: string): string {
-  return `browsers/${browserId}/storage-state.json`
+  return `${BROWSER_OBJECT_ROOT}${browserId}/storage-state.json`
 }
 
 export function manifestKey(browserId: string): string {
-  return `browsers/${browserId}/manifest.json`
+  return `${BROWSER_OBJECT_ROOT}${browserId}/manifest.json`
 }
 
 export function snapshotObjectKey(browserId: string, snapshotId: string): string {
-  return `browsers/${browserId}/snapshots/${snapshotId}.tar.gz`
+  return `${BROWSER_OBJECT_ROOT}${browserId}/snapshots/${snapshotId}.tar.gz`
 }
 
 export function syncObjectsPrefix(browserId: string): string {
-  return `browsers/${browserId}/sync/objects/`
+  return `${BROWSER_OBJECT_ROOT}${browserId}/sync/objects/`
 }
 
 export function syncVersionsPrefix(browserId: string): string {
-  return `browsers/${browserId}/sync/versions/`
+  return `${BROWSER_OBJECT_ROOT}${browserId}/sync/versions/`
 }
 
 export async function readSyncHead(

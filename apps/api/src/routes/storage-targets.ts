@@ -7,7 +7,7 @@ import {
   insertStorageTarget,
   isStorageUploadMode,
   isValidStorageEndpoint,
-  isValidStoragePrefix,
+  isFixedStoragePrefix,
   listStorageTargets,
   rowToPublic,
   updateStorageTarget,
@@ -25,7 +25,7 @@ type AppEnv = {
   }
 }
 
-const PREFIX_INVALID_MESSAGE = 'prefix may only contain letters, digits, ".", "_", "-" and "/", without empty, "." or ".." segments'
+const PREFIX_FIXED_MESSAGE = 'prefix is fixed to "browsers/"; the server reads and writes objects only under that root'
 
 export const storageTargetsRouter = new Hono<AppEnv>()
 
@@ -33,12 +33,12 @@ storageTargetsRouter.use('*', adminOnlyMiddleware)
 
 /**
  * 字段格式与 direct 模式的完整性。existing 为更新前的行：
- * - 未改动的旧 prefix 放行（表单每次都带上它，否则含旧前缀的目标连名称都改不了）；
+ * - prefix 只能是固定的 `browsers/`（服务端读写的根不可配置，见 BROWSER_OBJECT_ROOT）；
  * - direct 模式要求合并后的 endpoint 与密钥齐全，否则客户端拿不到可用的预签名 URL。
  */
 function validateInput(c: Context<AppEnv>, body: Partial<StorageTargetInput>, existing: StorageTargetRow | null): Response | null {
-  if (body.prefix !== undefined && body.prefix !== null && !isValidStoragePrefix(body.prefix) && existing?.prefix !== body.prefix)
-    return apiError(c, 400, 'storage_prefix_invalid', PREFIX_INVALID_MESSAGE)
+  if (body.prefix !== undefined && body.prefix !== null && !isFixedStoragePrefix(body.prefix))
+    return apiError(c, 400, 'storage_prefix_fixed', PREFIX_FIXED_MESSAGE)
   if (body.endpoint !== undefined && body.endpoint !== null && body.endpoint !== '' && !isValidStorageEndpoint(body.endpoint))
     return apiError(c, 400, 'storage_endpoint_invalid', 'endpoint must be an http(s) URL without query, fragment or credentials')
   if (body.uploadMode !== undefined && !isStorageUploadMode(body.uploadMode))

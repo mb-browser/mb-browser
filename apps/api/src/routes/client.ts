@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import { LOG_EVENTS, type ClientConfig, type ClientLogUploadResponse, type DesktopCrashReport } from '@mb-browser/shared'
 import { getDefaultStorageTarget } from '../lib/storage-targets.js'
+import { BROWSER_OBJECT_ROOT } from '../lib/sync-keys.js'
 import {
   CLIENT_LOG_MAX_BYTES,
   CLIENT_LOG_MAX_PER_DAY,
@@ -33,7 +34,7 @@ clientRouter.get('/config', async (c) => {
   const target = await getDefaultStorageTarget(c.env.DB)
   const config: ClientConfig = {
     version: 1,
-    storage: target ? { name: target.name, bucket: target.bucket, prefix: target.prefix, uploadMode: target.upload_mode } : null,
+    storage: target ? { name: target.name, bucket: target.bucket, prefix: BROWSER_OBJECT_ROOT, uploadMode: target.upload_mode } : null,
   }
   return c.json(config)
 })

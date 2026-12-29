@@ -13,6 +13,10 @@ All notable changes to this project are documented here. The format follows [Kee
 - The Admin sign-in page shows Desktop downloads by default, from the upstream repository's latest release. Set `VITE_RELEASES_REPO=off` to hide them or `owner/name` to point at a fork.
 - The self-hosted server lists a storage prefix one directory level at a time, so the daily cleanup no longer walks every sync object for each page of browsers.
 
+### Fixed
+
+- Direct-upload URLs are always signed under `browsers/<id>/`, the only place the server reads browser objects. A storage target's prefix is now fixed to `browsers/` (other values return `400 storage_prefix_fixed`) and is read-only in Admin; previously a custom prefix sent uploads where the server could not find them.
+
 ### Security
 
 - The proxy core log tail masks the node's VLESS credential even when it is not UUID-shaped, and caps an unterminated line at 8 KiB instead of buffering it without limit.

@@ -77,10 +77,11 @@ Admin 是服务端同源托管的 Web 管理后台，地址是 `<服务器>/admi
 
 | 上传方式 | 适用 | 需要填写 |
 |----------|------|----------|
-| 经服务器中转（`proxy`） | **自建部署必须用这个**；Cloudflare 本地开发 | 名称、Bucket、前缀即可 |
+| 经服务器中转（`proxy`） | **自建部署必须用这个**；Cloudflare 本地开发 | 名称、Bucket 即可 |
 | 预签名直传（`direct`） | Cloudflare R2 或其他 S3 兼容存储的部署；大文件不经服务器 | Endpoint（R2 为 `https://<account_id>.r2.cloudflarestorage.com`）、区域（默认 `auto`）、Access Key ID / Secret Access Key；桶必须与服务端使用的是同一个 |
 
 - 自建服务端把对象存在本机目录，保存预签名直传目标会返回 400 `storage_direct_unsupported`。
+- 前缀固定为 `browsers/`，表单里只读：服务端与直传签名都只用这个根，传其他值返回 400 `storage_prefix_fixed`。
 - 新库预置一个 `Local (server proxy)` 目标（经服务器中转），自建直接用它即可。
 - 访问密钥用 `CONFIG_ENCRYPTION_KEY` 加密入库，编辑时留空保持不变；轮换该密钥后要重新保存各目标的密钥（见 [secrets.md](./secrets.md)）。
 - Cloudflare 生产配置 R2 直传的分步说明：[runbooks/cloudflare-r2-direct-upload.md](./runbooks/cloudflare-r2-direct-upload.md)。

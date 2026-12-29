@@ -74,17 +74,12 @@ describe('presignObjects', () => {
   }
 })
 
-describe('storage target prefix characters', () => {
-  // 旧数据里可能已有这些前缀：URL.pathname 不编码它们，而 encodeURIComponent 会，原先逐段比较必然 500
-  it.each(['team@a/', 'a+b/', 'a:b/', 'a=b/', 'a&b/', 'a$b/', 'a,b/', 'a;b/', 'deep/er.v2/pre-fix_1'])('signs under legacy prefix %j', async (prefix) => {
+describe('object keys', () => {
+  // 服务端读写固定在 browsers/<id>/ 下：存储目标表里残留的其他 prefix 不能把直传引到别处
+  it.each(['legacy/', 'team@a/', '../x/'])('ignores a stored prefix %j and signs under browsers/', async (prefix) => {
     const signed = await presignObjects(account({ prefix }), BROWSER_ID, ['bundle.tar.gz'], 'GET')
-    const normalized = prefix.endsWith('/') ? prefix : `${prefix}/`
-    expect(signed['bundle.tar.gz']!.key).toBe(`${normalized}${BROWSER_ID}/bundle.tar.gz`)
-    expect(new URL(signed['bundle.tar.gz']!.url).pathname).toBe(`/mb-bucket/${normalized}${BROWSER_ID}/bundle.tar.gz`)
-  })
-
-  it.each(['../x/', 'a/../b/', 'a/./b/', 'a?b/', 'a#b/', 'a\\b/', 'a/%2e%2e/b/'])('still refuses prefix %j that the URL parser would rewrite', async (prefix) => {
-    await expect(presignObjects(account({ prefix }), BROWSER_ID, ['bundle.tar.gz'], 'GET')).rejects.toThrow()
+    expect(signed['bundle.tar.gz']!.key).toBe(`browsers/${BROWSER_ID}/bundle.tar.gz`)
+    expect(new URL(signed['bundle.tar.gz']!.url).pathname).toBe(`/mb-bucket/browsers/${BROWSER_ID}/bundle.tar.gz`)
   })
 
   it.each(['../other', 'b?x', 'b#x'])('still refuses bucket %j', async (bucket) => {

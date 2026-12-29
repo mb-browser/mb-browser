@@ -2,6 +2,7 @@ import { AwsClient } from 'aws4fetch'
 import { isBrowserDataObjectName, isStorageStateStagingObjectName, isUploadableObjectName } from '@mb-browser/shared'
 import type { PresignedObject, BrowserDataObjectName, UploadableObjectName } from '@mb-browser/shared'
 import type { StorageTargetRow } from './storage-targets.js'
+import { BROWSER_OBJECT_ROOT } from './sync-keys.js'
 
 const PRESIGN_TTL_SECONDS = 3600
 
@@ -34,9 +35,9 @@ function contentTypeFor(objectName: UploadableObjectName): string {
   return isStorageStateStagingObjectName(objectName) ? 'application/json' : 'application/gzip'
 }
 
-function objectKey(basePrefix: string, browserId: string, objectName: UploadableObjectName): string {
-  const prefix = basePrefix.endsWith('/') ? basePrefix : `${basePrefix}/`
-  return `${prefix}${browserId}/${objectName}`
+/** 与服务端读写同一个根（不读存储目标的 prefix 列），否则直传的对象服务端读不到。 */
+function objectKey(browserId: string, objectName: UploadableObjectName): string {
+  return `${BROWSER_OBJECT_ROOT}${browserId}/${objectName}`
 }
 
 /** browserId 只能是单个路径段；路由层已过 requireBrowserAccess，这里是纵深防御。 */
@@ -78,7 +79,7 @@ function assertExactPath(url: URL, endpoint: string, bucket: string, key: string
 }
 
 export function browserObjectKey(browserId: string, objectName: BrowserDataObjectName): string {
-  return objectKey('browsers/', browserId, objectName)
+  return objectKey(browserId, objectName)
 }
 
 export async function presignObjects(
@@ -105,7 +106,7 @@ export async function presignObjects(
   const endpoint = targetEndpoint(target)
 
   for (const objectName of objectNames) {
-    const key = objectKey(target.prefix, browserId, objectName)
+    const key = objectKey(browserId, objectName)
     const contentType = contentTypeFor(objectName)
     const url = new URL(`${endpoint}/${target.bucket}/${key}`)
     assertExactPath(url, endpoint, target.bucket, key)
