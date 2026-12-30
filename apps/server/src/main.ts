@@ -7,6 +7,7 @@ import { serve } from '@hono/node-server'
 import { loadServerConfig, ServerConfigError } from './config.js'
 import { acquireDataDirLock, DataDirInUseError } from './data-dir-lock.js'
 import { ADMIN_MOUNT, createAdminStatic } from './admin-static.js'
+import { ResetPasswordError, runResetPasswordCommand } from './reset-password-command.js'
 import { runRestoreCommand } from './restore-command.js'
 import { RestoreError } from './sqlite-restore.js'
 import { createServerRuntime, type MigrationDirs } from './runtime.js'
@@ -17,7 +18,8 @@ import { gracefulShutdown } from './shutdown.js'
  * ADR-025：自建部署的进程入口（首选形态）。
  * 启动顺序：读配置 → 打开 SQLite 并迁移 → 监听 HTTP → 启动计划任务；
  * SIGTERM / SIGINT 时停止接收新连接，等待后台任务后退出。
- * 子命令：`restore --list` / `restore [latest | <backup-prefix>]`（见 restore-command.ts）。
+ * 子命令：`restore --list` / `restore [latest | <backup-prefix>]`（见 restore-command.ts）；
+ * `reset-password <username>`（见 reset-password-command.ts）。
  */
 
 function log(level: 'info' | 'error', msg: string, extra?: unknown): void {
@@ -68,8 +70,12 @@ async function main(): Promise<void> {
     await runRestoreCommand(config, args, line => console.log(line))
     return
   }
+  if (command === 'reset-password') {
+    await runResetPasswordCommand(config, args, line => console.log(line))
+    return
+  }
   if (command !== undefined)
-    throw new ServerConfigError(`unknown command: ${command} (supported: restore)`)
+    throw new ServerConfigError(`unknown command: ${command} (supported: restore, reset-password)`)
 
   mkdirSync(config.dataDir, { recursive: true })
   // 锁随进程存活；进程退出（含崩溃）时内核释放
@@ -129,7 +135,7 @@ async function main(): Promise<void> {
 }
 
 main().catch((err: unknown) => {
-  const known = err instanceof ServerConfigError || err instanceof DataDirInUseError || err instanceof RestoreError
+  const known = err instanceof ServerConfigError || err instanceof DataDirInUseError || err instanceof RestoreError || err instanceof ResetPasswordError
   log('error', known ? (err as Error).message : 'server failed to start', err)
   process.exit(1)
 })

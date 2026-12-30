@@ -21,7 +21,7 @@ mb-browser/
 │   ├── core/         # 领域逻辑唯一实现：ApiClient、同步、生命周期、设置
 │   ├── shared/       # 类型、API_ROUTES、locale、logger 等纯契约
 │   ├── cli/          # mb-browser 终端入口
-│   └── wrangler-kit/ # CF 引导、deploy-check、put-secrets
+│   └── wrangler-kit/ # CF 引导、deploy-check、put-secrets、reset-password
 ├── docs/             # 现行说明：product / api / security / deployment / adr / runbooks
 ├── scripts/          # 开发辅助：dev-desktop-with-api、R2 直连验证、Linux 依赖
 └── .github/workflows # CI（ci.yml，三平台矩阵）、Desktop 发版（release.yml）、E2E（e2e.yml），见 §6
@@ -173,7 +173,7 @@ Hono 应用本体在 `src/app.ts`，不引用任何运行时。由两个入口�
 
 **数据库备份端口**：`env.DB_BACKUP: DatabaseBackup`（`src/ports/database-backup.ts`），调用方只经 `lib/database-backup.ts`。
 - 默认（Worker）：白名单表逐页导出 JSON → `backups/d1/`。
-- 自建 SQLite：`apps/server/src/sqlite-backup.ts`，`VACUUM INTO` 整库快照 → `backups/sqlite/<时间戳>/`（`manifest.json` 为 `ok:true` 才算完成）；清理时始终保留最新一份完成的备份；恢复用 `main.js restore --list` / `restore latest`（先停服务）。
+- 自建 SQLite：`apps/server/src/sqlite-backup.ts`，`VACUUM INTO` 整库快照 → `backups/sqlite/<时间戳>/`（`manifest.json` 为 `ok:true` 才算完成）；清理时始终保留最新一份完成的备份；恢复用 `main.js restore --list` / `restore latest`（先停服务）。忘记口令用 `main.js reset-password <username>`（可在运行中执行）。
 - 自建 PostgreSQL：备份交给 `pg_dump` / 托管快照，注入的实现明确返回「外部管理」（`apps/server/src/runtime.ts` 的 `externalPgBackup`）。
 - 两种实现共用 `D1_BACKUP_EXCLUDED`（会话、令牌等不进备份）和 30 天保留期。
 
@@ -247,7 +247,7 @@ cors（expose X-Request-Id）
 
 ### wrangler-kit（`packages/wrangler-kit`）
 
-`bootstrap`（创建 D1/R2）、`deploy-check`、`put-secrets`、`put-license-secrets`。上传脚本先 `wrangler secret list`，已存在的 secret 默认跳过，`--rotate <NAME>` 才覆盖；决策逻辑在纯函数 `secret-plan.ts`，有 vitest 单测，纳入根 `pnpm test`。
+`bootstrap`（创建 D1/R2）、`deploy-check`、`put-secrets`、`put-license-secrets`、`reset-password`。`reset-password` 与自建的 `main.js reset-password` 共用 `@mb-browser/api/admin-kit`（`lib/password-reset.ts` 的语句清单是唯一真源，不引用 Worker 全局类型）：自建经 D1 接口执行，Cloudflare 渲染成临时 SQL 文件交给 `wrangler d1 execute --file`。上传脚本先 `wrangler secret list`，已存在的 secret 默认跳过，`--rotate <NAME>` 才覆盖；决策逻辑在纯函数 `secret-plan.ts`，有 vitest 单测，纳入根 `pnpm test`。
 
 ## 4. Data Stores
 

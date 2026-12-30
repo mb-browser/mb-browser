@@ -11,6 +11,7 @@
     "./object-store-contract": "./src/ports/object-store.contract.ts",
     "./backup-kit": "./src/backup-kit.ts",
     "./pg-kit": "./src/pg-kit.ts",
+    "./admin-kit": "./src/admin-kit.ts",
     "./package.json": "./package.json"
   },
   "scripts": {

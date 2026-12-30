@@ -101,6 +101,25 @@ Admin 是服务端同源托管的 Web 管理后台，地址是 `<服务器>/admi
 - **用户**：只能用 Desktop / CLI（`audience: client`），登录 Admin 会被拒绝。
 - **禁用**：登录被拒，已有会话失效。
 
+### 忘记口令
+
+还能登录的管理员可以在「用户管理」里给别人重置口令。所有管理员都登不进去时，在服务器上用命令重置：
+
+```bash
+# 自建（在服务端所在机器 / 容器里，服务端运行中也可执行）
+node main.js reset-password admin
+docker compose -f deploy/compose.yaml exec server node main.js reset-password admin
+
+# Cloudflare（仓库根目录，需要 CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN）
+pnpm cf:reset-password admin            # 线上 D1
+pnpm cf:reset-password admin --local    # 本地开发 D1
+```
+
+- 新口令不走命令行参数：交互终端里不回显输入两次；非交互时从 `MB_NEW_PASSWORD` 或管道 stdin 读。口令规则与 Admin 相同（至少 12 位，首尾不能有空白）。
+- 效果与 Admin 重置口令相同：替换口令哈希、吊销该用户全部会话（已登录的端需要重新登录）、清掉登录与改密的失败计数。
+- `INITIAL_ADMIN_PASSWORD` 只在用户表为空时生效，改它不能找回口令。
+- 用户被禁用时命令会提示；禁用状态仍需在 Admin 里改。
+
 ### GitHub 登录（可选，[ADR-023](./adr/023-github-oauth-and-trial-accounts.md)）
 
 服务端配置 `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`，`ADMIN_ORIGIN` 设为服务器自己的公开来源（如 `https://mb.example.com`）；GitHub OAuth App 的回调地址填 `<服务器>/api/auth/oauth/github/callback`（见 [secrets.md](./secrets.md)）。

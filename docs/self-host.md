@@ -218,4 +218,5 @@ JWT_SECRET=… CONFIG_ENCRYPTION_KEY=… MB_DATA_DIR=/srv/mb-browser node main.j
 | 所有用户共用一个限流桶 / 登录锁定波及所有人 | 在代理后面但没设 `MB_TRUST_PROXY`；代理不在内网时还要设 `MB_TRUSTED_PROXIES` |
 | Setup 的 `storage_upload` 报 direct 不可用 | 默认存储目标被设成了 direct，改回经服务器中转 |
 | 读取对象报 `corrupted object` | 磁盘上的正文或指针损坏（断电、手工改动），从备份恢复数据目录 |
+| 忘记管理员口令 | `node main.js reset-password admin`（Docker：`docker compose -f deploy/compose.yaml exec server node main.js reset-password admin`），见 [admin-guide.md §忘记口令](./admin-guide.md#忘记口令) |
 | Desktop 显示「需要升级」 | 服务端协议版本高于该 Desktop，按提示升级 Desktop |

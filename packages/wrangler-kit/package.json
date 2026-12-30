@@ -18,11 +18,13 @@
     "deploy-check": "tsx src/cli.ts deploy-check",
     "put-secrets": "tsx src/cli.ts put-secrets",
     "put-license-secrets": "tsx src/cli.ts put-license-secrets",
+    "reset-password": "tsx src/cli.ts reset-password",
     "typecheck": "tsc --noEmit",
     "types": "tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
+    "@mb-browser/api": "workspace:*",
     "@mb-browser/shared": "workspace:*"
   },
   "devDependencies": {

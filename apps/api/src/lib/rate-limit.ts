@@ -20,14 +20,7 @@ export const LOGIN_FAIL_LOCK_THRESHOLD_UNDER_ATTACK = 3
 /** 超过该长度的用户名不可能存在，直接拒绝，避免限流表被超长键撑大。 */
 export const LOGIN_USERNAME_MAX_LENGTH = 128
 
-/** 账号级计数在 login_lockouts 里的键；`*` 不是合法 IP，不会与 `(用户名|IP)` 键冲突。 */
-export function accountLockoutKey(usernameKey: string): string {
-  return `${usernameKey}|*`
-}
-/** 改密接口按用户的失败计数键。登录键是 `<用户名>|<IP>`，`#` 开头的后缀不是地址，不会相撞。 */
-export function changePasswordLockoutKey(userId: string): string {
-  return `${userId}|#change-password`
-}
+export { accountLockoutKey, changePasswordLockoutKey } from './lockout-keys.js'
 /** 分享 / 转交按调用方限制用户名查询次数，压住用这两个接口枚举用户名的速度。 */
 export const SHARE_LOOKUP_WINDOW_MS = 60_000
 export const SHARE_LOOKUP_MAX_ATTEMPTS = 30

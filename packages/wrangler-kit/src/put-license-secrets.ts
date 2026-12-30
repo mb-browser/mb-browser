@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { randomBytes, type webcrypto } from 'node:crypto'
 import { defaultSecretCommandDeps, type SecretCommandDeps } from './secret-io.js'
 import { planLicenseSecrets } from './secret-plan.js'
 
@@ -24,7 +24,7 @@ async function generateSigningKey(): Promise<{ privateKey: string, publicKey: st
     { name: 'ECDSA', namedCurve: 'P-256' },
     true,
     ['sign', 'verify'],
-  ) as CryptoKeyPair
+  ) as webcrypto.CryptoKeyPair
   const pkcs8 = await crypto.subtle.exportKey('pkcs8', pair.privateKey) as ArrayBuffer
   const spki = await crypto.subtle.exportKey('spki', pair.publicKey) as ArrayBuffer
   return {

@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Forgotten-password recovery from the server side: `node main.js reset-password <username>` for self-hosted servers and `pnpm cf:reset-password <username> [--local]` for Cloudflare. The new password is read from a hidden prompt, `MB_NEW_PASSWORD`, or stdin; the user's sessions are signed out and login lockouts are cleared.
+
 ## [0.3.1] - 2026-12-30
 
 ### Added

@@ -822,6 +822,9 @@ importers:
 
   packages/wrangler-kit:
     dependencies:
+      '@mb-browser/api':
+        specifier: workspace:*
+        version: link:../../apps/api
       '@mb-browser/shared':
         specifier: workspace:*
         version: link:../shared

@@ -230,6 +230,7 @@ INITIAL_ADMIN_PASSWORD=... pnpm cf:put-secrets   #    上传 secret（deploy 之
 - 至少 12 位；值会先 `trim`（去掉粘贴带进来的换行）再校验。
 - 自建：写进 `deploy/.env` / 环境变量，首个管理员建好后可删除。Cloudflare：`INITIAL_ADMIN_PASSWORD=... pnpm cf:put-secrets`（从环境变量读，不走 argv）。
 - 生产没有默认口令；只有 `ENVIRONMENT=local` 未配置时回退到开发口令。
+- 建好之后再改这个值不会改口令。忘记口令用 `node main.js reset-password admin`（自建）或 `pnpm cf:reset-password admin`（Cloudflare），见 [admin-guide.md §忘记口令](./admin-guide.md#忘记口令)。
 
 规则细节见 [security.md §首个管理员种子](./security.md)。
 

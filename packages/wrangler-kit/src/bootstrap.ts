@@ -10,7 +10,7 @@ export interface BootstrapResult {
   messages: string[]
 }
 
-const D1_DATABASE_NAME = 'mb-browser-db'
+export const D1_DATABASE_NAME = 'mb-browser-db'
 const R2_BUCKET_NAME = 'mb-browsers'
 /**
  * 为 mb-browser API 初始化 Cloudflare 资源。

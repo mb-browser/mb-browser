@@ -5,6 +5,7 @@ import { bootstrap } from './bootstrap.js'
 import { deployCheck } from './deploy-check.js'
 import { putSecrets } from './put-secrets.js'
 import { putLicenseSecrets } from './put-license-secrets.js'
+import { resetPassword } from './reset-password.js'
 import { readValueFromEnvOrStdin } from './secret-io.js'
 import { parseSecretFlags } from './secret-plan.js'
 import { MissingAccountIdError, whoami } from './wrangler.js'
@@ -72,10 +73,19 @@ async function main() {
         process.exit(1)
       break
     }
+    case 'reset-password': {
+      const result = await resetPassword(apiCwd, process.argv.slice(3))
+      for (const msg of result.messages)
+        console.log(msg)
+      if (!result.ok)
+        process.exit(1)
+      break
+    }
     default:
-      console.error('Usage: mb-wrangler <whoami|bootstrap|deploy-check|put-secrets|put-license-secrets>')
+      console.error('Usage: mb-wrangler <whoami|bootstrap|deploy-check|put-secrets|put-license-secrets|reset-password>')
       console.error('  put-secrets [--rotate NAME] [--yes]          — CONFIG_ENCRYPTION_KEY from env or stdin; optional env INITIAL_ADMIN_PASSWORD; existing secrets are skipped')
       console.error('  put-license-secrets [--rotate NAME] [--yes]  — ADR-022 KEK / pepper / signing key; existing secrets are skipped')
+      console.error('  reset-password <username> [--local]         — new password from MB_NEW_PASSWORD, stdin, or a hidden prompt; signs out the user')
       process.exit(1)
   }
 }

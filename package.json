@@ -17,6 +17,7 @@
     "cf:bootstrap": "pnpm --filter @mb-browser/wrangler-kit bootstrap",
     "cf:put-secrets": "pnpm --filter @mb-browser/wrangler-kit put-secrets",
     "cf:put-license-secrets": "pnpm --filter @mb-browser/wrangler-kit put-license-secrets",
+    "cf:reset-password": "pnpm --filter @mb-browser/wrangler-kit reset-password",
     "build:server": "pnpm --filter @mb-browser/shared build && pnpm --filter @mb-browser/server build",
     "build:selfhost": "node scripts/build-selfhost.mjs",
     "build:admin": "node scripts/build-admin.mjs",

@@ -213,6 +213,8 @@ Admin 不单独部署：`pnpm deploy:api` 先以 base `/admin/`、空 `VITE_API_
 
 只构建不部署用 `pnpm build:admin`。本地开发仍用 `pnpm dev:admin` + Vite 代理，无需设置 `VITE_API_BASE_URL`。
 
+忘记管理员口令：`pnpm cf:reset-password admin`（直接改线上 D1，新口令不回显输入），见 [admin-guide.md §忘记口令](./admin-guide.md#忘记口令)。
+
 ### 只开放 GitHub 登录的托管环境
 
 公开试用环境可以只保留 GitHub 登录（ADR-023）。登录页默认就有客户端下载（上游仓库的最新 Release），fork 用 `VITE_RELEASES_REPO=<owner>/<repo>` 换成自己的仓库，`VITE_RELEASES_REPO=off` 关闭：
