@@ -52,6 +52,7 @@
   },
   "devDependencies": {
     "@mb-browser/core": "workspace:*",
+    "@mb-browser/shared": "workspace:*",
     "tsx": "catalog:",
     "typescript": "catalog:"
   },

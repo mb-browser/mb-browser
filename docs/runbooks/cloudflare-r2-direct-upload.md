@@ -173,7 +173,7 @@ API_PASSWORD=<admin-password> \
 pnpm test:r2
 ```
 
-脚本会登录、创建测试 Browser、经 presigned URL 上传并校验。成功即表示 D1 凭证 + `CONFIG_ENCRYPTION_KEY` + R2 Token 链路正常。
+脚本会登录、创建临时 Browser、持锁后经预签名 URL 直传 `storage-state.json`，再**经服务端读回并比对内容**，最后释放锁、删除临时 Browser。通过即表示 D1 里的凭证、`CONFIG_ENCRYPTION_KEY`、R2 Token 都可用，且直传的桶就是 Worker 读取的桶；读回 404 说明存储目标的 Bucket 不是 Worker `STORAGE` 绑定的桶。对非本机地址必须显式提供 `API_PASSWORD`（不会回退到开发默认口令）。
 
 ### 5.4 Desktop 客户端
 

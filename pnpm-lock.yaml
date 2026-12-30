@@ -305,6 +305,9 @@ importers:
       '@mb-browser/core':
         specifier: workspace:*
         version: link:packages/core
+      '@mb-browser/shared':
+        specifier: workspace:*
+        version: link:packages/shared
       tsx:
         specifier: 'catalog:'
         version: 4.22.4
@@ -9218,7 +9221,7 @@ snapshots:
       eslint: 9.39.4(jiti@2.7.0)
       json-stable-stringify-without-jsonify: 1.0.1
       lodash.merge: 4.6.2
-      semver: 7.8.2
+      semver: 7.8.6
       typescript: 5.9.3
     transitivePeerDependencies:
       - supports-color
