@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-30
+
 ### Added
 
 - Desktop settings have an About section with the version and links to the source code and releases.
