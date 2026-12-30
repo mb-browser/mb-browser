@@ -97,7 +97,7 @@ app.get('/', (c) => {
   return c.json({
     product: SERVER_PRODUCT_ID,
     name: 'mb-browser-api',
-    version: '0.3.1',
+    version: '0.3.2',
     status: 'ok',
   })
 })
