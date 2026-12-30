@@ -76,6 +76,8 @@ export default {
         proxy_profile_not_found: "代理档案不存在",
         proxy_profile_invalid: "代理档案配置不合法",
         proxy_profile_not_granted: "该代理档案没有分配给你，请联系管理员",
+        proxy_profile_private: "私有代理档案只属于创建者，不能分配给其他用户",
+        proxy_profile_limit: "私有代理档案数量已达上限",
         storage_target_not_found: "存储目标不存在",
         storage_target_required: "请填写名称和 Bucket",
         storage_prefix_fixed: "前缀固定为 browsers/，不可修改",
@@ -536,7 +538,9 @@ export default {
     proxyProfiles: {
       title: "代理档案",
       description:
-        "代理出口（HTTP/SOCKS，或 VLESS 等由本地内核转换的节点）。档案默认只有管理员可见；分配给用户后，该用户才能在 Browser 配置里看到并绑定它。一个 Browser 一个出口。",
+        "代理出口（HTTP/SOCKS，或 VLESS / VMess / Trojan / Shadowsocks / Hysteria2 等由本地内核转换的节点）。团队档案默认只有管理员可见，分配给用户后该用户才能绑定；用户也可以在 Desktop 里建自己的私有档案（只有本人和管理员可见，不能分配）。一个 Browser 一个出口。",
+      team: "团队",
+      privateOf: "私有 · {owner}",
       addProfile: "新增档案",
       loadFailed: "加载代理档案失败",
       updated: "代理档案已更新",
@@ -548,6 +552,7 @@ export default {
         kind: "类型",
         endpoint: "出口",
         secret: "凭据",
+        owner: "归属",
         updatedAt: "更新时间"
       },
       grants: {
@@ -586,15 +591,14 @@ export default {
         namePlaceholder: "例如 日本-01",
         kind: "类型",
         kindHint:
-          "endpoint = HTTP/SOCKS 代理；core = 分享链接（由 Desktop 本地内核转换，v1 支持 VLESS）。",
+          "endpoint = HTTP/SOCKS 代理；core = 分享链接或 Clash 节点，由 Desktop 本地内核转换，支持 VLESS / VMess / Trojan / Shadowsocks / Hysteria2。",
         server: "代理服务器",
         serverPlaceholder: "http://host:8080 或 socks5://host:1080",
         username: "用户名",
         password: "密码",
         bypass: "绕过",
-        protocol: "协议",
         link: "分享链接",
-        linkPlaceholder: "vless://uuid@host:443?security=reality&...#name",
+        linkPlaceholder: "vless:// vmess:// trojan:// ss:// hysteria2:// 或 hy2:// 分享链接",
         linkHint: "链接含凭据：加密存储，不会回显到日志。",
         inputMode: "输入方式",
         modeLink: "分享链接",
@@ -612,14 +616,15 @@ export default {
     headers:
       Host: example.com`,
         yamlHint:
-          "粘贴 proxies 里的单个节点；只取白名单字段（server/port/uuid/tls/ws/reality 等），原始 YAML 不入库。",
+          "粘贴 proxies 里的单个节点（vless / vmess / trojan / ss / hysteria2）；只取白名单字段，原始 YAML 不入库。",
         yamlRequired: "请粘贴节点 YAML",
         yamlErrors: {
           invalid: "YAML 解析失败",
           notObject: "未找到节点对象",
-          notVless: "仅支持 vless 节点（当前 {type}）",
-          missingFields: "节点缺少 server/port/uuid"
+          invalidNode: "节点无效：{reason}"
         },
+        linkInvalid: "链接无效：{reason}",
+        detectedProtocol: "识别为 {protocol}",
         nameRequired: "请填写名称",
         serverRequired: "请填写代理服务器",
         linkRequired: "请填写分享链接"

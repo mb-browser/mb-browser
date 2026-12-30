@@ -68,9 +68,10 @@ describe('listing', () => {
     expect(text).not.toContain('config')
   })
 
-  it('the full config endpoint stays admin-only even for an assigned user', async () => {
+  it('the full config of a team profile stays admin-only even for an assigned user', async () => {
     await grant(profileA, alice)
-    expect((await h.request(alice, 'GET', `/api/proxy-profiles/${profileA}`)).status).toBe(403)
+    // 对非 admin 不存在与无权同为 404，不透露档案 id 是否存在
+    expect((await h.request(alice, 'GET', `/api/proxy-profiles/${profileA}`)).status).toBe(404)
     expect((await h.request(admin, 'GET', `/api/proxy-profiles/${profileA}`)).status).toBe(200)
   })
 
@@ -306,8 +307,109 @@ describe('legacy proxy password (launch-secrets)', () => {
     expect(await (await secrets()).json()).toEqual({ browserId: browser, proxyPassword: 'legacy-secret-pw' })
     const audits = credentialAudits()
     expect(audits).toHaveLength(1)
-    expect(JSON.parse(audits[0]!.details)).toMatchObject({ source: 'launch_secrets', accessRole: 'owner' })
+    expect(JSON.parse(audits[0]!.details)).toMatchObject({ source: 'launch_secrets', purpose: 'launch', accessRole: 'owner' })
     expect(audits[0]!.details).not.toContain('legacy-secret-pw')
+
+    // 「测试代理」读口令时记为 test
+    expect((await h.request(alice, 'GET', `/api/browsers/${browser}/launch-secrets?purpose=test`)).status).toBe(200)
+    const purposes = credentialAudits().map(a => (JSON.parse(a.details) as { purpose: string }).purpose)
+    expect(purposes.sort()).toEqual(['launch', 'test'])
+  })
+})
+
+describe('private profiles (owned by a user)', () => {
+  const ENDPOINT = { server: 'http://proxy.example:8080', username: 'u', password: 'private-secret-pw' }
+  async function createPrivate(actor: TestActor, name: string): Promise<ProxyProfileSummary> {
+    const res = await h.request(actor, 'POST', '/api/proxy-profiles', { name, kind: 'endpoint', config: ENDPOINT })
+    expect(res.status).toBe(201)
+    return await res.json() as ProxyProfileSummary
+  }
+
+  it('a user creates a private profile; only the owner and admins see it', async () => {
+    const mine = await createPrivate(alice, 'alice-own')
+    expect(mine).toMatchObject({ ownerUserId: alice.sub, ownerUsername: 'alice', hasSecret: true })
+    expect(await list(alice)).toEqual(['alice-own'])
+    expect(await list(bob)).toEqual([])
+    const adminView = (await (await h.request(admin, 'GET', '/api/proxy-profiles')).json() as ProxyProfileSummary[])
+    expect(adminView.find(p => p.id === mine.id)).toMatchObject({ ownerUserId: alice.sub, ownerUsername: 'alice' })
+    expect(adminView.find(p => p.id === profileA)).toMatchObject({ ownerUserId: null, ownerUsername: null })
+  })
+
+  it('admin-created profiles default to team profiles; an admin can still create a private one', async () => {
+    const res = await h.request(admin, 'GET', '/api/proxy-profiles')
+    expect((await res.json() as ProxyProfileSummary[]).every(p => p.ownerUserId === null)).toBe(true)
+    const own = await h.request(admin, 'POST', '/api/proxy-profiles', { name: 'admin-own', kind: 'endpoint', config: ENDPOINT, scope: 'private' })
+    expect(await own.json()).toMatchObject({ ownerUserId: admin.sub })
+  })
+
+  it('a regular user cannot create a team profile', async () => {
+    const res = await h.request(alice, 'POST', '/api/proxy-profiles', { name: 'team?', kind: 'endpoint', config: ENDPOINT, scope: 'team' })
+    expect(res.status).toBe(403)
+    expect(await list(alice)).toEqual([])
+  })
+
+  it('the owner reads, edits and deletes it; other users get 404', async () => {
+    const mine = await createPrivate(alice, 'alice-own')
+    const detail = await h.request(alice, 'GET', `/api/proxy-profiles/${mine.id}`)
+    expect(detail.status).toBe(200)
+    expect(await detail.json()).toMatchObject({ config: { password: 'private-secret-pw' } })
+
+    expect((await h.request(bob, 'GET', `/api/proxy-profiles/${mine.id}`)).status).toBe(404)
+    expect((await h.request(bob, 'PUT', `/api/proxy-profiles/${mine.id}`, { name: 'stolen' })).status).toBe(404)
+    expect((await h.request(bob, 'DELETE', `/api/proxy-profiles/${mine.id}`)).status).toBe(404)
+
+    const renamed = await h.request(alice, 'PUT', `/api/proxy-profiles/${mine.id}`, { name: 'alice-renamed' })
+    expect(renamed.status).toBe(200)
+    expect(await renamed.json()).toMatchObject({ name: 'alice-renamed', ownerUserId: alice.sub })
+    expect((await h.request(admin, 'GET', `/api/proxy-profiles/${mine.id}`)).status).toBe(200)
+    expect((await h.request(alice, 'DELETE', `/api/proxy-profiles/${mine.id}`)).status).toBe(200)
+    expect(await list(alice)).toEqual([])
+  })
+
+  it('a regular user still cannot edit or delete team profiles', async () => {
+    await grant(profileA, alice)
+    expect((await h.request(alice, 'PUT', `/api/proxy-profiles/${profileA}`, { name: 'x' })).status).toBe(404)
+    expect((await h.request(alice, 'DELETE', `/api/proxy-profiles/${profileA}`)).status).toBe(404)
+  })
+
+  it('private profiles cannot be granted to anyone', async () => {
+    const mine = await createPrivate(alice, 'alice-own')
+    const res = await grant(mine.id, bob)
+    expect(res.status).toBe(400)
+    expect(await code(res)).toBe('proxy_profile_private')
+  })
+
+  it('the owner binds it and reads the credentials; another user cannot bind it', async () => {
+    const mine = await createPrivate(alice, 'alice-own')
+    const own = h.addBrowser('alice-1', alice.sub)
+    expect((await bind(alice, own, mine.id)).status).toBe(200)
+    const res = await readProfile(alice, own)
+    expect(await res.json()).toMatchObject({ id: mine.id, config: { password: 'private-secret-pw' } })
+
+    const bobs = h.addBrowser('bob-1', bob.sub)
+    const denied = await bind(bob, bobs, mine.id)
+    expect(denied.status).toBe(403)
+    expect(await code(denied)).toBe('proxy_profile_not_granted')
+  })
+
+  it('caps private profiles per user', async () => {
+    for (let i = 0; i < 50; i++)
+      h.d1.raw.prepare(`INSERT INTO proxy_profiles (id, name, kind, config_json_enc, has_secret, owner_user_id) VALUES (?, ?, 'endpoint', '{}', 0, ?)`).run(`fill-${i}`, `fill-${i}`, alice.sub)
+    const res = await h.request(alice, 'POST', '/api/proxy-profiles', { name: 'one-too-many', kind: 'endpoint', config: ENDPOINT })
+    expect(res.status).toBe(409)
+    expect(await code(res)).toBe('proxy_profile_limit')
+    // 上限按人计：别人不受影响
+    await createPrivate(bob, 'bob-own')
+  })
+
+  it('deleting the user deletes their private profiles and unbinds them', async () => {
+    const mine = await createPrivate(alice, 'alice-own')
+    const shared = h.addBrowser('shared-1', bob.sub)
+    // Admin 把它绑到别人的 Browser 上，用户删除后绑定也要解除
+    expect((await bind(admin, shared, mine.id)).status).toBe(200)
+    h.d1.raw.prepare('DELETE FROM users WHERE id = ?').run(alice.sub)
+    expect(h.d1.raw.prepare('SELECT id FROM proxy_profiles WHERE id = ?').get(mine.id)).toBeUndefined()
+    expect(boundId(shared)).toBeNull()
   })
 })
 

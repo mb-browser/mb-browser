@@ -10,9 +10,9 @@ import {
   formatProxyCoreLogLine,
   ProxyCoreLogBuffer,
   MIHOMO_PROXY_NAME,
-  parseVlessLink,
   ProxyCoreError,
   resolveProxyCoreDns,
+  socks5UpstreamForEndpoint,
   startProxyCore,
 } from './proxy-core.js'
 
@@ -20,45 +20,41 @@ const VLESS_TLS = 'vless://11111111-2222-3333-4444-555555555555@node.example.com
 const VLESS_REALITY = 'vless://11111111-2222-3333-4444-555555555555@node.example.com:8443?security=reality&pbk=PUBKEY&sid=ab12&flow=xtls-rprx-vision'
 const VLESS_PLAIN = 'vless://11111111-2222-3333-4444-555555555555@node.example.com:80?type=grpc&serviceName=svc'
 
-describe('parseVlessLink', () => {
-  it('parses tls + ws params', () => {
-    const vless = parseVlessLink(VLESS_TLS)
-    expect(vless).toMatchObject({
+// 链接解析的完整用例在 shared/proxy-nodes.test.ts；这里只确认 core 生成的 mihomo 条目与旧行为一致
+describe('vless links → mihomo proxy', () => {
+  const proxyOf = (link: string) => (buildMihomoConfig({ protocol: 'vless', link }, 1) as any).proxies[0]
+
+  it('maps tls + ws params', () => {
+    expect(proxyOf(VLESS_TLS)).toMatchObject({
+      type: 'vless',
       uuid: '11111111-2222-3333-4444-555555555555',
       server: 'node.example.com',
       port: 443,
       tls: true,
       servername: 'cdn.example.com',
       network: 'ws',
-      wsPath: '/ws',
-      wsHost: 'cdn.example.com',
-      clientFingerprint: 'chrome',
+      'ws-opts': { path: '/ws', headers: { Host: 'cdn.example.com' } },
+      'client-fingerprint': 'chrome',
     })
   })
 
-  it('parses reality + flow', () => {
-    const vless = parseVlessLink(VLESS_REALITY)
-    expect(vless.reality).toEqual({ publicKey: 'PUBKEY', shortId: 'ab12' })
-    expect(vless.flow).toBe('xtls-rprx-vision')
-    expect(vless.clientFingerprint).toBe('chrome')
+  it('maps reality + flow and defaults the fingerprint', () => {
+    expect(proxyOf(VLESS_REALITY)).toMatchObject({
+      flow: 'xtls-rprx-vision',
+      'client-fingerprint': 'chrome',
+      'reality-opts': { 'public-key': 'PUBKEY', 'short-id': 'ab12' },
+    })
   })
 
-  it('parses grpc service name', () => {
-    const vless = parseVlessLink(VLESS_PLAIN)
-    expect(vless.network).toBe('grpc')
-    expect(vless.grpcServiceName).toBe('svc')
-    expect(vless.tls).toBe(false)
+  it('maps the grpc service name without tls', () => {
+    expect(proxyOf(VLESS_PLAIN)).toMatchObject({ network: 'grpc', tls: false, 'grpc-opts': { 'grpc-service-name': 'svc' } })
   })
 
-  it('rejects non-vless and incomplete links', () => {
-    expect(() => parseVlessLink('trojan://x@h:443')).toThrow(ProxyCoreError)
-    expect(() => parseVlessLink('vless://@h:443')).toThrow(/missing uuid/)
-    expect(() => parseVlessLink('vless://uuid@h:0')).toThrow(/missing uuid/)
-    expect(() => parseVlessLink('not a url')).toThrow(/invalid vless link/)
-  })
-
-  it('requires pbk for reality', () => {
-    expect(() => parseVlessLink('vless://uuid@h:443?security=reality')).toThrow(/requires pbk/)
+  it('rejects mismatched and incomplete links with a stable code', () => {
+    expect(() => proxyOf('trojan://x@h:443')).toThrow(ProxyCoreError)
+    expect(() => proxyOf('vless://@h:443')).toThrow(/missing uuid/)
+    expect(() => proxyOf('not a url')).toThrow(ProxyCoreError)
+    expect(() => proxyOf('vless://uuid@h:443?security=reality')).toThrow(/requires pbk/)
   })
 })
 
@@ -82,9 +78,21 @@ describe('buildMihomoConfig', () => {
     expect(config.dns['proxy-server-nameserver']).toEqual(['https://dns.alidns.com/dns-query'])
   })
 
-  it('rejects protocols that are not enabled yet', () => {
-    expect(() => buildMihomoConfig({ protocol: 'vmess', link: 'vmess://x' } as any, 1234))
-      .toThrow(/not enabled yet/)
+  it('renders every supported protocol', () => {
+    const vmess = `vmess://${btoa(JSON.stringify({ add: 'vm.example.com', port: 443, id: '11111111-2222-3333-4444-555555555555', net: 'tcp', tls: 'tls' }))}`
+    const types = [
+      { protocol: 'vmess', link: vmess },
+      { protocol: 'trojan', link: 'trojan://pw@tr.example.com:443' },
+      { protocol: 'ss', link: `ss://${btoa('aes-128-gcm:pw')}@ss.example.com:8388` },
+      { protocol: 'hysteria2', link: 'hy2://pw@hy.example.com:443' },
+    ].map(profile => (buildMihomoConfig(profile as any, 1) as any).proxies[0].type)
+    expect(types).toEqual(['vmess', 'trojan', 'ss', 'hysteria2'])
+  })
+
+  it('renders an authenticated socks5 upstream', () => {
+    const config = buildMihomoConfig({ protocol: 'socks5', node: { server: 'socks.example.com', port: 1080, username: 'u', password: 'p' } }, 1) as any
+    expect(config.proxies[0]).toEqual({ name: MIHOMO_PROXY_NAME, type: 'socks5', server: 'socks.example.com', port: 1080, udp: true, username: 'u', password: 'p' })
+    expect(() => buildMihomoConfig({ protocol: 'socks5', node: { server: 'h', port: 0 } }, 1)).toThrow(/requires server and port/)
   })
 })
 
@@ -390,7 +398,7 @@ describe('buildMihomoConfig — 明文节点字段（ADR-021）', () => {
 
   it('rejects an empty core config and reality without tls', () => {
     expect(() => buildMihomoConfig({ protocol: 'vless' } as never, 1234))
-      .toThrow(/requires link or node/)
+      .toThrow(/link or node is required/)
     expect(() => buildMihomoConfig({
       protocol: 'vless',
       node: {
@@ -426,5 +434,26 @@ describe('buildMihomoConfig proxy name', () => {
       expect(err).toBeInstanceOf(ProxyCoreError)
       expect((err as ProxyCoreError).code).toBe('proxy_core_config_invalid')
     }
+  })
+})
+
+// Chromium 不支持 SOCKS5 认证：只有这种端点改走内核，其余照旧交给浏览器
+describe('socks5UpstreamForEndpoint', () => {
+  it('routes authenticated socks5 through the core', () => {
+    expect(socks5UpstreamForEndpoint({ server: 'socks5://s.example.com:1081', username: 'u', password: 'p' }))
+      .toEqual({ protocol: 'socks5', node: { server: 's.example.com', port: 1081, username: 'u', password: 'p' } })
+    expect(socks5UpstreamForEndpoint({ server: 'socks5h://[2001:db8::1]', password: 'p' })?.node)
+      .toEqual({ server: '2001:db8::1', port: 1080, username: null, password: 'p' })
+  })
+
+  it('leaves http(s) and unauthenticated socks to the browser', () => {
+    expect(socks5UpstreamForEndpoint({ server: 'http://h:8080', username: 'u', password: 'p' })).toBeNull()
+    expect(socks5UpstreamForEndpoint({ server: 'h:8080', username: 'u', password: 'p' })).toBeNull()
+    expect(socks5UpstreamForEndpoint({ server: 'socks5://h:1080' })).toBeNull()
+    expect(socks5UpstreamForEndpoint(null)).toBeNull()
+  })
+
+  it('rejects credentials embedded in the server', () => {
+    expect(() => socks5UpstreamForEndpoint({ server: 'socks5://a:b@h:1080', username: 'u' })).toThrow(ProxyCoreError)
   })
 })

@@ -1,16 +1,21 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type {
-  AdminUserPublic,
-  ProxyCoreProtocol,
-  ProxyProfileDetail,
-  ProxyProfileGrant,
-  ProxyProfileInput,
-  ProxyProfileKind,
-  ProxyProfileSummary,
-  ProxyProfileUpdateInput,
-  ProxyVlessNode,
+import {
+  clashProxyToNode,
+  parseProxyLink,
+  proxyNodeToClash,
+  ProxyNodeError,
+  type AdminUserPublic,
+  type ProxyCoreParsedNode,
+  type ProxyCoreProfileConfig,
+  type ProxyCoreProtocol,
+  type ProxyProfileDetail,
+  type ProxyProfileGrant,
+  type ProxyProfileInput,
+  type ProxyProfileKind,
+  type ProxyProfileSummary,
+  type ProxyProfileUpdateInput,
 } from '@mb-browser/shared'
 import YAML from 'yaml'
 import { getMbApi } from '@/utils/mb-api'
@@ -28,9 +33,6 @@ const saving = ref(false)
 const dialogVisible = ref(false)
 const editingId = ref<string | null>(null)
 
-// v1 运行层只实现了 vless（见 packages/core/src/browser/proxy-core.ts）；其余协议暂不开放录入
-const coreProtocols: ProxyCoreProtocol[] = ['vless']
-
 function emptyForm() {
   return {
     name: '',
@@ -40,8 +42,7 @@ function emptyForm() {
     username: '',
     password: '',
     bypass: '',
-    // core
-    protocol: 'vless' as ProxyCoreProtocol,
+    // core：协议由链接 scheme / YAML type 识别，不单独选
     inputMode: 'link' as 'link' | 'yaml',
     link: '',
     yamlText: '',
@@ -83,11 +84,10 @@ async function openEdit(row: ProxyProfileSummary) {
       next.bypass = config.bypass ?? ''
     }
     else {
-      const config = detail.config as { protocol?: ProxyCoreProtocol, link?: string, node?: ProxyVlessNode }
-      next.protocol = config.protocol ?? 'vless'
+      const config = detail.config as ProxyCoreProfileConfig
       if (config.node) {
         next.inputMode = 'yaml'
-        next.yamlText = YAML.stringify([nodeToClash(config.node)])
+        next.yamlText = YAML.stringify([proxyNodeToClash({ protocol: config.protocol, node: config.node } as ProxyCoreParsedNode)])
       }
       else {
         next.inputMode = 'link'
@@ -103,55 +103,11 @@ async function openEdit(row: ProxyProfileSummary) {
   }
 }
 
-function optionalString(value: unknown): string | null {
-  if (typeof value !== 'string')
-    return null
-  const trimmed = value.trim()
-  return trimmed || null
-}
-
-/** 结构化字段 → 标准 mihomo/Clash 节点（编辑回显用）。 */
-function nodeToClash(node: ProxyVlessNode): Record<string, unknown> {
-  const out: Record<string, unknown> = {
-    name: node.name ?? `vless-${node.server}:${node.port}`,
-    type: 'vless',
-    server: node.server,
-    port: node.port,
-    uuid: node.uuid,
-    network: node.network ?? 'tcp',
-    tls: node.tls === true,
-    udp: true,
-  }
-  if (node.servername)
-    out.servername = node.servername
-  if (node.flow)
-    out.flow = node.flow
-  if (node.clientFingerprint)
-    out['client-fingerprint'] = node.clientFingerprint
-  if (node.skipCertVerify)
-    out['skip-cert-verify'] = true
-  if ((node.network ?? 'tcp') === 'ws') {
-    out['ws-opts'] = {
-      path: node.wsPath ?? '/',
-      ...(node.wsHost ? { headers: { Host: node.wsHost } } : {}),
-    }
-  }
-  if (node.network === 'grpc' && node.grpcServiceName)
-    out['grpc-opts'] = { 'grpc-service-name': node.grpcServiceName }
-  if (node.realityPublicKey) {
-    out['reality-opts'] = {
-      'public-key': node.realityPublicKey,
-      ...(node.realityShortId ? { 'short-id': node.realityShortId } : {}),
-    }
-  }
-  return out
-}
-
 /**
- * 粘贴的 mihomo/Clash 节点 YAML → 白名单结构化字段。
- * 只读取已知键；其余配置（external-controller/tun 等）一律丢弃，服务端还会再校验一次。
+ * 粘贴的 mihomo/Clash 节点 YAML → 白名单结构化字段（shared/proxy-nodes.ts，服务端还会再校验一次）。
+ * 只读取已知键；其余配置（external-controller/tun 等）一律丢弃。
  */
-function parseClashNode(text: string): ProxyVlessNode {
+function parseClashNode(text: string): ProxyCoreParsedNode {
   let parsed: unknown
   try {
     parsed = YAML.parse(text)
@@ -159,47 +115,46 @@ function parseClashNode(text: string): ProxyVlessNode {
   catch {
     throw new Error(t('mbbrowser.proxyProfiles.dialog.yamlErrors.invalid'))
   }
-  const asRecord = (value: unknown): Record<string, unknown> =>
-    value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
-  const root = asRecord(parsed)
+  const root = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {}
   const first = Array.isArray(parsed)
     ? parsed[0]
     : Array.isArray(root.proxies) ? root.proxies[0] : parsed
   if (!first || typeof first !== 'object' || Array.isArray(first))
     throw new Error(t('mbbrowser.proxyProfiles.dialog.yamlErrors.notObject'))
-
-  const obj = first as Record<string, unknown>
-  const type = optionalString(obj.type) ?? 'vless'
-  if (type !== 'vless')
-    throw new Error(t('mbbrowser.proxyProfiles.dialog.yamlErrors.notVless', { type }))
-  const wsOpts = asRecord(obj['ws-opts'])
-  const headers = asRecord(wsOpts.headers)
-  const grpcOpts = asRecord(obj['grpc-opts'])
-  const realityOpts = asRecord(obj['reality-opts'])
-  const networkRaw = optionalString(obj.network) ?? 'tcp'
-  const network = networkRaw === 'ws' || networkRaw === 'grpc' ? networkRaw : 'tcp'
-
-  const node: ProxyVlessNode = {
-    name: optionalString(obj.name),
-    server: optionalString(obj.server) ?? '',
-    port: Number(obj.port),
-    uuid: optionalString(obj.uuid) ?? '',
-    tls: obj.tls === true,
-    servername: optionalString(obj.servername) ?? optionalString(obj.sni),
-    network,
-    flow: optionalString(obj.flow),
-    wsPath: optionalString(wsOpts.path),
-    wsHost: optionalString(headers.Host) ?? optionalString(headers.host),
-    grpcServiceName: optionalString(grpcOpts['grpc-service-name']),
-    realityPublicKey: optionalString(realityOpts['public-key']),
-    realityShortId: optionalString(realityOpts['short-id']),
-    clientFingerprint: optionalString(obj['client-fingerprint']),
-    skipCertVerify: obj['skip-cert-verify'] === true,
+  try {
+    return clashProxyToNode(first)
   }
-  if (!node.server || !node.uuid || !Number.isInteger(node.port))
-    throw new Error(t('mbbrowser.proxyProfiles.dialog.yamlErrors.missingFields'))
-  return node
+  catch (e) {
+    if (e instanceof ProxyNodeError)
+      throw new Error(t('mbbrowser.proxyProfiles.dialog.yamlErrors.invalidNode', { reason: e.message }))
+    throw e
+  }
 }
+
+function parseLink(link: string): ProxyCoreParsedNode {
+  try {
+    return parseProxyLink(link)
+  }
+  catch (e) {
+    if (e instanceof ProxyNodeError)
+      throw new Error(t('mbbrowser.proxyProfiles.dialog.linkInvalid', { reason: e.message }))
+    throw e
+  }
+}
+
+/** 表单里实时显示识别出的协议；输入不完整时不显示。 */
+const detectedProtocol = computed<ProxyCoreProtocol | null>(() => {
+  if (form.value.kind !== 'core')
+    return null
+  try {
+    return form.value.inputMode === 'yaml'
+      ? (form.value.yamlText.trim() ? parseClashNode(form.value.yamlText).protocol : null)
+      : (form.value.link.trim() ? parseLink(form.value.link.trim()).protocol : null)
+  }
+  catch {
+    return null
+  }
+})
 
 function buildConfig() {
   if (form.value.kind === 'endpoint') {
@@ -210,12 +165,12 @@ function buildConfig() {
       bypass: form.value.bypass.trim() || null,
     }
   }
-  if (form.value.inputMode === 'yaml')
-    return { protocol: form.value.protocol, node: parseClashNode(form.value.yamlText) }
-  return {
-    protocol: form.value.protocol,
-    link: form.value.link.trim(),
+  if (form.value.inputMode === 'yaml') {
+    const parsed = parseClashNode(form.value.yamlText)
+    return { protocol: parsed.protocol, node: parsed.node }
   }
+  const link = form.value.link.trim()
+  return { protocol: parseLink(link).protocol, link }
 }
 
 function validate(): string | null {
@@ -236,6 +191,14 @@ function validate(): string | null {
     }
     else if (!form.value.link.trim()) {
       return t('mbbrowser.proxyProfiles.dialog.linkRequired')
+    }
+    else {
+      try {
+        parseLink(form.value.link.trim())
+      }
+      catch (e) {
+        return e instanceof Error ? e.message : String(e)
+      }
     }
   }
   return null
@@ -425,6 +388,14 @@ onMounted(() => {
           </span>
         </template>
       </el-table-column>
+      <el-table-column :label="t('mbbrowser.proxyProfiles.table.owner')" width="150">
+        <template #default="{ row }">
+          <el-tag v-if="row.ownerUserId" size="small" type="info" data-testid="proxy-profile-owner">
+            {{ t('mbbrowser.proxyProfiles.privateOf', { owner: row.ownerUsername ?? row.ownerUserId }) }}
+          </el-tag>
+          <span v-else class="text-xs">{{ t('mbbrowser.proxyProfiles.team') }}</span>
+        </template>
+      </el-table-column>
       <el-table-column :label="t('mbbrowser.proxyProfiles.table.secret')" width="100">
         <template #default="{ row }">
           <el-tag v-if="row.hasSecret" type="success" size="small">
@@ -443,7 +414,9 @@ onMounted(() => {
           <el-button link type="primary" @click="openEdit(scope.row as ProxyProfileSummary)">
             {{ t('mbbrowser.common.edit') }}
           </el-button>
+          <!-- 私有档案只属于创建者，不参与分配 -->
           <el-button
+            v-if="!(scope.row as ProxyProfileSummary).ownerUserId"
             link
             type="primary"
             data-testid="proxy-profile-grants"
@@ -497,16 +470,6 @@ onMounted(() => {
         </template>
 
         <template v-else>
-          <el-form-item :label="t('mbbrowser.proxyProfiles.dialog.protocol')">
-            <el-select v-model="form.protocol" style="width: 180px">
-              <el-option
-                v-for="protocol in coreProtocols"
-                :key="protocol"
-                :label="protocolLabel(protocol)"
-                :value="protocol"
-              />
-            </el-select>
-          </el-form-item>
           <el-form-item :label="t('mbbrowser.proxyProfiles.dialog.inputMode')">
             <el-radio-group v-model="form.inputMode">
               <el-radio value="link">
@@ -531,6 +494,9 @@ onMounted(() => {
             <p class="mt-1 text-xs text-gray-500">
               {{ t('mbbrowser.proxyProfiles.dialog.linkHint') }}
             </p>
+            <p v-if="detectedProtocol" class="mt-1 text-xs text-gray-500" data-testid="proxy-detected-protocol">
+              {{ t('mbbrowser.proxyProfiles.dialog.detectedProtocol', { protocol: protocolLabel(detectedProtocol) }) }}
+            </p>
           </el-form-item>
           <el-form-item v-else :label="t('mbbrowser.proxyProfiles.dialog.yamlLabel')" required>
             <el-input
@@ -541,6 +507,9 @@ onMounted(() => {
             />
             <p class="mt-1 text-xs text-gray-500">
               {{ t('mbbrowser.proxyProfiles.dialog.yamlHint') }}
+            </p>
+            <p v-if="detectedProtocol" class="mt-1 text-xs text-gray-500" data-testid="proxy-detected-protocol-yaml">
+              {{ t('mbbrowser.proxyProfiles.dialog.detectedProtocol', { protocol: protocolLabel(detectedProtocol) }) }}
             </p>
           </el-form-item>
         </template>

@@ -147,16 +147,16 @@ curl -s http://127.0.0.1:8787/api/browsers \
 | POST | `/api/browsers/:id/extensions/download-credentials` | 下载凭证（use；`{ sha256s }`，仅限该 Browser 已登记包） |
 | GET | `/api/browsers/:id/extensions/content/:sha256` | proxy 模式（经服务端中转）读取扩展包字节（use） |
 | DELETE | `/api/browsers/:id/extensions/:extensionId` | 删除登记（manage；存储对象保留给清理任务） |
-| GET | `/api/proxy-profiles` | 代理档案列表（ADR-021 脱敏视图，不含密钥）。admin 得到全部；其他用户只得到**分配给自己的** |
-| POST | `/api/proxy-profiles` | 新建代理档案（仅 admin；`endpoint` 或 `core`，配置加密落库） |
-| GET | `/api/proxy-profiles/:id` | 代理档案详情（仅 admin；解密完整配置，供管理端编辑；响应体不得落地日志） |
-| PUT/DELETE | `/api/proxy-profiles/:id` | 更新/删除代理档案（仅 admin；删除后绑定自动置空，分配记录一并删除） |
+| GET | `/api/proxy-profiles` | 代理档案列表（ADR-021 脱敏视图，不含密钥；带 `ownerUserId` / `ownerUsername`，团队档案为 `null`）。admin 得到全部；其他用户得到**分配给自己的团队档案 + 自己的私有档案** |
+| POST | `/api/proxy-profiles` | 新建代理档案（`endpoint` 或 `core`，配置加密落库）。可选 `scope`：`team`（仅 admin，admin 缺省值）建**团队档案**；`private`（非 admin 缺省值、Desktop 总是传它）建调用者自己的**私有档案**（非 admin 传 `team` 为 `403 forbidden`；每人最多 50 个，超出 `409 proxy_profile_limit`；试用账号受 `trial.allow_proxy_profiles` 约束）。`core` 的 `config` 为 `{ protocol, link }` 或 `{ protocol, node }`，协议 `vless` / `vmess` / `trojan` / `ss` / `hysteria2`，链接与节点字段由 shared `proxy-nodes.ts` 校验 |
+| GET | `/api/proxy-profiles/:id` | 代理档案详情（admin，或私有档案的本人；解密完整配置，供编辑；响应体不得落地日志）。对非 admin 不存在与无权同为 `404` |
+| PUT/DELETE | `/api/proxy-profiles/:id` | 更新/删除代理档案（admin，或私有档案的本人；对非 admin 不存在与无权同为 `404`；删除后绑定自动置空，分配记录一并删除） |
 | GET | `/api/proxy-profiles/:id/grants` | 档案的分配名单（仅 admin）。返回 `ProxyProfileGrant[]`：`{ profileId, userId, username, nickname, createdAt, createdByUserId, createdByUsername }` |
-| PUT | `/api/proxy-profiles/:id/grants/:userId` | 把档案分配给用户（仅 admin；无请求体；幂等，重复分配返回原记录）。返回 `{ ok: true, grant }`。档案不存在 `404 proxy_profile_not_found`；用户不存在 `404 user_not_found`；目标是 admin `400 invalid_target` |
+| PUT | `/api/proxy-profiles/:id/grants/:userId` | 把档案分配给用户（仅 admin；无请求体；幂等，重复分配返回原记录）。返回 `{ ok: true, grant }`。档案不存在 `404 proxy_profile_not_found`；用户不存在 `404 user_not_found`；目标是 admin `400 invalid_target`；私有档案 `400 proxy_profile_private` |
 | DELETE | `/api/proxy-profiles/:id/grants/:userId` | 撤销分配（仅 admin）。返回 `{ ok: true, removed }`。已绑定该档案的 Browser 不受影响 |
-| PUT | `/api/browsers/:id/browser-config` | `proxyProfileId`：绑定/解绑代理档案（manage；ADR-021）。把它改成**另一个**档案时，非 admin 必须已被分配该档案，否则 `403 proxy_profile_not_granted`（档案不存在时同一结果）；原值不变或置 `null` 不校验分配 |
+| PUT | `/api/browsers/:id/browser-config` | `proxyProfileId`：绑定/解绑代理档案（manage；ADR-021）。把它改成**另一个**档案时，非 admin 必须已被分配该团队档案或是该私有档案的本人，否则 `403 proxy_profile_not_granted`（档案不存在时同一结果）；原值不变或置 `null` 不校验分配 |
 | GET | `/api/browsers/:id/proxy-profile` | 启动链读取绑定档案的**完整配置**（use；含 VLESS 链接/凭据，响应体不得落地日志）。不要求调用方被分配该档案；每次成功返回写一条 `proxy_credentials_read` 审计。可选 `?purpose=test`（Desktop「测试代理档案」）只写进审计 `details.purpose`，缺省或未知值记 `launch`，不影响权限 |
-| GET | `/api/browsers/:id/launch-secrets` | 启动链读取 legacy 代理口令 `{ browserId, proxyPassword }`（use）。`proxyPassword` 非空时写一条 `proxy_credentials_read` 审计 |
+| GET | `/api/browsers/:id/launch-secrets` | 启动链读取自定义代理口令 `{ browserId, proxyPassword }`（use）。`proxyPassword` 非空时写一条 `proxy_credentials_read` 审计；可选 `?purpose=test`（Desktop 测试自定义代理）同上只进审计 |
 | POST | `/api/package-licenses/activate` | 导出包启动授权（**公开**；license key 自证；返回签名令牌 + 机器包装 DEK；ADR-022）。可选 `legacyMachineHashes: string[]`（≤ 4）：绑定值命中其中之一时改绑到 `machineHash`（指纹迁移）。许可密钥缺失或不可用时 503 `server_misconfigured`，不绑定机器、不扣次数；扣次之后服务端自身出错会退回本次扣减 |
 | POST | `/api/browsers/:id/package-licenses` | owner/admin 为自己可管理的 Browser 签发导出许可（响应一次性包含 `licenseKey` 与 `dek`，不得落地日志；许可密钥未配置时 503 `server_misconfigured`） |
 | POST | `/api/browsers/:id/package-licenses/:licenseId/abandon` | 导出组包失败后撤销刚签发的许可（manage 权限；仅对**从未激活**、本人签发或 admin 的许可生效；返回 `{ ok, changed }`，不满足条件时 `changed=false`；许可不属于该 Browser 时 404 `package_license_not_found`） |

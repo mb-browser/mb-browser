@@ -9,8 +9,11 @@ import type {
   BrowserShareSummary,
   BrowserSyncStatus,
   BrowserTransferResult,
+  ProxyProfileDetail,
+  ProxyProfileInput,
   ProxyProfileSummary,
   ProxyProfileTestResult,
+  ProxyProfileUpdateInput,
   StartPhase,
   SyncConflictInfo,
   SyncPhase,
@@ -204,6 +207,8 @@ function formatIpcError(info: IpcErrorInfo): string {
       return translate('error.code.sessionRestoreFailed')
     case 'proxy_profile_not_granted':
       return translate('error.code.proxyProfileNotGranted')
+    case 'proxy_profile_limit':
+      return translate('error.code.proxyProfileLimit')
     case 'chromium_version_mismatch':
       return translate('error.code.chromiumVersionMismatch')
     case 'credentials_required':
@@ -541,11 +546,33 @@ export const useBrowserStore = defineStore('browser', () => {
     return result.ok
   }
 
-  // ===== ADR-021：代理档案（列表；增删改在 Admin） =====
+  // ===== ADR-021：代理档案（团队档案在 Admin 维护；用户可增删改自己的私有档案） =====
   async function listProxyProfiles(): Promise<ProxyProfileSummary[]> {
     if (!window.mbBrowser?.listProxyProfiles)
       throw new Error(translate('error.unavailable.proxyProfiles'))
     return unwrap(await window.mbBrowser.listProxyProfiles())
+  }
+
+  function proxyProfileBridge(): NonNullable<typeof window.mbBrowser> {
+    if (!window.mbBrowser?.createProxyProfile)
+      throw new Error(translate('error.unavailable.proxyProfiles'))
+    return window.mbBrowser
+  }
+
+  async function getProxyProfile(id: string): Promise<ProxyProfileDetail> {
+    return unwrap(await proxyProfileBridge().getProxyProfile(id))
+  }
+
+  async function createProxyProfile(input: ProxyProfileInput): Promise<ProxyProfileSummary> {
+    return unwrap(await proxyProfileBridge().createProxyProfile(input))
+  }
+
+  async function updateProxyProfile(id: string, input: ProxyProfileUpdateInput): Promise<ProxyProfileSummary> {
+    return unwrap(await proxyProfileBridge().updateProxyProfile(id, input))
+  }
+
+  async function deleteProxyProfile(id: string): Promise<void> {
+    unwrap(await proxyProfileBridge().deleteProxyProfile(id))
   }
 
   async function testProxyProfile(browserId: string): Promise<ProxyProfileTestResult> {
@@ -1258,6 +1285,10 @@ export const useBrowserStore = defineStore('browser', () => {
     uploadBrowserExtension,
     deleteBrowserExtension,
     listProxyProfiles,
+    getProxyProfile,
+    createProxyProfile,
+    updateProxyProfile,
+    deleteProxyProfile,
     testProxyProfile,
     messageAdmin,
     launchBrowser,

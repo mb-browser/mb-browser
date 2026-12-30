@@ -22,6 +22,7 @@ declare module 'vue' {
     ConfirmDialog: typeof import('./components/ConfirmDialog.vue')['default']
     InboxDialog: typeof import('./components/InboxDialog.vue')['default']
     LegacyLocalePrompt: typeof import('./components/LegacyLocalePrompt.vue')['default']
+    ProxyProfileDialog: typeof import('./components/ProxyProfileDialog.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
     ServerAddressField: typeof import('./components/ServerAddressField.vue')['default']

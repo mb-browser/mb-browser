@@ -5,6 +5,8 @@ import { isAbsolute, join, resolve } from 'node:path'
 import type {
   Browser,
   BrowserSyncVersion,
+  ProxyProfileInput,
+  ProxyProfileUpdateInput,
   RendererLogPayload,
   TakeoverLatestResult,
   TakeoverRequest,
@@ -282,6 +284,24 @@ export function registerIpcHandlers(): void {
   // ADR-021：代理档案列表（脱敏；绑定选择用）
   secureHandle('browsers:proxy-profiles-list', () => {
     return wrapIpc('browsers:proxy-profiles-list', () => runtimeHolder.get().api.listProxyProfiles())
+  })
+
+  // ADR-021 修订：用户自己的私有档案。权限由服务端判（本人或 Admin），这里只透传；
+  // 详情含明文凭据，只给编辑对话框用，不进日志
+  secureHandle('proxy-profiles:get', (_event, id: string) => {
+    return wrapIpc('proxy-profiles:get', () => runtimeHolder.get().api.getProxyProfile(id))
+  })
+
+  secureHandle('proxy-profiles:create', (_event, input: ProxyProfileInput) => {
+    return wrapIpc('proxy-profiles:create', () => runtimeHolder.get().api.createProxyProfile(input))
+  })
+
+  secureHandle('proxy-profiles:update', (_event, payload: { id: string, input: ProxyProfileUpdateInput }) => {
+    return wrapIpc('proxy-profiles:update', () => runtimeHolder.get().api.updateProxyProfile(payload.id, payload.input))
+  })
+
+  secureHandle('proxy-profiles:delete', (_event, id: string) => {
+    return wrapIpc('proxy-profiles:delete', () => runtimeHolder.get().api.deleteProxyProfile(id))
   })
 
   // ADR-021 修订：测试已绑定的代理档案。凭据走启动同款接口（服务端照常写取凭据审计）；

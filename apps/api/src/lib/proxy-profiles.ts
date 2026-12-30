@@ -1,14 +1,16 @@
-import type {
-  ProxyCoreProfileConfig,
-  ProxyCoreProtocol,
-  ProxyEndpointProfileConfig,
-  ProxyProfileConfig,
-  ProxyProfileGrant,
-  ProxyProfileInput,
-  ProxyProfileKind,
-  ProxyProfileSummary,
-  ProxyProfileUpdateInput,
-  ProxyVlessNode,
+import {
+  isProxyCoreProtocol,
+  ProxyNodeError,
+  resolveProxyCoreConfig,
+  type ProxyCoreProfileConfig,
+  type ProxyCoreProtocol,
+  type ProxyEndpointProfileConfig,
+  type ProxyProfileConfig,
+  type ProxyProfileGrant,
+  type ProxyProfileInput,
+  type ProxyProfileKind,
+  type ProxyProfileSummary,
+  type ProxyProfileUpdateInput,
 } from '@mb-browser/shared'
 import { decryptSecret, encryptSecret } from './secret-crypto.js'
 
@@ -18,10 +20,8 @@ import { decryptSecret, encryptSecret } from './secret-crypto.js'
  */
 
 const KINDS = new Set<ProxyProfileKind>(['endpoint', 'core'])
-const CORE_PROTOCOLS = new Set<ProxyCoreProtocol>(['vless', 'vmess', 'trojan', 'ss', 'hysteria2'])
 const MAX_NAME = 100
 const MAX_TEXT = 500
-const MAX_LINK = 4000
 
 export class ProxyProfileValidationError extends Error {
   constructor(message: string) {
@@ -39,9 +39,15 @@ interface ProxyProfileRow {
   protocol: string | null
   has_secret: number
   created_by_user_id: string | null
+  owner_user_id: string | null
+  /** 列表查询 JOIN users 带出；单行查询时不存在 */
+  owner_username?: string | null
   created_at: string
   updated_at: string
 }
+
+/** 每个用户最多能建的私有档案数（防止把档案表当成无限的加密存储）。 */
+export const MAX_PRIVATE_PROXY_PROFILES = 50
 
 export interface NormalizedProxyProfile {
   name: string
@@ -87,88 +93,28 @@ function normalizeEndpointConfig(raw: unknown): ProxyEndpointProfileConfig {
   }
 }
 
-function optionalBool(value: unknown, field: string): boolean | undefined {
-  if (value === undefined || value === null)
-    return undefined
-  if (typeof value !== 'boolean')
-    throw new ProxyProfileValidationError(`${field} must be a boolean`)
-  return value
-}
-
-/** ADR-021：YAML 节点白名单化；未知字段一律丢弃，防止把 mihomo 配置注入面带进来。 */
-function normalizeVlessNode(raw: unknown): ProxyVlessNode {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw))
-    throw new ProxyProfileValidationError('node must be an object')
-  const obj = raw as Record<string, unknown>
-  const server = requireText(obj.server, 'node.server', 255)
-  if (/\s/.test(server))
-    throw new ProxyProfileValidationError('node.server must not contain whitespace')
-  const uuid = requireText(obj.uuid, 'node.uuid', 200)
-  if (/\s/.test(uuid))
-    throw new ProxyProfileValidationError('node.uuid must not contain whitespace')
-  const port = Number(obj.port)
-  if (!Number.isInteger(port) || port < 1 || port > 65535)
-    throw new ProxyProfileValidationError('node.port must be an integer between 1 and 65535')
-
-  const networkRaw = obj.network === undefined || obj.network === null
-    ? 'tcp'
-    : requireText(obj.network, 'node.network', 10)
-  if (networkRaw !== 'tcp' && networkRaw !== 'ws' && networkRaw !== 'grpc')
-    throw new ProxyProfileValidationError(`unsupported node.network: ${networkRaw}`)
-
-  const tls = optionalBool(obj.tls, 'node.tls')
-  const realityPublicKey = optionalText(obj.realityPublicKey, 'node.realityPublicKey', 200)
-  if (realityPublicKey && tls !== true)
-    throw new ProxyProfileValidationError('node reality requires tls=true')
-
-  const wsPath = optionalText(obj.wsPath, 'node.wsPath', 500)
-  if (wsPath && !wsPath.startsWith('/'))
-    throw new ProxyProfileValidationError('node.wsPath must start with /')
-
-  return {
-    server,
-    port,
-    uuid,
-    name: optionalText(obj.name, 'node.name', 100),
-    tls,
-    servername: optionalText(obj.servername, 'node.servername', 255),
-    network: networkRaw,
-    flow: optionalText(obj.flow, 'node.flow', 60),
-    wsPath,
-    wsHost: optionalText(obj.wsHost, 'node.wsHost', 255),
-    grpcServiceName: optionalText(obj.grpcServiceName, 'node.grpcServiceName', 200),
-    realityPublicKey,
-    realityShortId: optionalText(obj.realityShortId, 'node.realityShortId', 100),
-    clientFingerprint: optionalText(obj.clientFingerprint, 'node.clientFingerprint', 32),
-    skipCertVerify: optionalBool(obj.skipCertVerify, 'node.skipCertVerify'),
-  }
-}
-
+/**
+ * core 档案：协议、链接与节点的完整校验在 shared/proxy-nodes.ts（与 Desktop 生成内核配置同源），
+ * 保存时就把坏链接挡住，而不是等到启动。link 原样保存，node 保存白名单化后的字段。
+ */
 function normalizeCoreConfig(raw: unknown): ProxyCoreProfileConfig {
   if (!raw || typeof raw !== 'object')
     throw new ProxyProfileValidationError('config must be an object')
   const obj = raw as Record<string, unknown>
-  const protocol = requireText(obj.protocol, 'protocol', 20) as ProxyCoreProtocol
-  if (!CORE_PROTOCOLS.has(protocol))
+  const protocol = requireText(obj.protocol, 'protocol', 20)
+  if (!isProxyCoreProtocol(protocol))
     throw new ProxyProfileValidationError(`unsupported protocol: ${protocol}`)
-
-  const hasLink = typeof obj.link === 'string' && Boolean(obj.link.trim())
-  const hasNode = obj.node !== undefined && obj.node !== null
-  if (hasLink && hasNode)
-    throw new ProxyProfileValidationError('provide either link or node, not both')
-  if (!hasLink && !hasNode)
-    throw new ProxyProfileValidationError('link or node is required')
-
-  if (hasNode) {
-    if (protocol !== 'vless')
-      throw new ProxyProfileValidationError('node input is only supported for vless in v1')
-    return { protocol, node: normalizeVlessNode(obj.node) }
+  try {
+    const parsed = resolveProxyCoreConfig({ protocol, link: obj.link as string | undefined, node: obj.node as never })
+    return typeof obj.link === 'string' && obj.link.trim()
+      ? { protocol, link: obj.link.trim() }
+      : { protocol, node: parsed.node }
   }
-
-  const link = requireText(obj.link, 'link', MAX_LINK)
-  if (!link.startsWith(`${protocol}://`))
-    throw new ProxyProfileValidationError(`link must start with ${protocol}://`)
-  return { protocol, link }
+  catch (err) {
+    if (err instanceof ProxyNodeError)
+      throw new ProxyProfileValidationError(err.message)
+    throw err
+  }
 }
 
 export function validateProxyProfileInput(input: ProxyProfileInput): NormalizedProxyProfile {
@@ -236,34 +182,62 @@ function toSummary(row: ProxyProfileRow): ProxyProfileSummary {
     protocol: (row.protocol as ProxyCoreProtocol | null) ?? null,
     hasSecret: row.has_secret === 1,
     createdByUserId: row.created_by_user_id,
+    ownerUserId: row.owner_user_id ?? null,
+    ownerUsername: row.owner_user_id ? (row.owner_username ?? null) : null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }
 }
 
+const LIST_SELECT = `SELECT p.*, o.username AS owner_username
+  FROM proxy_profiles p
+  LEFT JOIN users o ON o.id = p.owner_user_id`
+
+/** Admin 列表：团队档案与所有用户的私有档案。 */
 export async function listProxyProfiles(db: D1Database): Promise<ProxyProfileSummary[]> {
   const { results } = await db.prepare(
-    'SELECT * FROM proxy_profiles ORDER BY created_at ASC',
+    `${LIST_SELECT} ORDER BY p.created_at ASC`,
   ).all<ProxyProfileRow>()
   return (results ?? []).map(toSummary)
 }
 
-/** 非 admin 的列表——只有分配给该用户的档案。 */
+/** 非 admin 的列表：分配给该用户的团队档案 + 自己的私有档案。 */
 export async function listProxyProfilesForUser(db: D1Database, userId: string): Promise<ProxyProfileSummary[]> {
   const { results } = await db.prepare(
-    `SELECT p.* FROM proxy_profiles p
-     JOIN proxy_profile_grants g ON g.profile_id = p.id
-     WHERE g.user_id = ?
+    `${LIST_SELECT}
+     WHERE p.owner_user_id = ?
+        OR (p.owner_user_id IS NULL AND EXISTS (
+          SELECT 1 FROM proxy_profile_grants g WHERE g.profile_id = p.id AND g.user_id = ?))
      ORDER BY p.created_at ASC`,
-  ).bind(userId).all<ProxyProfileRow>()
+  ).bind(userId, userId).all<ProxyProfileRow>()
   return (results ?? []).map(toSummary)
 }
 
-export async function isProxyProfileGranted(db: D1Database, profileId: string, userId: string): Promise<boolean> {
+/** 非 admin 能否把档案绑到自己可管理的 Browser：自己的私有档案，或分配给自己的团队档案。 */
+export async function canBindProxyProfile(db: D1Database, profileId: string, userId: string): Promise<boolean> {
   const row = await db.prepare(
-    'SELECT 1 AS granted FROM proxy_profile_grants WHERE profile_id = ? AND user_id = ?',
-  ).bind(profileId, userId).first()
+    `SELECT 1 AS ok FROM proxy_profiles p
+     WHERE p.id = ?
+       AND (p.owner_user_id = ?
+         OR (p.owner_user_id IS NULL AND EXISTS (
+           SELECT 1 FROM proxy_profile_grants g WHERE g.profile_id = p.id AND g.user_id = ?)))`,
+  ).bind(profileId, userId, userId).first()
   return Boolean(row)
+}
+
+/** 档案的归属：null = 不存在；ownerUserId 为 null = 团队档案。 */
+export async function getProxyProfileOwner(db: D1Database, id: string): Promise<{ ownerUserId: string | null } | null> {
+  const row = await db.prepare('SELECT owner_user_id FROM proxy_profiles WHERE id = ?')
+    .bind(id)
+    .first<{ owner_user_id: string | null }>()
+  return row ? { ownerUserId: row.owner_user_id ?? null } : null
+}
+
+export async function countPrivateProxyProfiles(db: D1Database, userId: string): Promise<number> {
+  const row = await db.prepare('SELECT COUNT(*) AS n FROM proxy_profiles WHERE owner_user_id = ?')
+    .bind(userId)
+    .first<{ n: number }>()
+  return Number(row?.n ?? 0)
 }
 
 const GRANT_SELECT = `SELECT g.profile_id, g.user_id, g.created_at, g.created_by,
@@ -322,7 +296,7 @@ export async function getProxyProfile(
   db: D1Database,
   id: string,
 ): Promise<ProxyProfileSummary | null> {
-  const row = await db.prepare('SELECT * FROM proxy_profiles WHERE id = ?').bind(id).first<ProxyProfileRow>()
+  const row = await db.prepare(`${LIST_SELECT} WHERE p.id = ?`).bind(id).first<ProxyProfileRow>()
   return row ? toSummary(row) : null
 }
 
@@ -369,11 +343,13 @@ export async function readProxyProfileForBrowser(
   return { id: row.proxy_profile_id, name: profile.name, kind: profile.kind, config: profile.config }
 }
 
+/** `ownerUserId` 非空即建成该用户的私有档案（不参与分配）；Admin 建团队档案时为 null。 */
 export async function createProxyProfile(
   db: D1Database,
   input: ProxyProfileInput,
   actor: { sub: string },
   encryptionKey: string,
+  ownerUserId: string | null = null,
 ): Promise<ProxyProfileSummary> {
   const profile = validateProxyProfileInput(input)
   const display = displayFields(profile)
@@ -381,8 +357,8 @@ export async function createProxyProfile(
   const encrypted = await encryptSecret(JSON.stringify(profile.config), encryptionKey)
   await db.prepare(
     `INSERT INTO proxy_profiles
-      (id, name, kind, config_json_enc, display_server, protocol, has_secret, created_by_user_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      (id, name, kind, config_json_enc, display_server, protocol, has_secret, created_by_user_id, owner_user_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).bind(
     id,
     profile.name,
@@ -392,6 +368,7 @@ export async function createProxyProfile(
     display.protocol,
     display.hasSecret ? 1 : 0,
     actor.sub,
+    ownerUserId,
   ).run()
   const summary = await getProxyProfile(db, id)
   if (!summary)

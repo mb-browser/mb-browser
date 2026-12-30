@@ -47,7 +47,7 @@ import { SyncLockKeeper, SyncLockLostError } from '../sync/lock-keeper.js'
 import { StartCancelledError } from './start-cancelled.js'
 import { StopAbandonedError } from './stop-abandoned.js'
 import { materializeBrowserExtensions } from './extensions-materialize.js'
-import { appendProxyCoreLogTail, LEGACY_PROXY_CORE_DIRNAME, proxyCoreRuntimeDir, startProxyCore, type ProxyCoreHandle } from './proxy-core.js'
+import { appendProxyCoreLogTail, LEGACY_PROXY_CORE_DIRNAME, proxyCoreRuntimeDir, socks5UpstreamForEndpoint, startProxyCore, type ProxyCoreHandle, type ProxyCoreSource } from './proxy-core.js'
 import { SessionExpiredError } from '../auth/session-refresh.js'
 import {
   assessForceUploadHint,
@@ -580,35 +580,39 @@ export class BrowserController {
       let effectiveConfig: BrowserLaunchConfig
         = extensionDirs.length > 0 ? { ...config, extensionDirs } : config
       const boundProfile = await this.api.getBrowserProxyProfile(browserId)
-      if (boundProfile) {
-        if (boundProfile.kind === 'endpoint') {
-          const proxy = boundProfile.config as import('@mb-browser/shared').ProxyEndpointProfileConfig
-          effectiveConfig = {
-            ...effectiveConfig,
-            proxy: {
-              server: proxy.server,
-              username: proxy.username ?? undefined,
-              password: proxy.password ?? undefined,
-              bypass: proxy.bypass ?? undefined,
-            },
-          }
+      if (boundProfile?.kind === 'endpoint') {
+        const proxy = boundProfile.config as import('@mb-browser/shared').ProxyEndpointProfileConfig
+        effectiveConfig = {
+          ...effectiveConfig,
+          proxy: {
+            server: proxy.server,
+            username: proxy.username ?? undefined,
+            password: proxy.password ?? undefined,
+            bypass: proxy.bypass ?? undefined,
+          },
         }
-        else {
-          const bin = this.deps.getProxyCoreBin?.() ?? process.env.MB_PROXY_CORE_BIN?.trim()
-          if (!bin)
-            throw new Error('Proxy core binary is not configured (browser uses a VLESS proxy profile)')
-          const core = await startProxyCore({
-            bin,
-            dir: proxyCoreRuntimeDir(this.deps.getBrowsersDir(), instanceId),
-            profile: boundProfile.config as import('@mb-browser/shared').ProxyCoreProfileConfig,
-          })
-          managed.proxyCore = core
-          effectiveConfig = {
-            ...effectiveConfig,
-            proxy: { server: `http://127.0.0.1:${core.port}` },
-          }
-          log.info(LOG_EVENTS.proxyCoreStart, 'proxy core started', { port: core.port })
+      }
+      // 内核来源：core 档案；或带认证的 SOCKS5 端点（档案或 Browser 自定义代理）——Chromium 不支持 SOCKS5 认证
+      const coreSource: ProxyCoreSource | null = boundProfile && boundProfile.kind !== 'endpoint'
+        ? boundProfile.config as import('@mb-browser/shared').ProxyCoreProfileConfig
+        : socks5UpstreamForEndpoint(effectiveConfig.proxy)
+      if (coreSource) {
+        const bin = this.deps.getProxyCoreBin?.() ?? process.env.MB_PROXY_CORE_BIN?.trim()
+        if (!bin)
+          throw new Error('Proxy core binary is not configured (browser uses a local-core proxy profile or an authenticated SOCKS5 proxy)')
+        const core = await startProxyCore({
+          bin,
+          dir: proxyCoreRuntimeDir(this.deps.getBrowsersDir(), instanceId),
+          profile: coreSource,
+        })
+        managed.proxyCore = core
+        effectiveConfig = {
+          ...effectiveConfig,
+          // bypass 对本地端口没有意义：内核只有一个出站，所有流量都走它
+          proxy: { server: `http://127.0.0.1:${core.port}` },
+          proxyConfig: null,
         }
+        log.info(LOG_EVENTS.proxyCoreStart, 'proxy core started', { port: core.port, upstream: coreSource.protocol })
       }
 
       // ADR-021 §4：core 档案的 geo 必须经本地内核探测；失败即中止启动（不回退直连）

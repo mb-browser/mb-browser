@@ -12,6 +12,8 @@ import type {
 } from '@mb-browser/shared'
 import { useBrowserStore } from '../stores/browser'
 import { formatDateTime } from '../utils/datetime'
+import ConfirmDialog from './ConfirmDialog.vue'
+import ProxyProfileDialog from './ProxyProfileDialog.vue'
 
 const props = defineProps<{
   browserId?: string | null
@@ -78,19 +80,85 @@ const advancedOpen = ref(false)
 const legacyProxyOpen = ref(true)
 
 const boundProfile = computed(() => proxyProfiles.value.find(profile => profile.id === form.proxyProfileId) ?? null)
+
+/**
+ * 私有档案（ADR-021 修订）：用户在这里新建 / 编辑 / 删除自己的档案；团队档案仍在 Admin 维护。
+ * 普通用户的列表里只有自己的私有档案带 owner，Admin 能看到全部，服务端照样允许他编辑。
+ */
+const profileDialogVisible = ref(false)
+const profileDialogId = ref<string | null>(null)
+const deleteProfileConfirm = ref(false)
+const profileActionError = ref<string | null>(null)
+const selectedPrivateProfile = computed(() => (boundProfile.value?.ownerUserId ? boundProfile.value : null))
+
+function openProfileDialog(id: string | null): void {
+  profileActionError.value = null
+  profileDialogId.value = id
+  profileDialogVisible.value = true
+}
+
+async function refreshProxyProfiles(): Promise<void> {
+  proxyProfiles.value = await store.listProxyProfiles().catch(() => proxyProfiles.value)
+}
+
+async function onProfileSaved(profile: ProxyProfileSummary): Promise<void> {
+  await refreshProxyProfiles()
+  // 新建后直接选上（仍需保存配置才会绑定）
+  if (!profileDialogId.value)
+    form.proxyProfileId = profile.id
+}
+
+async function deleteSelectedProfile(): Promise<void> {
+  const profile = selectedPrivateProfile.value
+  if (!profile)
+    return
+  profileActionError.value = null
+  try {
+    await store.deleteProxyProfile(profile.id)
+    // 服务端已解除所有绑定；表单与快照一起回到「未绑定」，免得出现假的未保存改动
+    if (form.proxyProfileId === profile.id)
+      form.proxyProfileId = ''
+    if (loadedConfig.value?.proxyProfile?.id === profile.id)
+      loadedConfig.value = { ...loadedConfig.value, proxyProfile: null }
+    await refreshProxyProfiles()
+  }
+  catch (err) {
+    profileActionError.value = err instanceof Error ? err.message : String(err)
+  }
+}
 /** 绑定档案优先于 legacy proxy_* 字段（ADR-021），避免两套设置互相矛盾。 */
 const legacyProxyDisabled = computed(() => Boolean(props.disabled || form.proxyProfileId))
 
 /**
- * 测试走「该 Browser 已保存的绑定档案」：凭据经启动同款接口读取并写审计，
- * 下拉里改了但没保存的选择测不了，提示先保存。
+ * 测试走「该 Browser 已保存的设置」：绑定档案，没有档案时是自定义代理；
+ * 凭据经启动同款接口读取并写审计。改了但没保存的设置测不了，提示先保存。
  */
 const proxyTesting = ref(false)
 const proxyTestResult = ref<ProxyProfileTestResult | null>(null)
 const proxyTestError = ref<string | null>(null)
 const savedProfileId = computed(() => loadedConfig.value?.proxyProfile?.id ?? '')
-const proxyTestNeedsSave = computed(() => Boolean(form.proxyProfileId) && form.proxyProfileId !== savedProfileId.value)
-const canTestProxy = computed(() => Boolean(props.browserId && savedProfileId.value && !proxyTestNeedsSave.value && !proxyTesting.value))
+const proxyTestTarget = computed<'profile' | 'custom' | null>(() =>
+  form.proxyProfileId ? 'profile' : form.proxyServer.trim() ? 'custom' : null)
+const customProxyDirty = computed(() => {
+  const saved = loadedConfig.value?.proxy
+  return form.proxyServer.trim() !== (saved?.server ?? '')
+    || form.proxyUsername.trim() !== (saved?.username ?? '')
+    || form.proxyPassword !== ''
+    || form.clearProxyPassword
+})
+const proxyTestNeedsSave = computed(() => {
+  if (proxyTestTarget.value === 'profile')
+    return form.proxyProfileId !== savedProfileId.value
+  if (proxyTestTarget.value === 'custom')
+    return Boolean(savedProfileId.value) || customProxyDirty.value
+  return false
+})
+const canTestProxy = computed(() => Boolean(props.browserId && proxyTestTarget.value && !proxyTestNeedsSave.value && !proxyTesting.value))
+/** Chromium 不支持 SOCKS5 认证：这类代理由本地内核转换，界面上说明一下。 */
+const socksAuthViaCore = computed(() =>
+  !form.proxyProfileId
+  && /^socks5h?:\/\/|^socks:\/\//i.test(form.proxyServer.trim())
+  && Boolean(form.proxyUsername.trim() || form.proxyPassword || loadedConfig.value?.proxy.hasPassword))
 
 async function testProxy(): Promise<void> {
   if (!props.browserId || !canTestProxy.value)
@@ -102,7 +170,7 @@ async function testProxy(): Promise<void> {
   try {
     const result = await store.testProxyProfile(browserId)
     // 测试期间切换了 Browser 或改了下拉选择：结果已不对应当前界面，丢弃
-    if (props.browserId === browserId && form.proxyProfileId === result.profileId)
+    if (props.browserId === browserId && form.proxyProfileId === (result.profileId ?? ''))
       proxyTestResult.value = result
   }
   catch (err) {
@@ -148,7 +216,10 @@ function profileOptionLabel(profile: ProxyProfileSummary): string {
   const detail = profile.kind === 'core'
     ? `${profile.protocol ?? 'core'} · ${t('browser.config.proxyProfileCore')}`
     : `HTTP/SOCKS · ${profile.server ?? '—'}`
-  return `${profile.name} · ${detail}`
+  const owner = profile.ownerUserId
+    ? ` · ${t('browser.config.privateProfile.tag', { owner: profile.ownerUsername ?? '' })}`
+    : ''
+  return `${profile.name} · ${detail}${owner}`
 }
 
 const showManualGeo = computed(() => form.geoMode === 'manual')
@@ -565,6 +636,7 @@ defineExpose({
       <details
         class="mb-disclosure"
         :open="advancedOpen"
+        data-testid="browser-config-advanced"
         @toggle="onAdvancedToggle"
       >
         <summary>
@@ -627,7 +699,7 @@ defineExpose({
                 </option>
               </select>
               <button
-                v-if="browserId && form.proxyProfileId"
+                v-if="browserId && proxyTestTarget"
                 type="button"
                 class="mb-btn mb-btn--sm shrink-0"
                 data-testid="proxy-profile-test"
@@ -638,12 +710,50 @@ defineExpose({
                 {{ proxyTesting ? t('browser.config.proxyTest.running') : t('browser.config.proxyTest.button') }}
               </button>
             </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                class="mb-btn mb-btn--sm mb-btn--ghost"
+                data-testid="proxy-profile-create"
+                :disabled="disabled"
+                @click="openProfileDialog(null)"
+              >
+                <i class="i-carbon-add" aria-hidden="true" />
+                {{ t('browser.config.privateProfile.create') }}
+              </button>
+              <template v-if="selectedPrivateProfile">
+                <button
+                  type="button"
+                  class="mb-btn mb-btn--sm mb-btn--ghost"
+                  data-testid="proxy-profile-edit"
+                  :disabled="disabled"
+                  @click="openProfileDialog(selectedPrivateProfile.id)"
+                >
+                  {{ t('browser.config.privateProfile.edit') }}
+                </button>
+                <button
+                  type="button"
+                  class="mb-btn mb-btn--sm mb-btn--ghost text-panel-danger"
+                  data-testid="proxy-profile-delete"
+                  :disabled="disabled"
+                  @click="deleteProfileConfirm = true"
+                >
+                  {{ t('browser.config.privateProfile.delete') }}
+                </button>
+              </template>
+            </div>
+            <p v-if="profileActionError" class="mb-alert mb-alert--danger text-xs" role="alert">
+              {{ profileActionError }}
+            </p>
             <span class="mb-field-hint">{{ t('browser.config.proxyProfileHint') }}</span>
             <span
               v-if="boundProfile?.kind === 'core'"
               class="mb-field-hint"
             >
               {{ t('browser.config.proxyProfileCoreHint') }}
+            </span>
+            <span v-if="proxyTestTarget === 'custom'" class="mb-field-hint" data-testid="proxy-test-custom-target">
+              {{ t('browser.config.proxyTest.customTarget') }}
             </span>
             <span v-if="proxyTestNeedsSave" class="mb-field-hint" data-testid="proxy-profile-test-save-first">
               {{ t('browser.config.proxyTest.saveFirst') }}
@@ -780,6 +890,10 @@ defineExpose({
                 {{ t('browser.config.clearPassword') }}
               </label>
 
+              <p v-if="socksAuthViaCore" class="mb-field-hint" data-testid="proxy-socks-auth-core">
+                {{ t('browser.config.socksAuthViaCore') }}
+              </p>
+
               <label class="mb-field">
                 <span class="mb-field-label">{{ t('browser.config.proxyBypass') }}</span>
                 <input
@@ -842,5 +956,19 @@ defineExpose({
         </p>
       </div>
     </template>
+    <ProxyProfileDialog
+      v-model:visible="profileDialogVisible"
+      :profile-id="profileDialogId"
+      @saved="onProfileSaved"
+    />
+    <ConfirmDialog
+      v-model:visible="deleteProfileConfirm"
+      :title="t('browser.config.privateProfile.deleteTitle')"
+      :body="t('browser.config.privateProfile.deleteBody', { name: selectedPrivateProfile?.name ?? '' })"
+      :confirm-label="t('browser.config.privateProfile.delete')"
+      :cancel-label="t('browser.dialog.cancel')"
+      danger
+      @confirm="deleteSelectedProfile"
+    />
   </div>
 </template>

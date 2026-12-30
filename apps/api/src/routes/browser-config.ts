@@ -195,8 +195,11 @@ browserConfigRouter.get('/:id/launch-secrets', async (c) => {
   )
   // 没有口令时这个响应不含凭据，不记
   if (proxyPassword) {
+    // 用途只用于审计区分（启动 / 测试自定义代理），不影响权限
+    const purpose: ProxyCredentialsReadPurpose = c.req.query('purpose') === 'test' ? 'test' : 'launch'
     await auditProxyCredentialsRead(c.env.DB, actor!, browserId, {
       source: 'launch_secrets',
+      purpose,
       accessRole: guard.access.role,
       instanceId: c.req.header('X-Instance-Id') ?? null,
     })

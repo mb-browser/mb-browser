@@ -78,7 +78,7 @@ CREATE TABLE proxy_profiles (
 - Browser 绑定 profile：沿用 [ADR-018](./018-browser-ownership-and-shared-pool.md) 的 manage 权限（owner/Admin）；
 - 使用（启动）沿用 use 权限，与 Browser 一致。
 
-> **修订**：本节第 2 条「列表：所有已登录用户可读」已被分配制取代，见文末[修订：分配制与取凭据审计](#修订分配制与取凭据审计)。
+> **修订**：本节第 2 条「列表：所有已登录用户可读」已被分配制取代，见文末[修订：分配制与取凭据审计](#修订分配制与取凭据审计)；第 1 条「仅 Admin」已放宽为用户可建私有档案，见[修订：多协议、SOCKS5 认证与私有档案](#修订多协议socks5-认证与私有档案)。
 
 ## 后果
 
@@ -159,6 +159,30 @@ CREATE TABLE proxy_profiles (
 6. Admin 端不提供测试按钮：Worker 上跑不了本地内核，且 Admin 测出的出口不代表用户机器的网络。
 
 **没有解决的**：三家探测地址若都被节点出口屏蔽，仍会报为「连接节点」失败（详情会列出每个地址的失败原因）。`purpose` 由客户端自报，只用于区分用途，不是安全边界。
+
+## 修订：多协议、SOCKS5 认证与私有档案
+
+**问题**：
+
+1. API 白名单接受 vmess / trojan / ss / hysteria2，但 Admin 只能录 VLESS，运行时也只会生成 VLESS 出站——其余协议保存得进去、启动必失败。
+2. 带账号口令的 SOCKS5（档案或 Browser 自定义代理）必定启动失败：Chromium 不支持 SOCKS5 认证，Playwright 直接抛 `Browser does not support socks5 proxy authentication`。
+3. 用户自己买的节点只能找 Admin 建档案、再分配给自己，自助场景走不通；Browser 自定义代理也测不了。
+
+**决定**：
+
+1. **五种协议一套解析器**：`@mb-browser/shared` 的 `proxy-nodes.ts`（纯函数，Admin / API / core 共用）负责 VLESS、VMess（v2rayN base64 JSON）、Trojan、Shadowsocks（SIP002 / 旧式整段 base64；obfs、v2ray-plugin；只收 AEAD 与 2022 加密）、Hysteria2（`hysteria2://` / `hy2://`，端口跳跃、salamander 混淆、带宽）的分享链接解析与节点字段白名单（`normalizeProxyNode`），以及与 mihomo 出站之间的双向转换（`clashProxyToNode` / `proxyNodeToClash`）。API 存档前、core 起内核前各校验一次；传输层只收 tcp / ws / grpc，其它（h2、http 伪装、xhttp 等）明确拒绝而不是静默忽略。Admin 不再选协议，粘贴链接或单节点 YAML 后自动识别。
+2. **带认证的 SOCKS5 经本地内核转换**：endpoint 档案或自定义代理只要是 `socks5://` / `socks5h://` / `socks://` 且带用户名或口令，就和 core 档案一样起一个 mihomo（上游为 `type: socks5` 出站），浏览器连本地 HTTP 端口（`socks5UpstreamForEndpoint`）。Desktop 启动、导出包启动、测试代理三条路径一致；没有内核文件时报 `proxy_core_binary_*`，不降级为直连。此时 bypass 列表不生效（流量全部交给内核）。HTTP(S) 代理与无认证 SOCKS 仍由浏览器直连代理。
+3. **测试也覆盖自定义代理**：未绑定档案时，「测试」测该 Browser 已保存的自定义代理；口令经 `GET …/launch-secrets?purpose=test` 读取，同样写 `proxy_credentials_read` 审计并标 `purpose`。测试结果的 `profileId` / `profileName` 可为 `null`。
+4. **私有档案**：`proxy_profiles.owner_user_id`（迁移 `0028`）。
+   - 为空 = **团队档案**：Admin 维护，按分配可见（前一修订不变）。
+   - 非空 = 该用户的**私有档案**：任何登录用户（含 admin）可在 Desktop 配置面板新建（链接或 HTTP/SOCKS5；`POST` 带 `scope: 'private'`，非 admin 缺省即私有，admin 缺省为团队档案），只有本人与 Admin 能列出、读详情、编辑、删除、绑定；**不参与分配**（`400 proxy_profile_private`），想给别人用应由 Admin 另建团队档案。
+   - 每人最多 50 个（`409 proxy_profile_limit`）；试用账号受 `proxy_profiles` 功能开关约束（ADR-023）。
+   - 用户删除时其私有档案级联删除，`browsers.proxy_profile_id` 随之置空。
+   - 对非 admin，档案不存在与无权限一律 `404`（详情 / 编辑 / 删除）或 `403 proxy_profile_not_granted`（绑定），不透露档案 id 是否存在。
+   - 使用不看归属（同前一修订第 4 条）：私有档案绑到 Browser 后，对该 Browser 有 use 权限的人（被分享者、共享池用户）启动时同样拿得到凭据。用户分享自己的 Browser，即等于把这条出口交给对方使用。
+5. Admin 列表加「归属」列，私有档案不显示「分配」。
+
+**没有解决的**：订阅导入、多节点 / 自动选优仍不做。传输层只覆盖 tcp / ws / grpc。真实节点各协议的出口验证需要人工跑 `proxy-profile-real-node.spec.ts`（`E2E_PROXY_LINK` 接受任一协议）；自动化覆盖为本机起 mihomo 入站的协议往返测试（`proxy-core.protocols.test.ts`，`MB_PROXY_CORE_IT_BIN` 开启）。
 
 ## 参考
 

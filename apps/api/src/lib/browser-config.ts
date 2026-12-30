@@ -6,7 +6,7 @@ import type {
   UpdateBrowserConfigInput,
 } from '@mb-browser/shared'
 import { decryptSecret, encryptSecret } from './secret-crypto.js'
-import { isProxyProfileGranted, proxyProfileExists } from './proxy-profiles.js'
+import { canBindProxyProfile, proxyProfileExists } from './proxy-profiles.js'
 
 const GEO_MODES = new Set<BrowserGeoMode>(['auto_lookup', 'manual', 'cloakbrowser_geoip'])
 
@@ -276,8 +276,9 @@ export async function updateBrowserConfig(
       // 已绑定的档案保持可用，但撤销后不能再绑到别的 Browser 上。
       const rebinding = input.proxyProfileId !== existingRow.proxy_profile_id
       if (rebinding && actor.role !== 'admin') {
-        // 不存在与未分配对非 admin 是同一个结果，不透露档案 id 是否存在
-        if (!await isProxyProfileGranted(db, input.proxyProfileId, actor.sub))
+        // 自己的私有档案或分配给自己的团队档案才能绑；
+        // 不存在与无权对非 admin 是同一个结果，不透露档案 id 是否存在
+        if (!await canBindProxyProfile(db, input.proxyProfileId, actor.sub))
           throw new ProxyProfileNotGrantedError()
       }
       else if (!await proxyProfileExists(db, input.proxyProfileId)) {

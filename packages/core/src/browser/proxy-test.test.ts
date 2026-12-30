@@ -38,10 +38,16 @@ const dnsOk = {
   }),
 }
 
-function fakeApi(profile: BrowserProxyProfileResponse | null): ApiClient {
+interface CustomProxy { server: string | null, username?: string | null, password?: string | null }
+
+function fakeApi(profile: BrowserProxyProfileResponse | null, custom: CustomProxy = { server: null }): ApiClient {
   return {
     getBrowserProxyProfile: vi.fn(async () => profile),
-    getBrowserConfig: vi.fn(async () => ({ geoLookupTemplateId: null })),
+    getBrowserConfig: vi.fn(async () => ({
+      geoLookupTemplateId: null,
+      proxy: { server: custom.server, username: custom.username ?? null, bypass: null, hasPassword: Boolean(custom.password) },
+    })),
+    getBrowserLaunchSecrets: vi.fn(async () => ({ browserId: 'b1', proxyPassword: custom.password ?? null })),
     resolveGeoLookupTemplate: vi.fn(async () => TEMPLATE),
     getGeoLookupTemplate: vi.fn(async () => TEMPLATE),
   } as unknown as ApiClient
@@ -155,13 +161,48 @@ describe('testBrowserProxyProfile', () => {
     expect(stagesOf(result)).toEqual({ core_binary: 'skipped', core_start: 'skipped', node_connect: 'ok', egress_lookup: 'ok' })
   })
 
-  it('throws when no profile is bound (nothing to test)', async () => {
+  it('throws when neither a profile nor a custom proxy is set (nothing to test)', async () => {
     await expect(testBrowserProxyProfile({
       api: fakeApi(null),
       browserId: 'b1',
       getProxyCoreBin: () => process.execPath,
       browsersRoot: root,
-    })).rejects.toThrow(/No proxy profile/)
+    })).rejects.toThrow(/No proxy is configured/)
+  })
+
+  it('custom HTTP proxy: tests the saved server and reads the password with purpose=test', async () => {
+    const api = fakeApi(null, { server: 'http://proxy.example:8080', username: 'u', password: 'secret' })
+    const result = await testBrowserProxyProfile({
+      api,
+      browserId: 'b1',
+      getProxyCoreBin: () => { throw new Error('must not be called') },
+      browsersRoot: root,
+      fetchImpl: okFetch(),
+      fallbackTemplates: [],
+    })
+    expect(result).toMatchObject({ ok: true, profileId: null, profileName: null, kind: 'endpoint' })
+    expect(stagesOf(result)).toEqual({ core_binary: 'skipped', core_start: 'skipped', node_connect: 'ok', egress_lookup: 'ok' })
+    expect(api.getBrowserLaunchSecrets).toHaveBeenCalledWith('b1', { purpose: 'test' })
+  })
+
+  it('authenticated SOCKS5 (custom or profile) runs through a temporary core like a real launch', async () => {
+    for (const api of [
+      fakeApi(null, { server: 'socks5://127.0.0.1:1080', username: 'u', password: 'secret' }),
+      fakeApi({ id: 'p-s5', name: 'S5', kind: 'endpoint', config: { server: 'socks5://127.0.0.1:1080', username: 'u', password: 'secret' } }),
+    ]) {
+      const result = await testBrowserProxyProfile({
+        api,
+        browserId: 'b1',
+        getProxyCoreBin: () => process.execPath,
+        binArgs: [await stub(goodStub)],
+        browsersRoot: root,
+        dns: dnsOk,
+        fetchImpl: okFetch(),
+        fallbackTemplates: [],
+      })
+      expect(stagesOf(result)).toEqual({ core_binary: 'ok', core_start: 'ok', node_connect: 'ok', egress_lookup: 'ok' })
+    }
+    expect(await readdir(join(root, '.mb-proxy-core')).catch(() => [])).toEqual([])
   })
 
   it('core_binary: lock verification error carries its code and message', async () => {

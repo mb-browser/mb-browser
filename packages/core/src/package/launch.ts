@@ -34,7 +34,7 @@ import {
   terminateBrowserProcess,
   waitForBrowserDirProcessExit,
 } from '../browser/process-exit.js'
-import { startProxyCore, type ProxyCoreHandle } from '../browser/proxy-core.js'
+import { socks5UpstreamForEndpoint, startProxyCore, type ProxyCoreHandle, type ProxyCoreSource, type ProxySocks5Upstream } from '../browser/proxy-core.js'
 import { writeFileAtomic } from '../fs/atomic-write.js'
 import { activatePackageLicense, type ActivatedPackageLicense, type PackageLicenseClientError } from './license.js'
 import { readFreeDiskBytes, requiredDiskBytes } from './disk-space.js'
@@ -390,19 +390,26 @@ async function startPackageProxy(input: {
   proxyCoreBinFallback?: string | null
 }): Promise<PreparedProxy> {
   const profile = input.launchConfig.proxyProfile
-  if (!profile) {
-    return {
-      proxy: input.launchConfig.launch.proxy ?? null,
-      proxyConfig: input.launchConfig.launch.proxyConfig ?? null,
-      stop: async () => {},
+  let direct: { proxy: ResolvedLaunchProxy | null, proxyConfig: string | null } | null = null
+  let source: ProxyCoreSource
+  if (!profile || profile.kind === 'endpoint') {
+    direct = profile
+      ? endpointProxy(profile.config as ProxyEndpointProfileConfig)
+      : { proxy: input.launchConfig.launch.proxy ?? null, proxyConfig: input.launchConfig.launch.proxyConfig ?? null }
+    // 带认证的 SOCKS5 浏览器用不了，与 core 档案一样经内核转成本地 HTTP 端口
+    let socks: ProxySocks5Upstream | null
+    try {
+      socks = socks5UpstreamForEndpoint(direct.proxy)
     }
+    catch (error) {
+      throw new PackageLaunchError('package_launch_config_invalid', 'invalid socks5 proxy in package', error)
+    }
+    if (!socks)
+      return { ...direct, stop: async () => {} }
+    source = socks
   }
-
-  if (profile.kind === 'endpoint') {
-    return {
-      ...endpointProxy(profile.config as ProxyEndpointProfileConfig),
-      stop: async () => {},
-    }
+  else {
+    source = profile.config as ProxyCoreProfileConfig
   }
 
   let bin: string | null = null
@@ -426,7 +433,7 @@ async function startPackageProxy(input: {
     core = await startProxyCore({
       bin,
       dir: join(input.dataRoot, '.proxy-core'),
-      profile: profile.config as ProxyCoreProfileConfig,
+      profile: source,
     })
   }
   catch (error) {

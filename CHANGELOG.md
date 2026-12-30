@@ -7,6 +7,18 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 
 - Forgotten-password recovery from the server side: `node main.js reset-password <username>` for self-hosted servers and `pnpm cf:reset-password <username> [--local]` for Cloudflare. The new password is read from a hidden prompt, `MB_NEW_PASSWORD`, or stdin; the user's sessions are signed out and login lockouts are cleared.
+- Proxy profiles support VMess, Trojan, Shadowsocks (AEAD / 2022 ciphers, obfs and v2ray-plugin) and Hysteria2 (`hysteria2://` / `hy2://`) alongside VLESS, over tcp, ws or grpc. Admin detects the protocol from the pasted link or single-node YAML. Unsupported transports are rejected instead of being dropped silently.
+- Users can create private proxy profiles in Desktop (Browser settings → Proxy profile → New private profile): a share link or an HTTP/SOCKS5 proxy. Only the owner and administrators can see, edit or bind one. Private profiles cannot be assigned to other users (`400 proxy_profile_private`); each user can have up to 50 (`409 proxy_profile_limit`); they are deleted with the user. Admin lists the owner of each profile. Migration `0028_proxy_profile_owner.sql`.
+- The Desktop proxy test also checks the saved custom proxy when no profile is bound; the password read is audited with `purpose=test`.
+
+### Fixed
+
+- SOCKS5 proxies with a username or password (profiles and custom proxies) no longer fail to launch: Chromium does not support SOCKS5 authentication, so they now go through the local proxy core, as node profiles do, for Desktop launches, packaged launches and the proxy test.
+- Proxy profiles saved with VMess, Trojan, Shadowsocks or Hysteria2 used to pass validation and then fail at launch; the runtime now generates them.
+
+### Changed
+
+- Non-admin requests for a proxy profile's details return `404` whether the profile is missing or belongs to someone else (previously `403`).
 
 ## [0.3.1] - 2026-12-30
 

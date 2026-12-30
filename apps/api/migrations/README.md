@@ -31,10 +31,11 @@ Wrangler 按**文件名字典序**应用。`0001_schema.sql` 是唯一基线：�
 | `0025_package_launch_snapshot_backfill.sql` | 回填 0024 之前带 `request_nonce` 的启动记录的签发快照 |
 | `0026_oauth_identities_and_trial.sql` | GitHub OAuth 身份、OAuth 短期状态、试用账号到期字段（ADR-023） |
 | `0027_storage_targets.sql` | `cloudflare_accounts` → `storage_targets`（`account_id` 换算成 endpoint，`use_worker_proxy` → `upload_mode`）；`browsers.r2_prefix` → `storage_prefix`；备份状态键 `d1_backup_last_*` → `db_backup_last_*`（ADR-025） |
+| `0028_proxy_profile_owner.sql` | `proxy_profiles.owner_user_id`：非空为用户私有档案（本人与 Admin 可见、可编辑、可绑定，不参与分配；用户删除时级联删除），为空为团队档案（ADR-021 修订） |
 
 ## 规则
 
-**已 apply 的文件禁止 rewrite。** `0001` 只承载 fresh install，且在第二次 rebaseline 后重新冻结；任何新增变更从下一个编号按字典序追加（当前 `0027` 已占用，下一文件自 `0028_*.sql` 起）。
+**已 apply 的文件禁止 rewrite。** `0001` 只承载 fresh install，且在第二次 rebaseline 后重新冻结；任何新增变更从下一个编号按字典序追加（当前 `0028` 已占用，下一文件自 `0029_*.sql` 起）。
 
 **与 `../migrations-pg/` 成对维护（ADR-025）。** 每个新迁移都要在两个目录各提交一份，文件名完全相同：
 

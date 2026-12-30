@@ -137,8 +137,10 @@ pnpm cf:reset-password admin --local    # 本地开发 D1
 ## 代理档案
 
 - 类型「HTTP/SOCKS 代理」（endpoint）：代理服务器、用户名、密码、绕过列表。
-- 类型「本地内核节点」（core）：两种输入方式——「分享链接」（`vless://…`）或「明文字段（YAML 节点）」（粘贴 mihomo / Clash `proxies` 里的单个 vless 节点，只保留白名单字段，原始 YAML 不入库）。Desktop 启动时由本地 mihomo 内核转换成本机 HTTP 代理；内核起不来或连不上节点，Browser 启动失败，绝不静默直连（[ADR-021](./adr/021-proxy-core-and-leak-hardening.md)）。
-- 档案默认只有管理员可见。用「分配」把档案分配给用户后，该用户才能在自己可管理的 Browser 上绑定它；撤销分配不影响已绑定的 Browser 启动。
+- 类型「本地内核节点」（core）：支持 VLESS、VMess、Trojan、Shadowsocks、Hysteria2，协议自动识别。两种输入方式——「分享链接」（`vless://` / `vmess://` / `trojan://` / `ss://` / `hysteria2://`、`hy2://`）或「明文字段（YAML 节点）」（粘贴 mihomo / Clash `proxies` 里的单个节点，只保留白名单字段，原始 YAML 不入库）。传输层支持 tcp / ws / grpc。Desktop 启动时由本地 mihomo 内核转换成本机 HTTP 代理；内核起不来或连不上节点，Browser 启动失败，绝不静默直连（[ADR-021](./adr/021-proxy-core-and-leak-hardening.md)）。
+- 带账号口令的 SOCKS5（档案或 Browser 自定义代理）也经本地内核转换，因为 Chromium 不支持 SOCKS5 认证。
+- **团队档案**（管理员新建）默认只有管理员可见。用「分配」把档案分配给用户后，该用户才能在自己可管理的 Browser 上绑定它；撤销分配不影响已绑定的 Browser 启动。
+- **私有档案**：用户可在 Desktop 自建，列表「归属」列显示「私有 · 用户名」。只有本人和管理员能看到、编辑、绑定，不能分配（要给别人用请另建团队档案）；每人最多 50 个，用户删除时一并删除。
 - Desktop 每次启动或测试代理都会读取凭据，并在操作日志记一条（测试带「测试」标签）。
 
 ## 实例监控与运维

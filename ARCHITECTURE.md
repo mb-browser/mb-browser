@@ -98,7 +98,8 @@ renderer                    # HomeView / LoginView、stores、locales（zh / en�
 - 启动/停止走 `BrowserController`：同步锁 → 冲突检测 → 拉取 → 准备目录（跨 OS 登录态）→ 磁盘预检（查的是拉取后的目录；硬崩溃留下的 `exit_type` 先修正再查）→ **扩展物化**（下载 zip → sha 校验 → 解包到 `<browsersRoot>/.mb-extensions/<sha256>/`，注入 `--load-extension`，ADR-020）→ 解析代理 / geo → CloakBrowser 启动；Stop 触发上传。`launchBrowser` 解析启动配置失败即中止（`launch_config_failed`），不退回无代理配置。`browserId` 在拼本地路径前校验为单个安全路径段。启动链错误（代理内核、geo、二进制校验、Session 预检）带 `LAUNCH_ERROR_CODES`（shared）里的稳定 code 经 IPC 透传，renderer 逐码给出文案（内核启动失败与 geo 失败另附技术详情，内核日志尾部由 `startProxyCore` 的内存环形缓冲提供）；未知错误在通用提示后附截断并去掉凭据的原始信息。
 - 同步锁：启动 acquire（TTL 600s，服务端限幅 30–3600s）；`SyncLockKeeper`（`packages/core/src/sync/lock-keeper.ts`）从 acquire 起每 30s `renewOnly` 续期，覆盖拉取、运行与 Stop 上传，上传结束后由它释放（独立于心跳）；强制上传 / 「保留云端」同样用它。`lock_lost` 时 abort 上传（不 push）、停止周期上传并标记实例。
 - 启停防重入：同一 Browser 的 start / forceUpload / 冲突处置 / 分叉在 controller 内串行；Stop 幂等（重复 Stop 与 `syncAgent.stop()` 返回同一个进行中的 Promise，应用退出时 `stopAllInstances` 因此真正等上传结束）；「跳过同步」放弃实例期间到达的任何 Stop 都返回同一个放弃流程，不再重新上传；启动中 Stop 取消启动并回滚（关浏览器、清定时器、释放锁，不上传，`start_cancelled`）；等待实例移除超时只报错不删实例。锁与实例行绑定 JWT 用户，acquire / renew / release 是带条件的单条 SQL；push / 对象 / bundle 写入要求持锁，head 用对象存储条件写推进。
-- 诊断（ADR-021 修订）：设置面板「本机运行环境」经 `runtime:status` 复用启动链的内核文件校验（desktop main `inspectProxyCoreBinary` / `inspectCloakBrowserBinary`）；配置面板「测试代理档案」经 `browsers:proxy-test` → core `testBrowserProxyProfile`，临时内核目录 `<browsersRoot>/.mb-proxy-core/test-<uuid>/`，分阶段（内核文件 / 内核启动 / 连接节点 / 出口查询）返回结果。
+- 代理（ADR-021 及修订）：节点链接解析 / 字段白名单 / mihomo 出站转换在 shared `proxy-nodes.ts`（VLESS / VMess / Trojan / Shadowsocks / Hysteria2；Admin、API、core 共用）。core 档案与**带认证的 SOCKS5**（档案或自定义代理，`socks5UpstreamForEndpoint`）都经每 Browser 一个的本地 mihomo；Desktop 启动、导出包启动、测试三条路径一致。
+- 诊断（ADR-021 修订）：设置面板「本机运行环境」经 `runtime:status` 复用启动链的内核文件校验（desktop main `inspectProxyCoreBinary` / `inspectCloakBrowserBinary`）；配置面板「测试代理」经 `browsers:proxy-test` → core `testBrowserProxyProfile`（未绑定档案时测已保存的自定义代理），临时内核目录 `<browsersRoot>/.mb-proxy-core/test-<uuid>/`，分阶段（内核文件 / 内核启动 / 连接节点 / 出口查询）返回结果。私有代理档案经 `proxy-profiles:get|create|update|delete` IPC 透传 core `ApiClient`。
 - 同步排除：manifest、全量 bundle 打包 / 解包共用 `shouldExcludeBrowserSyncPath`；代理内核运行目录在 `<browsersRoot>/.mb-proxy-core/<instanceId>/`，不在 browserDir 内（配置含凭据，不得进同步）。
 - 拉取失败（读 head、下载 bundle / 对象、对账）一律中止启动（`sync_pull_failed`），不以空白或陈旧 profile 继续。同样中止的还有：`storage-state.json` 下载失败（404 除外；跨 OS 时先下载成功再隔离 Cookie）、遗留 bundle 解包失败、本地影子读不了、bundle 为准的 head 与 bundle 的 `syncVersion` 标记不一致。
 - 接管握手：B 请求 → 服务端记录 → A 轮询弹窗/系统通知 → A 同意后自行关闭上传 → B 自动拉起；A 离线时 B/Admin 可 force。
@@ -207,7 +208,7 @@ cors（expose X-Request-Id）
 | `/api/browsers*` | Browser CRUD、metadata、config、clone、data、sync；归属 / 分享 / 留言（ADR-018） |
 | `/api/browser-tags`、`/api/browser-groups` | 用户侧标签/分组查询 |
 | `/api/geo-lookup-templates` | 启动链读取 geo 查询模板（默认 / 按 id） |
-| `/api/proxy-profiles` | 代理档案（ADR-021）：列表、admin CRUD |
+| `/api/proxy-profiles` | 代理档案（ADR-021）：列表；团队档案 admin CRUD 与分配；用户私有档案本人 CRUD |
 | `/api/instances` | 心跳与实例列表（非 Admin 按可见 Browser 过滤；`limit` 默认 200 / 上限 500） |
 | `/api/sync/*` | 同步锁 acquire（含 `renewOnly`）/ release / status / force-release |
 | `/api/browsers/:id/takeover*` | 接管握手：request / pending / latest / decision / force |
@@ -259,7 +260,7 @@ cors（expose X-Request-Id）
 |----|----|
 | 账号与会话 | `users`（`status`：`active \| pending \| disabled`；`trial_expires_at` 非空即试用账号，ADR-023）、`user_identities`（第三方身份 → 账号，`UNIQUE(provider, provider_user_id)`，ADR-023）、`refresh_tokens`、`sessions`、`user_preferences` |
 | 平台配置 | `app_settings`、`storage_targets`（客户端访问对象存储的方式：`direct` 预签名直传 / `proxy` 经服务端中转，ADR-025）、`geo_lookup_templates`、`proxy_profiles`（ADR-021；配置加密落库，`browsers.proxy_profile_id` 引用） |
-| Browser | `browsers`、`browser_groups`、`browser_tag_definitions`、`browser_tag_assignments`、`browser_shares`、`browser_extensions`、`proxy_profiles`、`proxy_profile_grants`（代理档案分配） |
+| Browser | `browsers`、`browser_groups`、`browser_tag_definitions`、`browser_tag_assignments`、`browser_shares`、`browser_extensions`、`proxy_profiles`（`owner_user_id` 非空为用户私有档案）、`proxy_profile_grants`（团队档案分配） |
 | 导出许可（ADR-022） | `package_licenses`、`package_license_activations`、`package_license_launches`（`request_nonce` 唯一，activate 按 nonce 幂等；签发时的次数上限 / 到期快照与 `replayed_at` 供重放） |
 | 运行时 | `oauth_flows`（ADR-023：OAuth state 10 分钟 / 一次性登录码 60 秒，只存登录码的 SHA-256；不备份，每日清理过期行）、`instances`（`user_id`）、`sync_locks`（`holder_user_id`、`renewed_at`；Admin 恢复 / 克隆 / 手动快照期间由服务端以 `server:<op>:<uuid>` + `@server` 持有）、`sync_lock_revocations`（管理员强制释放 / 强制接管与删锁同事务写入，续期按实例判定 `lock_revoked`，保留 7 天）、`sync_log`、`takeover_requests`；每日 Cron 清理：心跳 >24h 的 running 置 stopped、停止 >30 天删除、`sync_log` / `takeover_requests` 按 `runtime_retention_days`（默认 180）删除，审计表不删 |
 | 审计 / 历史 | `browser_config_audit`、`browser_metadata_audit`、`browser_access_audit`、`browser_snapshots`、`admin_messages` |
@@ -343,7 +344,7 @@ client-logs/{yyyyMMdd}/{userId}/{ts}-{rand}.zip   # 用户同意的诊断包，3
 - **第三方登录与试用（ADR-023）**：首次 GitHub 登录建 `pending` 账号（不可验证的口令占位，不按邮箱合并），Admin 放行后开始试用期；redirect_uri 白名单（desktop 只允许 `127.0.0.1` 回环，admin 只允许 `ADMIN_ORIGIN`）+ state + PKCE S256；试用到期在 `authMiddleware` 判断（`trial_expired`），配额按 Browser owner 计（数量 / 存储用量 / 导出包 / 自配代理）。
 - **登录限流 / 锁定**：数据库表 `rate_limit_buckets`、`login_lockouts`。IPv6 客户端按 /64 计；改密接口按用户计失败次数。
 - **口令规则**：设置口令的所有入口共用 shared `checkPasswordPolicy`（至少 12 位、首尾无空白、不 trim）；登录只校验非空。
-- **代理档案**：分配制（`proxy_profile_grants`），非 admin 只能看到并绑定分配给自己的档案；每次下发明文代理凭据写 `browser_access_audit`（`proxy_credentials_read`，ADR-021 修订）。
+- **代理档案**：团队档案走分配制（`proxy_profile_grants`）；用户可建私有档案（`owner_user_id`，本人与 admin 可见、可绑定，不可分配，每人 50 个）；非 admin 只能看到并绑定分配给自己的团队档案与自己的私有档案；每次下发明文代理凭据写 `browser_access_audit`（`proxy_credentials_read`，ADR-021 修订）。
 - **存储目标凭证**：`CONFIG_ENCRYPTION_KEY` 加密后存数据库（ADR-004 / ADR-008）。
 - **密钥永不入库**：`.dev.vars`、`.env*` 已 gitignore。
 - **Electron**：`contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`（preload 为 CJS `index.cjs`），preload 仅暴露窄 API；新窗口一律拒绝、导航只限应用自身页面、renderer 有 CSP；IPC 经 `secureHandle` 校验 sender frame；renderer 拿不到 token。

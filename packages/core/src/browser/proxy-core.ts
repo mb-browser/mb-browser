@@ -3,11 +3,21 @@ import { createConnection, createServer, isIP } from 'node:net'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { platform } from 'node:os'
-import { summarizeErrorDetail, type LaunchErrorCode, type ProxyCoreProfileConfig, type ProxyVlessNode } from '@mb-browser/shared'
+import {
+  proxyNodeSecrets,
+  proxyNodeToClash,
+  ProxyNodeError,
+  resolveProxyCoreConfig,
+  summarizeErrorDetail,
+  type LaunchErrorCode,
+  type ProxyCoreParsedNode,
+  type ProxyCoreProfileConfig,
+} from '@mb-browser/shared'
 
 /**
  * ADR-021 §2：每 Browser 一个本地代理内核（mihomo）。
- * - v1 只支持 VLESS（`vless://` 分享链接）；
+ * - 节点：VLESS / VMess / Trojan / Shadowsocks / Hysteria2（解析与白名单在 shared/proxy-nodes.ts）；
+ * - 上游也可以是带认证的 SOCKS5（Chromium 不支持 SOCKS5 认证，经内核转成本地 HTTP 端口）；
  * - 配置以 JSON 写出（JSON 是合法 YAML），由 mihomo `-f` 读取；
  * - 端口随机分配、仅绑 127.0.0.1；就绪探测失败或内核提前退出 = 抛错（调用方 fail-fast）。
  */
@@ -348,157 +358,110 @@ async function assertProxyServerResolvable(
   }
 }
 
-interface VlessParams {
-  uuid: string
-  server: string
-  port: number
-  name: string
-  tls: boolean
-  servername?: string
-  network: 'tcp' | 'ws' | 'grpc'
-  flow?: string
-  wsPath?: string
-  wsHost?: string
-  grpcServiceName?: string
-  reality?: { publicKey: string, shortId?: string }
-  clientFingerprint?: string
-  allowInsecure: boolean
+/**
+ * 带认证的 SOCKS5 上游：Chromium / Playwright 不支持 SOCKS5 认证，
+ * 由内核出站连上游，浏览器只连本地 HTTP 端口（同时获得内核侧 DNS，避免本地解析泄漏）。
+ */
+export interface ProxySocks5Upstream {
+  protocol: 'socks5'
+  node: { server: string, port: number, username?: string | null, password?: string | null }
 }
 
-/** 解析 vless:// 分享链接（v1 支持 tcp/ws/grpc + tls/reality）。 */
-export function parseVlessLink(link: string): VlessParams {
+/** 内核的上游来源：代理档案（link / node）或 SOCKS5 端点。 */
+export type ProxyCoreSource = ProxyCoreProfileConfig | ProxySocks5Upstream
+
+export type ProxyCoreUpstream = ProxyCoreParsedNode | ProxySocks5Upstream
+
+function isSocks5Source(source: ProxyCoreSource): source is ProxySocks5Upstream {
+  return (source as { protocol: string }).protocol === 'socks5'
+}
+
+/**
+ * 端点代理是否要经内核：只有「SOCKS5 + 用户名或口令」需要（Chromium 不支持 SOCKS5 认证）。
+ * HTTP(S) 代理（含认证）和无认证 SOCKS 由浏览器直接使用，返回 null。
+ */
+export function socks5UpstreamForEndpoint(
+  proxy: { server?: string | null, username?: string | null, password?: string | null } | null | undefined,
+): ProxySocks5Upstream | null {
+  const server = proxy?.server?.trim()
+  if (!server || (!proxy?.username && !proxy?.password))
+    return null
+  const scheme = /^(socks5h?|socks):\/\//i.exec(server)
+  if (!scheme)
+    return null
   let url: URL
   try {
-    url = new URL(link)
+    url = new URL(`http://${server.slice(scheme[0].length)}`)
   }
   catch {
-    throw new ProxyCoreError('invalid vless link', 'proxy_core_config_invalid')
+    throw new ProxyCoreError('invalid socks5 proxy server', 'proxy_core_config_invalid')
   }
-  if (url.protocol !== 'vless:')
-    throw new ProxyCoreError(`unsupported proxy protocol: ${url.protocol.replace(':', '')}`, 'proxy_core_config_invalid')
-
-  const uuid = decodeURIComponent(url.username)
-  const server = url.hostname
-  const port = Number(url.port)
-  if (!uuid || !server || !Number.isInteger(port) || port <= 0 || port > 65535)
-    throw new ProxyCoreError('vless link missing uuid/server/port', 'proxy_core_config_invalid')
-
-  const params = url.searchParams
-  const security = (params.get('security') ?? 'none').toLowerCase()
-  const tls = security === 'tls' || security === 'reality' || security === 'xtls'
-  const networkRaw = (params.get('type') ?? 'tcp').toLowerCase()
-  const network = networkRaw === 'ws' || networkRaw === 'grpc' ? networkRaw : 'tcp'
-
-  const realityPbk = params.get('pbk') ?? undefined
-  const reality = security === 'reality' && realityPbk
-    ? { publicKey: realityPbk, shortId: params.get('sid') ?? undefined }
-    : undefined
-  if (security === 'reality' && !reality)
-    throw new ProxyCoreError('vless reality requires pbk', 'proxy_core_config_invalid')
-
+  if (url.username || url.password)
+    throw new ProxyCoreError('socks5 proxy server must not embed credentials', 'proxy_core_config_invalid')
   return {
-    uuid,
-    server,
-    port,
-    name: `vless-${server}:${port}`,
-    tls,
-    servername: params.get('sni') ?? params.get('peer') ?? (network === 'ws' ? params.get('host') ?? undefined : undefined),
-    network,
-    flow: params.get('flow') ?? undefined,
-    wsPath: network === 'ws' ? (params.get('path') ?? '/') : undefined,
-    wsHost: network === 'ws' ? (params.get('host') ?? undefined) : undefined,
-    grpcServiceName: network === 'grpc' ? (params.get('serviceName') ?? undefined) : undefined,
-    reality,
-    clientFingerprint: params.get('fp') ?? (reality ? 'chrome' : undefined),
-    allowInsecure: params.get('allowInsecure') === '1' || params.get('insecure') === '1',
+    protocol: 'socks5',
+    node: {
+      server: url.hostname.replace(/^\[(.*)\]$/, '$1'),
+      port: url.port ? Number(url.port) : 1080,
+      username: proxy?.username || null,
+      password: proxy?.password || null,
+    },
   }
 }
 
-/** ADR-021：明文节点字段（Admin 从 YAML 白名单化后提交）→ 内部参数。 */
-export function vlessParamsFromNode(node: ProxyVlessNode): VlessParams {
-  const server = typeof node.server === 'string' ? node.server.trim() : ''
-  const uuid = typeof node.uuid === 'string' ? node.uuid.trim() : ''
-  const port = Number(node.port)
-  if (!server || !uuid || !Number.isInteger(port) || port <= 0 || port > 65535)
-    throw new ProxyCoreError('vless node missing uuid/server/port', 'proxy_core_config_invalid')
-  const tls = node.tls === true
-  const network = node.network === 'ws' || node.network === 'grpc' ? node.network : 'tcp'
-  if (node.realityPublicKey && !tls)
-    throw new ProxyCoreError('vless reality requires tls', 'proxy_core_config_invalid')
-  return {
-    uuid,
-    server,
-    port,
-    name: node.name?.trim() || `vless-${server}:${port}`,
-    tls,
-    servername: node.servername ?? (network === 'ws' ? node.wsHost ?? undefined : undefined),
-    network,
-    flow: node.flow ?? undefined,
-    wsPath: network === 'ws' ? (node.wsPath ?? '/') : undefined,
-    wsHost: network === 'ws' ? node.wsHost ?? undefined : undefined,
-    grpcServiceName: network === 'grpc' ? node.grpcServiceName ?? undefined : undefined,
-    reality: node.realityPublicKey
-      ? { publicKey: node.realityPublicKey, shortId: node.realityShortId ?? undefined }
-      : undefined,
-    clientFingerprint: node.clientFingerprint ?? (node.realityPublicKey ? 'chrome' : undefined),
-    allowInsecure: node.skipCertVerify === true,
+/** 来源 → 校验后的上游；配置不合法统一成 proxy_core_config_invalid。 */
+export function resolveProxyCoreUpstream(source: ProxyCoreSource): ProxyCoreUpstream {
+  if (!source || typeof source !== 'object')
+    throw new ProxyCoreError('proxy core config requires link or node', 'proxy_core_config_invalid')
+  if (isSocks5Source(source)) {
+    const { server, port, username, password } = source.node ?? {}
+    if (!server || /[\s/@]/.test(server) || !Number.isInteger(port) || port < 1 || port > 65535)
+      throw new ProxyCoreError('socks5 upstream requires server and port', 'proxy_core_config_invalid')
+    return { protocol: 'socks5', node: { server, port, username: username || null, password: password || null } }
+  }
+  try {
+    return resolveProxyCoreConfig(source)
+  }
+  catch (err) {
+    if (err instanceof ProxyNodeError)
+      throw new ProxyCoreError(err.message, 'proxy_core_config_invalid')
+    throw err
   }
 }
 
-export function buildMihomoProxy(vless: VlessParams): Record<string, unknown> {
-  const proxy: Record<string, unknown> = {
-    name: vless.name,
-    type: 'vless',
-    server: vless.server,
-    port: vless.port,
-    uuid: vless.uuid,
-    udp: true,
-    tls: vless.tls,
-  }
-  if (vless.servername)
-    proxy.servername = vless.servername
-  if (vless.allowInsecure)
-    proxy['skip-cert-verify'] = true
-  if (vless.clientFingerprint)
-    proxy['client-fingerprint'] = vless.clientFingerprint
-  if (vless.flow)
-    proxy.flow = vless.flow
-  if (vless.network !== 'tcp') {
-    proxy.network = vless.network
-    if (vless.network === 'ws') {
-      proxy['ws-opts'] = {
-        path: vless.wsPath ?? '/',
-        ...(vless.wsHost ? { headers: { Host: vless.wsHost } } : {}),
-      }
-    }
-    else if (vless.network === 'grpc' && vless.grpcServiceName) {
-      proxy['grpc-opts'] = { 'grpc-service-name': vless.grpcServiceName }
+/** 上游 → mihomo `proxies:` 条目。 */
+export function buildMihomoProxy(upstream: ProxyCoreUpstream): Record<string, unknown> {
+  if (upstream.protocol === 'socks5') {
+    const { server, port, username, password } = upstream.node
+    return {
+      name: `socks5-${server}:${port}`,
+      type: 'socks5',
+      server,
+      port,
+      udp: true,
+      ...(username ? { username } : {}),
+      ...(password ? { password } : {}),
     }
   }
-  if (vless.reality) {
-    proxy['reality-opts'] = {
-      'public-key': vless.reality.publicKey,
-      ...(vless.reality.shortId ? { 'short-id': vless.reality.shortId } : {}),
-    }
-  }
-  return proxy
+  return proxyNodeToClash(upstream)
+}
+
+function upstreamSecrets(upstream: ProxyCoreUpstream): string[] {
+  if (upstream.protocol === 'socks5')
+    return [upstream.node.password, upstream.node.username].filter((v): v is string => typeof v === 'string' && v.length >= 4)
+  return proxyNodeSecrets(upstream)
 }
 
 /** 生成最小 mihomo 配置（JSON 是合法 YAML，避免引入 YAML 依赖）。 */
 export function buildMihomoConfig(
-  profile: ProxyCoreProfileConfig,
+  source: ProxyCoreSource,
   port: number,
   dnsOptions?: ProxyCoreDnsOptions,
 ): Record<string, unknown> {
-  if (profile.protocol !== 'vless')
-    throw new ProxyCoreError(`proxy protocol not enabled yet: ${profile.protocol}`, 'proxy_core_config_invalid')
   const resolvedDns = resolveDnsForConfig(dnsOptions)
-  const vless = profile.node
-    ? vlessParamsFromNode(profile.node)
-    : profile.link
-      ? parseVlessLink(profile.link)
-      : (() => { throw new ProxyCoreError('proxy core config requires link or node', 'proxy_core_config_invalid') })()
-  const proxy = buildMihomoProxy(vless)
+  // 已解析的上游（{ protocol, node }）再走一遍白名单是幂等的
+  const upstream = resolveProxyCoreUpstream(source)
+  const proxy = buildMihomoProxy(upstream)
   return {
     'mixed-port': port,
     'allow-lan': false,
@@ -639,28 +602,22 @@ export interface StartProxyCoreInput {
   binArgs?: string[]
   /** 该 Browser 专属目录（配置写在这里，停止时整体删除）。 */
   dir: string
-  profile: ProxyCoreProfileConfig
+  /** 代理档案配置，或带认证的 SOCKS5 上游。 */
+  profile: ProxyCoreSource
   /** 可选 DNS 覆盖（默认读取 MB_PROXY_* 环境变量，再回落到内置 DoH 列表）。 */
   dns?: ProxyCoreDnsOptions
 }
 
 export async function startProxyCore(input: StartProxyCoreInput): Promise<ProxyCoreHandle> {
   const dns = resolveProxyCoreDns(input.dns)
+  const upstream = resolveProxyCoreUpstream(input.profile)
   // 域名型节点先做一次 DoH 预检：失败即中止，避免“端口 ready 但所有流量都解析失败”。
-  const vless = input.profile.protocol !== 'vless'
-    ? null
-    : input.profile.node
-      ? vlessParamsFromNode(input.profile.node)
-      : input.profile.link
-        ? parseVlessLink(input.profile.link)
-        : null
-  if (vless?.server)
-    await assertProxyServerResolvable(vless.server, dns, dns.fetchImpl)
+  await assertProxyServerResolvable(upstream.node.server, dns, dns.fetchImpl)
 
   await mkdir(input.dir, { recursive: true })
   // 端口先分配再写配置：内核就绪探测必须与配置里的 mixed-port 一致
   const port = await allocateLoopbackPort()
-  const config = buildMihomoConfig(input.profile, port, dns)
+  const config = buildMihomoConfig(upstream, port, dns)
   const configPath = join(input.dir, 'config.json')
   await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
 
@@ -670,7 +627,7 @@ export async function startProxyCore(input: StartProxyCoreInput): Promise<ProxyC
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   })
-  const logs = new ProxyCoreLogBuffer(vless?.uuid ? [vless.uuid] : [])
+  const logs = new ProxyCoreLogBuffer(upstreamSecrets(upstream))
   child.stdout?.setEncoding('utf8')
   child.stderr?.setEncoding('utf8')
   child.stdout?.on('data', (chunk: string) => logs.push('stdout', chunk))

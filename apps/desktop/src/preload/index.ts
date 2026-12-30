@@ -19,8 +19,11 @@ import type {
   BrowserGroupSummary,
   OAuthProvider,
   OAuthProvidersResponse,
+  ProxyProfileDetail,
+  ProxyProfileInput,
   ProxyProfileSummary,
   ProxyProfileTestResult,
+  ProxyProfileUpdateInput,
   RuntimeEnvironmentStatus,
   SyncConflictInfo,
   TakeoverLatestResult,
@@ -145,10 +148,19 @@ const api = {
     extensionId: string,
   ): Promise<IpcResult<{ ok: boolean }>> =>
     ipcRenderer.invoke('browsers:extensions-delete', { browserId, extensionId }),
-  // ADR-021：代理档案（仅列表；增删改在 Admin）
+  // ADR-021：代理档案列表（团队档案按分配可见 + 自己的私有档案）
   listProxyProfiles: (): Promise<IpcResult<ProxyProfileSummary[]>> =>
     ipcRenderer.invoke('browsers:proxy-profiles-list'),
-  /** 临时起内核、经节点查一次出口；测的是该 Browser 已保存的绑定档案。 */
+  // 私有档案增删改（团队档案仍在 Admin 维护；服务端判权限）
+  getProxyProfile: (id: string): Promise<IpcResult<ProxyProfileDetail>> =>
+    ipcRenderer.invoke('proxy-profiles:get', id),
+  createProxyProfile: (input: ProxyProfileInput): Promise<IpcResult<ProxyProfileSummary>> =>
+    ipcRenderer.invoke('proxy-profiles:create', input),
+  updateProxyProfile: (id: string, input: ProxyProfileUpdateInput): Promise<IpcResult<ProxyProfileSummary>> =>
+    ipcRenderer.invoke('proxy-profiles:update', { id, input }),
+  deleteProxyProfile: (id: string): Promise<IpcResult<{ ok: boolean }>> =>
+    ipcRenderer.invoke('proxy-profiles:delete', id),
+  /** 临时起内核、经节点查一次出口；测的是该 Browser 已保存的绑定档案或自定义代理。 */
   testProxyProfile: (browserId: string): Promise<IpcResult<ProxyProfileTestResult>> =>
     ipcRenderer.invoke('browsers:proxy-test', browserId),
   getMyInbox: (limit?: number): Promise<UserInboxMessage[]> =>

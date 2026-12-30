@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
-import type { ProxyCoreProfileConfig, ProxyVlessNode } from '@mb-browser/shared'
+import type { ProxyCoreProfileConfig } from '@mb-browser/shared'
+import { isProxyCoreProtocol, normalizeProxyNode, parseProxyLink } from '@mb-browser/shared'
 import {
   createBrowser,
   deleteBrowser,
@@ -36,38 +37,23 @@ import { loadRuntimeState, writeDesktopSettings } from './helpers/runtime-state.
  */
 
 function loadProxyConfig(): ProxyCoreProfileConfig | null {
+  // 任一协议的分享链接都行（vless / vmess / trojan / ss / hysteria2 / hy2），协议由 shared 解析器识别
   const link = process.env.E2E_PROXY_LINK?.trim()
   if (link)
-    return { protocol: 'vless', link }
+    return { protocol: parseProxyLink(link).protocol, link }
 
   const nodePath = process.env.E2E_PROXY_NODE_JSON?.trim()
   if (!nodePath)
     return null
 
-  const raw = JSON.parse(readFileSync(resolve(nodePath), 'utf8')) as ProxyVlessNode & { link?: string }
-  // 兼容既有冒烟 fixture（只保存 vless:// link）与完整 ProxyVlessNode。
-  if (raw.link?.startsWith('vless://'))
-    return { protocol: 'vless', link: raw.link }
-  const node: ProxyVlessNode = {
-    name: raw.name ?? null,
-    server: String(raw.server ?? ''),
-    port: Number(raw.port),
-    uuid: String(raw.uuid ?? ''),
-    tls: raw.tls === true,
-    servername: raw.servername ?? null,
-    network: raw.network === 'ws' || raw.network === 'grpc' ? raw.network : 'tcp',
-    flow: raw.flow ?? null,
-    wsPath: raw.wsPath ?? null,
-    wsHost: raw.wsHost ?? null,
-    grpcServiceName: raw.grpcServiceName ?? null,
-    realityPublicKey: raw.realityPublicKey ?? null,
-    realityShortId: raw.realityShortId ?? null,
-    clientFingerprint: raw.clientFingerprint ?? null,
-    skipCertVerify: raw.skipCertVerify === true,
-  }
-  if (!node.server || !node.uuid || !Number.isInteger(node.port) || node.port <= 0)
-    throw new Error('E2E_PROXY_NODE_JSON is missing server/uuid/port')
-  return { protocol: 'vless', node }
+  // 兼容两种 fixture：{ link } 或 { protocol?, ...node }（不写 protocol 按 vless）
+  const raw = JSON.parse(readFileSync(resolve(nodePath), 'utf8')) as Record<string, unknown> & { link?: string, protocol?: string }
+  if (typeof raw.link === 'string' && raw.link.trim())
+    return { protocol: parseProxyLink(raw.link.trim()).protocol, link: raw.link.trim() }
+  const { protocol = 'vless', ...node } = raw
+  if (!isProxyCoreProtocol(protocol))
+    throw new Error(`E2E_PROXY_NODE_JSON has an unsupported protocol: ${String(protocol)}`)
+  return normalizeProxyNode(protocol, node)
 }
 
 const proxyConfig = loadProxyConfig()

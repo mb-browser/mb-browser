@@ -1,8 +1,9 @@
 import type { ProxyProfileKind } from './types.js'
 
 /**
- * Desktop 配置面板「测试代理档案」的结果（ADR-021 修订：检测与诊断）。
- * 阶段按顺序执行，前一阶段失败后面的都是 not_run；endpoint 档案没有内核，前两个阶段为 skipped。
+ * Desktop 配置面板「测试代理」的结果（ADR-021 修订：检测与诊断）。
+ * 测的是已保存的设置：绑定的代理档案，没有档案时是 Browser 的自定义代理。
+ * 阶段按顺序执行，前一阶段失败后面的都是 not_run；不经内核的代理（HTTP / 无认证 SOCKS）前两个阶段为 skipped。
  */
 export const PROXY_TEST_STAGES = [
   /** 定位并校验内核可执行文件（Desktop 的 lock 校验）。 */
@@ -34,8 +35,10 @@ export interface ProxyTestEgress {
 }
 
 interface ProxyTestResultBase {
-  profileId: string
-  profileName: string
+  /** 测的是自定义代理时为 null。 */
+  profileId: string | null
+  profileName: string | null
+  /** 自定义代理按 endpoint 报。 */
   kind: ProxyProfileKind
   stages: ProxyTestStageResult[]
   testedAt: string

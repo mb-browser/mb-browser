@@ -34,11 +34,11 @@ describe('validateProxyProfileInput', () => {
     const result = validateProxyProfileInput({
       name: 'HK vless',
       kind: 'core',
-      config: { protocol: 'vless', link: 'vless://uuid@example.com:443?security=reality' },
+      config: { protocol: 'vless', link: 'vless://uuid@example.com:443?security=reality&pbk=PUB' },
     })
     expect(result.config).toEqual({
       protocol: 'vless',
-      link: 'vless://uuid@example.com:443?security=reality',
+      link: 'vless://uuid@example.com:443?security=reality&pbk=PUB',
     })
   })
 
@@ -180,7 +180,35 @@ describe('validateProxyProfileInput — 明文 VLESS 节点（ADR-021）', () =>
     expect(() => validateProxyProfileInput({
       name: 'x',
       kind: 'core',
-      config: { protocol: 'vmess', node } as never,
-    })).toThrow(/only supported for vless/)
+      // 节点形状随协议变：vless 的字段拿去当 trojan 缺 password
+      config: { protocol: 'trojan', node } as never,
+    })).toThrow(/node.password is required/)
+  })
+})
+
+describe('validateProxyProfileInput — 其他协议', () => {
+  it('accepts links and nodes for vmess / trojan / ss / hysteria2', () => {
+    const links: Array<[string, string]> = [
+      ['vmess', `vmess://${btoa(JSON.stringify({ add: 'h.example.com', port: 443, id: '00000000-0000-4000-8000-000000000000', net: 'ws', path: '/v', tls: 'tls' }))}`],
+      ['trojan', 'trojan://pw@h.example.com:443?sni=h.example.com'],
+      ['ss', `ss://${btoa('aes-256-gcm:pw')}@h.example.com:8388`],
+      ['hysteria2', 'hy2://pw@h.example.com:443?obfs=salamander&obfs-password=o'],
+    ]
+    for (const [protocol, link] of links) {
+      const result = validateProxyProfileInput({ name: protocol, kind: 'core', config: { protocol, link } as never })
+      expect(result.config).toEqual({ protocol, link })
+    }
+    const node = validateProxyProfileInput({
+      name: 'ss node',
+      kind: 'core',
+      config: { protocol: 'ss', node: { server: 'h', port: 8388, cipher: 'aes-128-gcm', password: 'pw', 'dialer-proxy': 'x' } } as never,
+    })
+    expect(node.config).toEqual({ protocol: 'ss', node: { server: 'h', port: 8388, cipher: 'aes-128-gcm', password: 'pw' } })
+  })
+
+  it('rejects broken links at save time instead of at launch', () => {
+    expect(() => validateProxyProfileInput({ name: 'x', kind: 'core', config: { protocol: 'ss', link: `ss://${btoa('rc4-md5:pw')}@h:1` } })).toThrow(/unsupported node.cipher/)
+    expect(() => validateProxyProfileInput({ name: 'x', kind: 'core', config: { protocol: 'trojan', link: 'trojan://pw@h:443?security=none' } })).toThrow(/requires tls/)
+    expect(() => validateProxyProfileInput({ name: 'x', kind: 'core', config: { protocol: 'vmess', link: 'vmess://%%%' } })).toThrow(ProxyProfileValidationError)
   })
 })

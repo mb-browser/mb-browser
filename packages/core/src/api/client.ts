@@ -1246,8 +1246,10 @@ export class ApiClient {
     return this.request(`${API_ROUTES.browserData.configAudit(browserId)}${query}`)
   }
 
-  getBrowserLaunchSecrets(browserId: string): Promise<BrowserLaunchSecrets> {
-    return this.request(API_ROUTES.browserData.launchSecrets(browserId))
+  /** `purpose` 只进服务端审计（启动 / 测试），默认 launch。 */
+  getBrowserLaunchSecrets(browserId: string, options: { purpose?: ProxyCredentialsReadPurpose } = {}): Promise<BrowserLaunchSecrets> {
+    const route = API_ROUTES.browserData.launchSecrets(browserId)
+    return this.request(options.purpose && options.purpose !== 'launch' ? `${route}?purpose=${options.purpose}` : route)
   }
 
   getDefaultGeoLookupTemplate(): Promise<GeoLookupTemplate> {

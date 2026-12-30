@@ -21,9 +21,11 @@ import {
   PROXY_CORE_LOG_TAIL_LINES,
   ProxyCoreError,
   proxyCoreRuntimeDir,
+  socks5UpstreamForEndpoint,
   startProxyCore,
   type ProxyCoreDnsOptions,
   type ProxyCoreHandle,
+  type ProxyCoreSource,
 } from './proxy-core.js'
 import { resolveBrowserGeoTemplate } from './resolve-launch-config.js'
 
@@ -130,8 +132,20 @@ export async function testBrowserProxyProfile(input: TestBrowserProxyProfileInpu
   const log = coreChild({ phase: 'ProxyTest', browserId: input.browserId })
   // purpose=test 只进服务端取凭据审计，让 Admin 能区分「启动」与「测试」
   const profile = await input.api.getBrowserProxyProfile(input.browserId, { purpose: 'test' })
-  if (!profile)
-    throw new Error('No proxy profile is bound to this browser')
+  // 没绑档案时测 Browser 自己保存的自定义代理（与启动链同一份配置与口令）
+  let endpoint: ProxyEndpointProfileConfig | null = null
+  if (!profile) {
+    const config = await input.api.getBrowserConfig(input.browserId)
+    if (!config.proxy.server)
+      throw new Error('No proxy is configured for this browser')
+    const secrets = config.proxy.hasPassword
+      ? await input.api.getBrowserLaunchSecrets(input.browserId, { purpose: 'test' })
+      : null
+    endpoint = { server: config.proxy.server, username: config.proxy.username, password: secrets?.proxyPassword ?? null }
+  }
+  else if (profile.kind === 'endpoint') {
+    endpoint = profile.config as ProxyEndpointProfileConfig
+  }
 
   const stages = new Map<ProxyTestStage, ProxyTestStageResult>(
     PROXY_TEST_STAGES.map(stage => [stage, { stage, status: 'not_run', durationMs: null }]),
@@ -152,15 +166,26 @@ export async function testBrowserProxyProfile(input: TestBrowserProxyProfileInpu
   }
 
   const base = {
-    profileId: profile.id,
-    profileName: profile.name,
-    kind: profile.kind,
+    profileId: profile?.id ?? null,
+    profileName: profile?.name ?? null,
+    kind: profile?.kind ?? 'endpoint' as const,
     testedAt: new Date().toISOString(),
   }
   let core: ProxyCoreHandle | null = null
   try {
     let proxy: ResolvedLaunchProxy
-    if (profile.kind === 'core') {
+    // 带认证的 SOCKS5 与启动链一样经内核（Chromium 不支持 SOCKS5 认证），测试结果才代表真实启动
+    let coreSource: ProxyCoreSource | null = endpoint ? null : profile!.config as ProxyCoreProfileConfig
+    if (endpoint) {
+      try {
+        coreSource = socks5UpstreamForEndpoint(endpoint)
+      }
+      catch (err) {
+        throw new StageFailure('core_start', errorCode(err), detailOf(err))
+      }
+    }
+    if (coreSource) {
+      const source = coreSource
       const bin = await runStage('core_binary', async () => {
         const resolved = input.getProxyCoreBin()
         if (!resolved)
@@ -173,7 +198,7 @@ export async function testBrowserProxyProfile(input: TestBrowserProxyProfileInpu
             bin,
             binArgs: input.binArgs,
             dir: proxyCoreRuntimeDir(input.browsersRoot, `test-${randomUUID()}`),
-            profile: profile.config as ProxyCoreProfileConfig,
+            profile: source,
             dns: input.dns,
           })
         }
@@ -190,11 +215,10 @@ export async function testBrowserProxyProfile(input: TestBrowserProxyProfileInpu
     else {
       stages.set('core_binary', { stage: 'core_binary', status: 'skipped', durationMs: null })
       stages.set('core_start', { stage: 'core_start', status: 'skipped', durationMs: null })
-      const endpoint = profile.config as ProxyEndpointProfileConfig
       proxy = {
-        server: endpoint.server,
-        username: endpoint.username ?? undefined,
-        password: endpoint.password ?? undefined,
+        server: endpoint!.server,
+        username: endpoint!.username ?? undefined,
+        password: endpoint!.password ?? undefined,
       }
     }
 
@@ -248,7 +272,7 @@ export async function testBrowserProxyProfile(input: TestBrowserProxyProfileInpu
       }
     })
 
-    log.info(LOG_EVENTS.proxyTestOk, 'proxy profile test passed', { profileId: profile.id, kind: profile.kind, latencyMs })
+    log.info(LOG_EVENTS.proxyTestOk, 'proxy test passed', { profileId: base.profileId, kind: base.kind, viaCore: Boolean(core), latencyMs })
     return {
       ...base,
       ok: true,
@@ -268,9 +292,9 @@ export async function testBrowserProxyProfile(input: TestBrowserProxyProfileInpu
       : new StageFailure('egress_lookup', errorCode(err), detailOf(err))
     if (stages.get(failure.stage)?.status !== 'failed')
       stages.set(failure.stage, { stage: failure.stage, status: 'failed', durationMs: null })
-    log.warn(LOG_EVENTS.proxyTestFail, 'proxy profile test failed', {
-      profileId: profile.id,
-      kind: profile.kind,
+    log.warn(LOG_EVENTS.proxyTestFail, 'proxy test failed', {
+      profileId: base.profileId,
+      kind: base.kind,
       stage: failure.stage,
       code: failure.code,
       detail: failure.message,

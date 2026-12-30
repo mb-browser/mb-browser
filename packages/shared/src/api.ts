@@ -363,6 +363,8 @@ export type ApiErrorCode =
   | 'proxy_profile_not_found'
   | 'proxy_profile_invalid'
   | 'proxy_profile_not_granted'
+  | 'proxy_profile_private'
+  | 'proxy_profile_limit'
   // 存储目标
   | 'storage_target_not_found'
   | 'storage_target_required'

@@ -160,12 +160,13 @@ CLI 设置存于 `~/.mb-browser/settings.json`，CLI 会话（access / refresh t
 
 **代理档案的可见范围与取凭据审计（ADR-021 修订）**：
 
-- 档案默认只有管理员可见。管理员在 Admin → 代理档案里把档案**分配**给用户（`proxy_profile_grants`），该用户的列表才包含它。
-- 把档案绑到 Browser：对 Browser 有 manage 权限，并且是管理员或已被分配该档案；否则 `403 proxy_profile_not_granted`。管理员不受分配限制。
+- 团队档案默认只有管理员可见。管理员在 Admin → 代理档案里把档案**分配**给用户（`proxy_profile_grants`），该用户的列表才包含它。
+- 私有档案（`owner_user_id`）由用户自建，只有本人与管理员能列出、读详情、编辑、删除、绑定，不能分配；对其他用户，不存在与无权返回同一结果，不透露档案 id。
+- 把档案绑到 Browser：对 Browser 有 manage 权限，并且是管理员、已被分配该团队档案、或是该私有档案的本人；否则 `403 proxy_profile_not_granted`。管理员不受分配限制。
 - 档案一旦绑在 Browser 上，对该 Browser 有 use 权限的人（owner、被分享者、共享池用户）启动时都能拿到完整配置——客户端要在本机运行代理内核，这是固有前提。**所以把一个绑了档案的 Browser 分享出去，等于把节点凭据交给对方。**
 - 撤销分配**不解绑**：已绑定的 Browser 仍可启动，也能照常保存其他配置；该用户不能再把这个档案绑到别的 Browser，解绑后也绑不回来。要收回某个 Browser 的出口，由管理员解绑或换档案；要让已经拿到的凭据失效，只能在节点侧更换凭据。
-- 每次下发明文凭据都记审计：`GET /api/browsers/:id/proxy-profile` 成功返回、`GET /api/browsers/:id/launch-secrets` 返回非空口令时，先写一条 `browser_access_audit`（`proxy_credentials_read`：操作人、时间、Browser、档案 id 与名称、访问角色、实例 id），写失败则不返回凭据。Admin → 操作日志按动作「读取代理凭据」查看。一次启动产生两条（解析启动配置与起内核各读一次）；Desktop 配置面板每次「测试」代理档案也读一次、记一条，`details.purpose = test`，操作日志里带「测试」标签。凭据本身不进审计与日志。
-- 管理员经 `GET /api/proxy-profiles/:id` 读取完整配置（编辑用）不记这类审计。
+- 每次下发明文凭据都记审计：`GET /api/browsers/:id/proxy-profile` 成功返回、`GET /api/browsers/:id/launch-secrets` 返回非空口令时，先写一条 `browser_access_audit`（`proxy_credentials_read`：操作人、时间、Browser、档案 id 与名称、访问角色、实例 id），写失败则不返回凭据。Admin → 操作日志按动作「读取代理凭据」查看。一次启动产生两条（解析启动配置与起内核各读一次）；Desktop 配置面板每次「测试」代理档案或自定义代理也读一次、记一条，`details.purpose = test`，操作日志里带「测试」标签。凭据本身不进审计与日志。
+- 管理员或私有档案本人经 `GET /api/proxy-profiles/:id` 读取完整配置（编辑用）不记这类审计。
 - 代理内核日志平时只在进程内存里保留最近 50 行（每行去掉 UUID 与 URL 凭据），不单独落盘；启动或测试失败时最后几行随错误信息写进应用日志，因此也会出现在诊断包里。
 - 未解决：能拿到凭据的人可以把它带走。每人一份凭据（节点侧子账号）或自建中继是后续选项。
 

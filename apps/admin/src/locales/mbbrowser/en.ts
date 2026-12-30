@@ -76,6 +76,8 @@ export default {
         proxy_profile_not_found: "Proxy profile not found",
         proxy_profile_invalid: "Invalid proxy profile",
         proxy_profile_not_granted: "This proxy profile is not assigned to you; ask an administrator",
+        proxy_profile_private: "Private proxy profiles belong to their creator and cannot be assigned to other users",
+        proxy_profile_limit: "You have reached the limit of private proxy profiles",
         storage_target_not_found: "Storage target not found",
         storage_target_required: "Name and bucket are required",
         storage_prefix_fixed: "The prefix is fixed to browsers/ and cannot be changed",
@@ -536,7 +538,9 @@ export default {
     proxyProfiles: {
       title: "Proxy Profiles",
       description:
-        "Proxy egress (HTTP/SOCKS, or nodes such as VLESS translated by the local core). A profile is visible to administrators only until it is assigned; an assigned user can see it and bind it in Browser settings. One profile per Browser.",
+        "Proxy egress (HTTP/SOCKS, or VLESS / VMess / Trojan / Shadowsocks / Hysteria2 nodes converted by the local core). Team profiles are visible only to administrators until assigned to a user; users can also create private profiles in Desktop (visible only to them and administrators, never assignable). One egress per Browser.",
+      team: "Team",
+      privateOf: "private · {owner}",
       addProfile: "Add Profile",
       loadFailed: "Failed to load proxy profiles",
       updated: "Proxy profile updated",
@@ -548,6 +552,7 @@ export default {
         kind: "Kind",
         endpoint: "Endpoint",
         secret: "Secret",
+        owner: "Owner",
         updatedAt: "Updated"
       },
       grants: {
@@ -586,15 +591,14 @@ export default {
         namePlaceholder: "e.g. Japan-01",
         kind: "Kind",
         kindHint:
-          "endpoint = HTTP/SOCKS proxy; core = share link translated by the Desktop local core (v1 supports VLESS).",
+          "endpoint = HTTP/SOCKS proxy; core = share link or Clash node translated by the Desktop local core (VLESS / VMess / Trojan / Shadowsocks / Hysteria2).",
         server: "Proxy server",
         serverPlaceholder: "http://host:8080 or socks5://host:1080",
         username: "Username",
         password: "Password",
         bypass: "Bypass",
-        protocol: "Protocol",
         link: "Share link",
-        linkPlaceholder: "vless://uuid@host:443?security=reality&...#name",
+        linkPlaceholder: "vless:// vmess:// trojan:// ss:// hysteria2:// or hy2:// share link",
         linkHint: "The link contains credentials: stored encrypted and never logged.",
         inputMode: "Input",
         modeLink: "Share link",
@@ -612,14 +616,15 @@ export default {
     headers:
       Host: example.com`,
         yamlHint:
-          "Paste one proxy from `proxies`; only whitelisted fields (server/port/uuid/tls/ws/reality) are kept, the raw YAML is never stored.",
+          "Paste one proxy from `proxies` (vless / vmess / trojan / ss / hysteria2); only whitelisted fields are kept, the raw YAML is never stored.",
         yamlRequired: "Paste the node YAML",
         yamlErrors: {
           invalid: "YAML parse failed",
           notObject: "No node object found",
-          notVless: "Only vless nodes are supported (got {type})",
-          missingFields: "Node is missing server/port/uuid"
+          invalidNode: "Invalid node: {reason}"
         },
+        linkInvalid: "Invalid link: {reason}",
+        detectedProtocol: "Detected {protocol}",
         nameRequired: "Name is required",
         serverRequired: "Proxy server is required",
         linkRequired: "Share link is required"

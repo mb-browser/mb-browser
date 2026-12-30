@@ -667,7 +667,7 @@ export type BrowserGeoMode = 'auto_lookup' | 'manual' | 'cloakbrowser_geoip'
 /** ADR-021：代理档案类型。endpoint = 直连代理；core = 本地内核翻译（VLESS 等）。 */
 export type ProxyProfileKind = 'endpoint' | 'core'
 
-/** ADR-021：本地内核支持的协议（v1 只存分享链接，解析在 core 侧）。 */
+/** ADR-021：本地内核支持的协议。链接解析与节点白名单在 proxy-nodes.ts（API / Admin / core 共用）。 */
 export type ProxyCoreProtocol = 'vless' | 'vmess' | 'trojan' | 'ss' | 'hysteria2'
 
 export interface ProxyEndpointProfileConfig {
@@ -681,9 +681,12 @@ export interface ProxyCoreProfileConfig {
   protocol: ProxyCoreProtocol
   /** 分享链接（与 node 二选一） */
   link?: string
-  /** 明文节点字段（与 link 二选一；v1 仅 vless，由 Admin 从 YAML 解析后提交） */
-  node?: ProxyVlessNode
+  /** 明文节点字段（与 link 二选一；形状由 protocol 决定，见 ProxyCoreNodeMap） */
+  node?: ProxyCoreNode
 }
+
+/** 节点传输层（vless / vmess / trojan）。 */
+export type ProxyTransport = 'tcp' | 'ws' | 'grpc'
 
 /** ADR-021：mihomo/Clash 单个 VLESS 节点的白名单字段（不含任何配置注入面）。 */
 export interface ProxyVlessNode {
@@ -693,7 +696,7 @@ export interface ProxyVlessNode {
   name?: string | null
   tls?: boolean
   servername?: string | null
-  network?: 'tcp' | 'ws' | 'grpc'
+  network?: ProxyTransport
   flow?: string | null
   wsPath?: string | null
   wsHost?: string | null
@@ -703,6 +706,90 @@ export interface ProxyVlessNode {
   clientFingerprint?: string | null
   skipCertVerify?: boolean
 }
+
+export interface ProxyVmessNode {
+  server: string
+  port: number
+  uuid: string
+  alterId?: number
+  /** auto / aes-128-gcm / chacha20-poly1305 / none / zero */
+  cipher?: string | null
+  name?: string | null
+  tls?: boolean
+  servername?: string | null
+  network?: ProxyTransport
+  wsPath?: string | null
+  wsHost?: string | null
+  grpcServiceName?: string | null
+  clientFingerprint?: string | null
+  skipCertVerify?: boolean
+}
+
+/** Trojan 总是 TLS；reality 可选。 */
+export interface ProxyTrojanNode {
+  server: string
+  port: number
+  password: string
+  name?: string | null
+  servername?: string | null
+  network?: ProxyTransport
+  wsPath?: string | null
+  wsHost?: string | null
+  grpcServiceName?: string | null
+  realityPublicKey?: string | null
+  realityShortId?: string | null
+  clientFingerprint?: string | null
+  skipCertVerify?: boolean
+}
+
+export type ProxyShadowsocksPlugin = 'obfs' | 'v2ray-plugin'
+
+export interface ProxyShadowsocksNode {
+  server: string
+  port: number
+  cipher: string
+  password: string
+  name?: string | null
+  plugin?: ProxyShadowsocksPlugin | null
+  /** obfs：http / tls；v2ray-plugin：websocket */
+  pluginMode?: string | null
+  pluginHost?: string | null
+  /** 仅 v2ray-plugin */
+  pluginPath?: string | null
+  pluginTls?: boolean
+  udpOverTcp?: boolean
+}
+
+export interface ProxyHysteria2Node {
+  server: string
+  port: number
+  password: string
+  name?: string | null
+  /** 端口跳跃，例如 "20000-30000" 或 "443,8443"；为空只用 port */
+  ports?: string | null
+  sni?: string | null
+  skipCertVerify?: boolean
+  obfs?: 'salamander' | null
+  obfsPassword?: string | null
+  /** 带宽提示，例如 "50 Mbps" */
+  up?: string | null
+  down?: string | null
+}
+
+export interface ProxyCoreNodeMap {
+  vless: ProxyVlessNode
+  vmess: ProxyVmessNode
+  trojan: ProxyTrojanNode
+  ss: ProxyShadowsocksNode
+  hysteria2: ProxyHysteria2Node
+}
+
+export type ProxyCoreNode = ProxyCoreNodeMap[ProxyCoreProtocol]
+
+/** 协议与节点成对出现，按 protocol 收窄 node 的形状。 */
+export type ProxyCoreParsedNode = {
+  [P in ProxyCoreProtocol]: { protocol: P, node: ProxyCoreNodeMap[P] }
+}[ProxyCoreProtocol]
 
 export type ProxyProfileConfig = ProxyEndpointProfileConfig | ProxyCoreProfileConfig
 
@@ -716,6 +803,10 @@ export interface ProxyProfileSummary {
   protocol: ProxyCoreProtocol | null
   hasSecret: boolean
   createdByUserId: string | null
+  /** 非空 = 该用户的私有档案（本人与 Admin 可见、可编辑、可绑定，不参与分配）；null = 团队档案。 */
+  ownerUserId: string | null
+  /** 私有档案的归属用户名（Admin 列表展示）；团队档案为 null。 */
+  ownerUsername: string | null
   createdAt: string
   updatedAt: string
 }
@@ -724,6 +815,11 @@ export interface ProxyProfileInput {
   name: string
   kind: ProxyProfileKind
   config: ProxyProfileConfig
+  /**
+   * `team`：团队档案（仅 admin；admin 不传时的默认值）；
+   * `private`：调用者自己的私有档案（非 admin 只能建这种，不传也是它）。
+   */
+  scope?: 'team' | 'private'
 }
 
 export interface ProxyProfileUpdateInput {
