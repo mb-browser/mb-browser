@@ -54,6 +54,7 @@ function manifest(overrides: Partial<BrowserPackageManifestV1> = {}): BrowserPac
       },
       proxyCore: null,
     },
+    requirements: { proxyCore: false },
     install: { pinned: true },
     ...overrides,
   }

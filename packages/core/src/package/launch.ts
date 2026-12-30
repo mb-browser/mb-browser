@@ -382,6 +382,36 @@ async function writeProfileMarker(input: {
   await writeCookiePlatform(input.browserDir, input.currentPlatform)
 }
 
+type PackageProxyPlan =
+  | { core: null, direct: { proxy: ResolvedLaunchProxy | null, proxyConfig: string | null } }
+  | { core: ProxyCoreSource, direct: null }
+
+/**
+ * 包内代理怎么起：core 档案与带认证的 SOCKS5（Chromium 不支持 SOCKS5 认证）经本地内核，其余交给浏览器直连。
+ * 导出（写 manifest.requirements.proxyCore）与启动共用这一条规则，两边不会分叉。
+ */
+function planPackageProxy(launchConfig: BrowserPackageLaunchConfigV1): PackageProxyPlan {
+  const profile = launchConfig.proxyProfile
+  if (profile?.kind === 'core')
+    return { core: profile.config as ProxyCoreProfileConfig, direct: null }
+  const direct = profile
+    ? endpointProxy(profile.config as ProxyEndpointProfileConfig)
+    : { proxy: launchConfig.launch.proxy ?? null, proxyConfig: launchConfig.launch.proxyConfig ?? null }
+  let socks: ProxySocks5Upstream | null
+  try {
+    socks = socks5UpstreamForEndpoint(direct.proxy)
+  }
+  catch (error) {
+    throw new PackageLaunchError('package_launch_config_invalid', 'invalid socks5 proxy in package', error)
+  }
+  return socks ? { core: socks, direct: null } : { core: null, direct }
+}
+
+/** 该包启动时是否要用代理内核（导出时写进 manifest，组装与启动预检据此要求随包 mihomo）。 */
+export function packageLaunchNeedsProxyCore(launchConfig: BrowserPackageLaunchConfigV1): boolean {
+  return planPackageProxy(launchConfig).core !== null
+}
+
 async function startPackageProxy(input: {
   manifest: BrowserPackageManifestV1
   packageRoot: string
@@ -389,28 +419,10 @@ async function startPackageProxy(input: {
   launchConfig: BrowserPackageLaunchConfigV1
   proxyCoreBinFallback?: string | null
 }): Promise<PreparedProxy> {
-  const profile = input.launchConfig.proxyProfile
-  let direct: { proxy: ResolvedLaunchProxy | null, proxyConfig: string | null } | null = null
-  let source: ProxyCoreSource
-  if (!profile || profile.kind === 'endpoint') {
-    direct = profile
-      ? endpointProxy(profile.config as ProxyEndpointProfileConfig)
-      : { proxy: input.launchConfig.launch.proxy ?? null, proxyConfig: input.launchConfig.launch.proxyConfig ?? null }
-    // 带认证的 SOCKS5 浏览器用不了，与 core 档案一样经内核转成本地 HTTP 端口
-    let socks: ProxySocks5Upstream | null
-    try {
-      socks = socks5UpstreamForEndpoint(direct.proxy)
-    }
-    catch (error) {
-      throw new PackageLaunchError('package_launch_config_invalid', 'invalid socks5 proxy in package', error)
-    }
-    if (!socks)
-      return { ...direct, stop: async () => {} }
-    source = socks
-  }
-  else {
-    source = profile.config as ProxyCoreProfileConfig
-  }
+  const plan = planPackageProxy(input.launchConfig)
+  if (!plan.core)
+    return { ...plan.direct, stop: async () => {} }
+  const source = plan.core
 
   let bin: string | null = null
   const runtime = input.manifest.runtime.proxyCore
@@ -652,6 +664,13 @@ async function preflightPackageLaunch(input: {
     await resolvePackageRuntime(options.packageRoot, proxyCore.entry).catch((error) => {
       throw new PackageLaunchError('package_proxy_core_missing', 'bundled proxy core is missing', error)
     })
+  }
+  // 启动配置是加密的，授权前看不到；靠导出时写下的 requirements 在扣次数之前拦住「需要内核却没带」
+  else if (manifest.requirements.proxyCore && !options.proxyCoreBinFallback?.trim()) {
+    throw new PackageLaunchError(
+      'package_proxy_core_missing',
+      'this package needs the proxy core (node profile or authenticated SOCKS5), but none is bundled',
+    )
   }
 
   // 解密需要的余量：明文大小 × 1.1 + 64 MiB（Chromium 运行期临时文件）；无法获取时不阻塞

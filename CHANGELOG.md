@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- A standalone package whose Browser needs the proxy core (a node profile or authenticated SOCKS5) but was assembled without mihomo used to fail only after license activation, costing a launch. Export now records a non-secret `requirements.proxyCore` flag in the package manifest; startup checks it before activation, and `scripts/assemble-standalone-win.mjs` refuses to assemble without `--mihomo` when it is set. The assembler also requires `--chromium`, since a packaged shell never downloads it.
+
 ## [0.3.2] - 2026-12-30
 
 ### Added

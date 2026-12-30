@@ -27,6 +27,7 @@ import {
 import { createExportTempDir } from './export-cleanup.js'
 import { resolvePackagePaths, writeBrowserPackageLicenseKey, writeBrowserPackageManifest } from './manifest.js'
 import { readFreeDiskBytes, requiredDiskBytes, type FreeDiskBytes } from './disk-space.js'
+import { packageLaunchNeedsProxyCore } from './launch.js'
 
 /**
  * ADR-022：本地组装导出包。
@@ -364,6 +365,7 @@ export async function buildBrowserPackage(
         ciphertextBytes: payload.ciphertextBytes,
       },
       runtime: input.runtime ?? { cloakbrowser: null, proxyCore: null },
+      requirements: { proxyCore: packageLaunchNeedsProxyCore(input.launchConfig) },
       install: { pinned: true },
     }
 

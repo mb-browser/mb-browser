@@ -65,6 +65,14 @@ export interface BrowserPackageManifestV1 {
     cloakbrowser: BrowserPackageRuntimeEntry | null
     proxyCore: BrowserPackageRuntimeEntry | null
   }
+  /**
+   * 导出时根据启动配置算出的运行需求（不含密钥）。启动配置是加密的，
+   * 组装脚本与启动预检（授权之前）只能靠它知道该包是否必须随带代理内核。
+   */
+  requirements: {
+    /** core 档案或带认证的 SOCKS5：必须随带 mihomo。 */
+    proxyCore: boolean
+  }
   install: {
     /** ADR-022：首次启动写入安装根，之后移动即拒绝。 */
     pinned: true

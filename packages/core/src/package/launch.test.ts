@@ -9,7 +9,7 @@ import type { BrowserLauncher, BrowserSession } from '../browser/browser-launche
 import { PACKAGE_DEK_HKDF_INFO, type BrowserPackageManifestV1 } from '@mb-browser/shared'
 import { encryptPayload, readPayloadIndex } from './payload.js'
 import { __canonicalJsonForTests } from './license.js'
-import { openPackageBrowser } from './launch.js'
+import { openPackageBrowser, packageLaunchNeedsProxyCore } from './launch.js'
 import { writeBrowserPackageLicenseKey, writeBrowserPackageManifest } from './manifest.js'
 
 let root: string
@@ -46,6 +46,7 @@ function manifest(): BrowserPackageManifestV1 {
       ciphertextBytes: 0,
     },
     runtime: { cloakbrowser: null, proxyCore: null },
+    requirements: { proxyCore: false },
     install: { pinned: true },
   }
 }
@@ -424,6 +425,27 @@ describe('local preflight runs before license activation', () => {
     const { calls, fetchImpl } = countingFetch()
     await expect(open(fetchImpl)).rejects.toMatchObject({ code: 'package_proxy_core_missing' })
     expect(calls).toEqual([])
+  })
+
+  it('package needs the proxy core but none is bundled → fails without activating', async () => {
+    await writeBrowserPackageManifest({
+      packageRoot: root,
+      manifest: { ...manifest(), requirements: { proxyCore: true } },
+    })
+    const { calls, fetchImpl } = countingFetch()
+    await expect(open(fetchImpl)).rejects.toMatchObject({ code: 'package_proxy_core_missing' })
+    expect(calls).toEqual([])
+  })
+
+  it('package needs the proxy core: a dev fallback binary lets preflight pass', async () => {
+    await writeBrowserPackageManifest({
+      packageRoot: root,
+      manifest: { ...manifest(), requirements: { proxyCore: true } },
+    })
+    const { calls, fetchImpl } = countingFetch()
+    // 预检通过后才会去授权（这里的假许可服务直接抛错）
+    await expect(open(fetchImpl, { proxyCoreBinFallback: process.execPath })).rejects.toThrow()
+    expect(calls.length).toBeGreaterThan(0)
   })
 
   it('declared Chromium runtime missing → fails without activating', async () => {
@@ -985,5 +1007,22 @@ describe('recovery-only activation', () => {
     expect(server.calls.every(call => call.body.purpose === undefined)).toBe(true)
     const index = await readPayloadIndex({ dataRoot, key, packageId: 'pkg-1' })
     expect(index.files.map(file => file.path)).toContain('browsers/browser-1/Default/Bookmarks')
+  })
+})
+
+describe('packageLaunchNeedsProxyCore', () => {
+  const base = { format: 1 as const, launch: {}, extensionDirs: [], sourcePlatform: 'win32' as const, sourceMachineId: 'm' }
+  const VLESS = 'vless://11111111-2222-4333-8444-555555555555@node.example:443?security=tls#n'
+
+  it('core profiles and authenticated SOCKS5 need the core', () => {
+    expect(packageLaunchNeedsProxyCore({ ...base, proxyProfile: { kind: 'core', config: { protocol: 'vless', link: VLESS } } })).toBe(true)
+    expect(packageLaunchNeedsProxyCore({ ...base, proxyProfile: { kind: 'endpoint', config: { server: 'socks5://h:1080', username: 'u', password: 'p' } } })).toBe(true)
+    expect(packageLaunchNeedsProxyCore({ ...base, launch: { proxy: { server: 'socks5://h:1080', username: 'u', password: 'p' } }, proxyProfile: null })).toBe(true)
+  })
+
+  it('no proxy, HTTP proxies and unauthenticated SOCKS go straight to the browser', () => {
+    expect(packageLaunchNeedsProxyCore({ ...base, proxyProfile: null })).toBe(false)
+    expect(packageLaunchNeedsProxyCore({ ...base, launch: { proxy: { server: 'http://h:8080', username: 'u', password: 'p' } }, proxyProfile: null })).toBe(false)
+    expect(packageLaunchNeedsProxyCore({ ...base, proxyProfile: { kind: 'endpoint', config: { server: 'socks5://h:1080' } } })).toBe(false)
   })
 })

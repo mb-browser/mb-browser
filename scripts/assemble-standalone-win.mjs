@@ -71,6 +71,15 @@ const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
 if (!manifest || manifest.format !== 1)
   throw new Error('package manifest is missing or unsupported')
 
+// 打包后的壳不下载运行时、也不接受外部内核：缺了就只能在用户机器上报错，所以在组装时拦住
+if (!chromium)
+  throw new Error('--chromium is required: a packaged standalone shell never downloads CloakBrowser')
+// requirements.proxyCore 由导出时的启动配置算出（core 档案或带认证的 SOCKS5）；没有该字段的旧包无法判断，只提示
+if (manifest.requirements?.proxyCore === true && !mihomo)
+  throw new Error('--mihomo is required: this Browser uses a node proxy profile or an authenticated SOCKS5 proxy')
+if (manifest.requirements === undefined && !mihomo)
+  console.warn('[assemble] warning: package predates requirements; if the Browser uses a node profile or authenticated SOCKS5, pass --mihomo')
+
 await rm(output, { recursive: true, force: true })
 await mkdir(output, { recursive: true })
 await cp(shell, output, { recursive: true })
@@ -104,8 +113,8 @@ await writeFile(manifestPath.replace(packageDir, targetPackage), `${JSON.stringi
 
 console.log(`[assemble] app: ${output}`)
 console.log(`[assemble] package: ${targetPackage}`)
-console.log(`[assemble] chromium: ${chromium ? 'bundled' : 'missing'}`)
-console.log(`[assemble] mihomo: ${mihomo ? 'bundled' : 'missing'}`)
+console.log('[assemble] chromium: bundled')
+console.log(`[assemble] mihomo: ${mihomo ? 'bundled' : 'not needed'}`)
 
 if (flags.has('zip')) {
   const zipPath = `${output}.zip`

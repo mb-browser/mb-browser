@@ -83,6 +83,7 @@ function manifest(): BrowserPackageManifestV1 {
     },
     payload: { algorithm: 'aes-256-gcm', indexFile: 'data/.payload/index.json.enc', fileCount: 0, plaintextBytes: 0, ciphertextBytes: 0 },
     runtime: { cloakbrowser: null, proxyCore: null },
+    requirements: { proxyCore: false },
     install: { pinned: true },
   }
 }

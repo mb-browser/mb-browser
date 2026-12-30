@@ -171,8 +171,19 @@ export function validateBrowserPackageManifest(value: unknown): BrowserPackageMa
       cloakbrowser: validateRuntimeEntry(runtime.cloakbrowser, 'runtime.cloakbrowser'),
       proxyCore: validateRuntimeEntry(runtime.proxyCore, 'runtime.proxyCore'),
     },
+    requirements: validateRequirements(record.requirements),
     install: { pinned: true },
   }
+}
+
+function validateRequirements(value: unknown): BrowserPackageManifestV1['requirements'] {
+  // 缺省（字段出现之前导出的包）视为不要求；出现了就必须是布尔，避免手改成字符串绕过预检
+  if (value === null || value === undefined)
+    return { proxyCore: false }
+  const record = asRecord(value, 'requirements')
+  if (record.proxyCore !== undefined && typeof record.proxyCore !== 'boolean')
+    throw new BrowserPackageError('manifest_invalid', 'requirements.proxyCore must be a boolean')
+  return { proxyCore: record.proxyCore === true }
 }
 
 function validateRuntimeEntry(value: unknown, label: string): BrowserPackageManifestV1['runtime']['cloakbrowser'] {

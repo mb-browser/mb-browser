@@ -111,13 +111,17 @@ node scripts/assemble-standalone-win.mjs \
   --zip
 ```
 
+- `--chromium` 必填：打包后的壳不下载 CloakBrowser，缺了只能在用户机器上报错，所以组装时直接拒绝。
+- `--mihomo`：导出时会在 manifest 写 `requirements.proxyCore`（Browser 绑定了节点档案，或用的是带账号口令的 SOCKS5 时为 `true`，这两种都要经本地内核）。为 `true` 时必须提供，否则组装失败；为 `false` 时可省略。没有这个字段的旧包脚本无法判断，只打印提醒。
+- mihomo 用 `pnpm proxy:core:fetch` 拉取的那一份（与 `scripts/proxy-core.lock.json` 校验过的同一个文件）。
+
 产物约 900 MB（Electron 壳 + CloakBrowser + mihomo + profile）。解压到**当前用户可写**的固定目录后运行 exe；首次启动写入 `data/.mb-install-root`，之后移动目录会被拒绝（`--rebind` 显式重绑）。
 
 ## 5. 运行行为
 
 - `strict`：每次启动联网调 `/api/package-licenses/activate`，服务端原子扣 1 次并返回机器包装的 DEK；离线不能启动。
 - 启动顺序：
-  1. **本地预检**：manifest、安装根、license key、机器指纹、运行标记可读且内容合法、上次的 Chromium 已退出（有运行标记时才查）、加密索引、包内 Chromium / mihomo、磁盘空间 ≥ 明文 × 1.1 + 64 MiB（崩溃后残留在磁盘上的明文计入可用空间）。失败**不扣次数**，错误码如 `package_runtime_missing`、`package_proxy_core_missing`、`package_disk_space_insufficient`、`package_payload_invalid`、`package_recovery_failed`、`package_browser_still_running`。
+  1. **本地预检**：manifest、安装根、license key、机器指纹、运行标记可读且内容合法、上次的 Chromium 已退出（有运行标记时才查）、加密索引、包内 Chromium / mihomo（manifest 声明了运行时就检查文件在不在；`requirements.proxyCore` 为 `true` 却没带 mihomo 也在这里失败）、磁盘空间 ≥ 明文 × 1.1 + 64 MiB（崩溃后残留在磁盘上的明文计入可用空间）。失败**不扣次数**，错误码如 `package_runtime_missing`、`package_proxy_core_missing`、`package_disk_space_insufficient`、`package_payload_invalid`、`package_recovery_failed`、`package_browser_still_running`。
   2. 授权（扣 1 次）。
   3. 崩溃恢复。
   4. 解密。

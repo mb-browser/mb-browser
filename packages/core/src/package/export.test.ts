@@ -100,6 +100,8 @@ describe('buildBrowserPackage', () => {
     })
 
     expect(result.manifest.payload.fileCount).toBeGreaterThan(0)
+    // 不用代理内核的包：manifest 明示，组装与启动预检据此放行
+    expect(result.manifest.requirements).toEqual({ proxyCore: false })
     // 导出后本地明文 staging 必须清掉
     await expect(readFile(join(packageRoot, 'data/browsers/browser-1/Default/Preferences'), 'utf8'))
       .rejects.toThrow()
